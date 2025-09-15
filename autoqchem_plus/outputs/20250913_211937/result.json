@@ -1,0 +1,9 @@
+{
+  "smiles": "CCO",
+  "engine": "xtb",
+  "gfn": 2,
+  "optimize": false,
+  "energy_h": -11.390899297803,
+  "input_xyz": "outputs/20250913_211937/input.xyz",
+  "stdout_path": "outputs/20250913_211937/xtb_stdout.txt"
+}
