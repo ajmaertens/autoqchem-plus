@@ -21,6 +21,12 @@
 
 [Auto-QChem paper (publisher)](https://pubs.rsc.org/en/content/articlelanding/2022/re/d2re00030j#!divCitation), [free pdf](https://drive.google.com/file/d/1M8Ydqlk5Kbc_8WoR5dAm_JIbf2IBJTlU/view?usp=share_link)
 
+## Tutorials and Examples
+
+- End-to-end tutorial notebook (in repo): `test_usage/Tutorial_notebook_AJM.ipynb`
+- Rendered notebook (nbviewer): https://nbviewer.org/github/ajmaertens/auto-qchemplus/blob/main/test_usage/Tutorial_notebook_AJM.ipynb
+- Example inputs: `test_usage/smiles.csv`, `test_usage/xyz_input_test.xyz`
+
 ## Note to external user
 Auto-QChem currently supports Slurm scheduler at Princeton via slurm_manager.py; and SGE/UGE-type scheduler at UCLA via sge_manager.py. 
 
