@@ -25,7 +25,6 @@
 
 - End-to-end tutorial notebook (in repo): `auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb`
 - GitHub view: https://github.com/ajmaertens/auto-qchemplus/blob/main/auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb
-- Rendered notebook (nbviewer): https://nbviewer.org/github/ajmaertens/auto-qchemplus/blob/main/auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb
 - Example inputs: `auto-qchem/test_usage/smiles.csv`, `auto-qchem/test_usage/xyz_input_test.xyz`
 
 ## Note to external user
