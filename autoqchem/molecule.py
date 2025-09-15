@@ -23,11 +23,17 @@ logger = logging.getLogger(__name__)
 class molecule(object):
     """Wrapper class for molecule"""
 
-    def __init__(self, smiles, num_conf=5, engine='rdkit', rdkit_ff='MMFF94', ob_gen3D_option='best', large_mol=False) -> None:
+    def __init__(self, smiles=None, xyz_path=None, num_conf=5, engine='rdkit', rdkit_ff='MMFF94', ob_gen3D_option='best', large_mol=False) -> None:
         """Initialize the molecule with a conformational ensemble
 
-        :arg smiles: SMILES string
+        Provide either a SMILES string or an XYZ file path. If an XYZ file is
+        provided, it will be converted to a canonical SMILES using OpenBabel
+        before proceeding with the RDKit conformer workflow.
+
+        :arg smiles: SMILES string (optional if xyz_path provided)
         :type smiles: str
+        :arg xyz_path: path to an .xyz coordinates file (optional if smiles provided)
+        :type xyz_path: str
         :arg num_conf: maximum number of conformations to generate
         :type num_conf: int
         :param engine: conformation search engine (rdkit or openbabel)
@@ -39,6 +45,23 @@ class molecule(object):
         :param large_mol: large molecule or not (esp with long alkyl chains). Helps with conformer generation, which often fails with rdkit default setting
         :type large_mol: bool
         """
+
+        # Validate inputs
+        if (smiles is None) and (xyz_path is None):
+            raise ValueError("Provide either a SMILES string or an xyz_path.")
+        if (smiles is not None) and (xyz_path is not None):
+            raise ValueError("Provide only one of 'smiles' or 'xyz_path', not both.")
+
+        # If xyz_path is provided, convert to canonical SMILES with OpenBabel
+        if xyz_path is not None:
+            try:
+                # read first molecule from xyz and convert to canonical SMILES
+                xyz_mol = next(pybel.readfile('xyz', xyz_path))
+            except StopIteration:
+                raise ValueError(f"Could not read any molecule from xyz file: {xyz_path}")
+            # pybel write('can') may include title/comment, keep only first token
+            smiles_from_xyz = xyz_mol.write('can').strip().split()[0]
+            smiles = smiles_from_xyz
 
         # run conformer generation
         if engine == 'rdkit':
