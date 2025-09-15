@@ -23,9 +23,10 @@
 
 ## Tutorials and Examples
 
-- End-to-end tutorial notebook (in repo): `test_usage/Tutorial_notebook_AJM.ipynb`
-- Rendered notebook (nbviewer): https://nbviewer.org/github/ajmaertens/auto-qchemplus/blob/main/test_usage/Tutorial_notebook_AJM.ipynb
-- Example inputs: `test_usage/smiles.csv`, `test_usage/xyz_input_test.xyz`
+- End-to-end tutorial notebook (in repo): `auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb`
+- GitHub view: https://github.com/ajmaertens/auto-qchemplus/blob/main/auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb
+- Rendered notebook (nbviewer): https://nbviewer.org/github/ajmaertens/auto-qchemplus/blob/main/auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb
+- Example inputs: `auto-qchem/test_usage/smiles.csv`, `auto-qchem/test_usage/xyz_input_test.xyz`
 
 ## Note to external user
 Auto-QChem currently supports Slurm scheduler at Princeton via slurm_manager.py; and SGE/UGE-type scheduler at UCLA via sge_manager.py. 
