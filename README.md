@@ -27,6 +27,10 @@
 - GitHub view: https://github.com/ajmaertens/auto-qchemplus/blob/main/auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb
 - Example inputs: `auto-qchem/test_usage/smiles.csv`, `auto-qchem/test_usage/xyz_input_test.xyz`
 
+### Conformer engines
+- RDKit (default) and OpenBabel are bundled via Python dependencies.
+- CREST (GFN-xTB) is optional and requires external binaries. To enable in the tutorial notebook, install `xtb` and `crest` into your conda env. See INSTALL.md section “Optional: Install CREST and xTB for the CREST conformer engine”.
+
 ## Note to external user
 Auto-QChem currently supports Slurm scheduler at Princeton via slurm_manager.py; and SGE/UGE-type scheduler at UCLA via sge_manager.py. 
 

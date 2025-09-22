@@ -12,14 +12,42 @@ conda create --name autoqchem python=3.8 ipython
  conda activate autoqchem 
  ```
 4. We have some separate packages to install first. (OpenBabel does not work on pip). Run the following commands in terminal one by one, and answer "y": 
- ```
+```
 conda install -c conda-forge openbabel
- ```
+```
 5. Finally, we can install auto-qchem directly through pip 
  ```
 pip install auto-qchem
- ```
+```
 6. That's it, you are ready to use auto-qchem. 
+
+---
+
+### Optional: Install CREST and xTB for the CREST conformer engine
+
+If you want to generate conformers with CREST (GFN-xTB), install the external binaries into the same conda environment.
+
+Recommended (conda-forge):
+```
+conda install -c conda-forge xtb crest
+```
+
+Verify installation and PATH:
+```
+which xtb
+which crest
+xtb --version
+crest --version
+```
+
+Notes:
+- On some systems, xTB expects `XTBPATH` to be set. If needed, set it to the directory containing xTB data (usually handled by conda):
+  ```
+  export XTBPATH="$(dirname $(which xtb))"
+  ```
+- If you prefer to build from source, follow each project’s build instructions (requires CMake, a C/C++ toolchain, and BLAS/LAPACK). Ensure both `xtb` and `crest` are on your `PATH`.
+
+Once installed, you can select `engine='crest'` in the tutorial notebook and pass optional parameters via `ENGINE_KWARGS` (e.g., `{ 'gfn': '2', 'n_threads': 4 }`).
 
 ---
 
@@ -68,5 +96,4 @@ I have not tested for Windows.
 
 Install openbabel binaries (comes with a GUI)
 https://github.com/openbabel/openbabel/releases/download/openbabel-2-4-1/OpenBabel-2.4.1.exe
-
 

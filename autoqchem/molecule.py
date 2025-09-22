@@ -16,6 +16,7 @@ from rdkit.Chem import Descriptors
 
 from autoqchem.openbabel_utils import *
 from autoqchem.rdkit_utils import *
+from autoqchem.conformer_engines import get_conformer_engine
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,15 @@ logger = logging.getLogger(__name__)
 class molecule(object):
     """Wrapper class for molecule"""
 
-    def __init__(self, smiles=None, xyz_path=None, num_conf=5, engine='rdkit', rdkit_ff='MMFF94', ob_gen3D_option='best', large_mol=False) -> None:
+    def __init__(self,
+                 smiles=None,
+                 xyz_path=None,
+                 num_conf=5,
+                 engine='rdkit',
+                 rdkit_ff='MMFF94',
+                 ob_gen3D_option='best',
+                 large_mol=False,
+                 engine_kwargs=None) -> None:
         """Initialize the molecule with a conformational ensemble
 
         Provide either a SMILES string or an XYZ file path. If an XYZ file is
@@ -44,6 +53,11 @@ class molecule(object):
         :type ob_gen3D_option: str
         :param large_mol: large molecule or not (esp with long alkyl chains). Helps with conformer generation, which often fails with rdkit default setting
         :type large_mol: bool
+        :param engine_kwargs: optional dictionary of extra engine-specific parameters. Examples:
+            - engine='rdkit': {'rdkit_ff': 'MMFF94', 'large_mol': True}
+            - engine='openbabel': {'ob_gen3D_option': 'fast'}
+            - engine='crest': {'crest_path': 'crest', 'xtb_path': 'xtb', 'gfn': '2', 'n_threads': 4}
+        :type engine_kwargs: dict
         """
 
         # Validate inputs
@@ -63,26 +77,28 @@ class molecule(object):
             smiles_from_xyz = xyz_mol.write('can').strip().split()[0]
             smiles = smiles_from_xyz
 
-        # run conformer generation
+        # run conformer generation via engine registry
+        engine_kwargs = engine_kwargs or {}
+        # Backward-compatible plumbing of common args
         if engine == 'rdkit':
-            self.elements, \
-            self.conformer_coordinates, \
-            self.connectivity_matrix, \
-            self.charges = generate_conformations_from_rdkit(smiles=smiles, num_conf=num_conf, rdkit_ff=rdkit_ff, large_mol=large_mol)
-
+            engine_kwargs.setdefault('rdkit_ff', rdkit_ff)
+            engine_kwargs.setdefault('large_mol', large_mol)
         elif engine == 'openbabel':
-            self.elements, \
-            self.conformer_coordinates, \
-            self.connectivity_matrix, \
-            self.charges = generate_conformations_from_openbabel(smiles=smiles, num_conf=num_conf,
-                                                                 ob_gen3D_option=ob_gen3D_option)
+            engine_kwargs.setdefault('ob_gen3D_option', ob_gen3D_option)
+
+        gen = get_conformer_engine(engine)
+        self.elements, \
+        self.conformer_coordinates, \
+        self.connectivity_matrix, \
+        self.charges = gen(smiles=smiles, num_conf=num_conf, **engine_kwargs)
 
         # make an internal rdkit mol from the conformational ensemble
         self.mol = get_rdkit_mol(self.elements, self.conformer_coordinates,
                                  self.connectivity_matrix, self.charges)
 
         # fetch identification variables
-        self.can = smiles
+        # Use RDKit to canonicalize SMILES from current mol to ensure consistency
+        self.can = Chem.MolToSmiles(self.mol, canonical=True)
         self.inchi = Chem.MolToInchi(self.mol)
         self.inchikey = Chem.MolToInchiKey(self.mol)
 
