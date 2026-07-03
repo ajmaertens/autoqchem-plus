@@ -105,6 +105,13 @@
         <div style="flex:0 0 auto;display:flex;align-items:flex-end"><a id="eDl" class="dl" href="#" download>⬇ Download CSV</a></div>
       </div>
     </div>
+    <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="mut">Feature analytics ("the +")</div>
+        <button class="sec" style="width:auto;margin:0;padding:7px 12px" onclick="analyze()">Analyze dataset</button>
+      </div>
+      <div id="analytics" style="margin-top:10px"></div>
+    </div>
   </section>
 
   <section class="card full" id="detailCard" style="display:none">
@@ -187,6 +194,28 @@ function updateExport(){
   p.set('preset',document.getElementById('ePreset').value);
   p.set('aggregation',document.getElementById('eAgg').value);
   document.getElementById('eDl').href='/export/descriptors.csv?'+p.toString();
+}
+async function analyze(){
+  const box=document.getElementById('analytics'); box.innerHTML='<div class="mut">analyzing…</div>';
+  let a; try{a=await api('/analytics/dataset?'+exportQuery().toString());}catch(e){box.innerHTML=`<div class="empty">${e.message}</div>`;return;}
+  if(a.note){box.innerHTML=`<div class="empty">${a.note}</div>`;return;}
+  const drop=a.pruned.dropped;
+  box.innerHTML=`<div class="mono" style="font-size:13px">${a.n_molecules} molecules × ${a.n_features} features · `
+    +`pruned to <span class="energy">${a.pruned.kept.length}</span> (dropped ${drop.length} correlated) · `
+    +`${a.near_constant.length} near-constant · clustering: ${a.clusters.method}</div>`
+    +scatterSVG(a.clusters.coords,a.clusters.labels)
+    +(drop.length?`<div class="mut" style="margin-top:8px;font-size:12px">dropped (redundant): ${drop.join(', ')}</div>`:'');
+}
+function scatterSVG(coords,labels){
+  if(!coords||!coords.length)return '';
+  const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
+  const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
+  const W=380,H=200,pad=16,pal=['#6ea8fe','#8b7cff','#4ade80','#fbbf24','#f87171','#22d3ee','#98a2c8'];
+  const sx=v=>pad+(xmax>xmin?(v-xmin)/(xmax-xmin):0.5)*(W-2*pad);
+  const sy=v=>H-pad-(ymax>ymin?(v-ymin)/(ymax-ymin):0.5)*(H-2*pad);
+  const pts=coords.map((c,i)=>`<circle cx="${sx(c[0]).toFixed(1)}" cy="${sy(c[1]).toFixed(1)}" r="5" fill="${pal[((labels[i]%pal.length)+pal.length)%pal.length]}" opacity="0.85"/>`).join('');
+  return `<svg width="${W}" height="${H}" style="margin-top:10px;background:#0f1428;border-radius:9px">${pts}</svg>`
+    +`<div class="mut" style="font-size:11px">molecule diversity map — 2D embedding, colored by cluster</div>`;
 }
 async function submitCalc(){
   if(!currentMol){alert('Add a molecule first');return;}

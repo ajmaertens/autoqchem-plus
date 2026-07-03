@@ -395,6 +395,30 @@ class Services:
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
 
+    def analyze_dataset(self, molecules: list, preset: str = "all",
+                        aggregation: str = "mean", corr_threshold: float = 0.95) -> dict:
+        """Feature analytics over the queried molecules' descriptor matrix."""
+        import numpy as np
+
+        from ..analytics import analyze_matrix
+
+        columns, rows = self.export_descriptor_matrix(molecules, preset=preset,
+                                                      aggregation=aggregation)
+        data_rows = [r for r in rows if any(r.get(c) is not None for c in columns)]
+        mol_ids = [r["molecule"] for r in data_rows]
+        if not columns or len(data_rows) < 2:
+            return {"n_molecules": len(data_rows), "n_features": len(columns),
+                    "molecules": mol_ids,
+                    "note": "need >= 2 molecules with descriptors for analytics"}
+
+        X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
+        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
+        nan = np.isnan(X)
+        X[nan] = np.take(col_mean, np.where(nan)[1])
+        result = analyze_matrix(X, columns, corr_threshold=corr_threshold)
+        result["molecules"] = mol_ids
+        return result
+
     @staticmethod
     def matrix_csv(columns: list, rows: list) -> str:
         import csv
