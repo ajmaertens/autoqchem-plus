@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import uuid
 from typing import Callable, Dict, Optional
 
 from .base import (
@@ -151,7 +152,10 @@ class SGEExecutor(Executor):
         if not spec.workdir:
             raise ValueError("SGEExecutor requires spec.workdir (files to stage)")
         self._counter += 1
-        rundir = f"{self.scratch_base}/{spec.name}-{self._counter}"
+        # Unique per submission (uuid) so a fresh, empty rundir is guaranteed --
+        # otherwise a reused name inherits stale restart files (e.g. ORCA's .gbw),
+        # which corrupts the run ("input geometry does not match current geometry").
+        rundir = f"{self.scratch_base}/{spec.name}-{self._counter}-{uuid.uuid4().hex[:8]}"
         job_sh, inner = self._scripts(spec, rundir)
         with open(os.path.join(spec.workdir, "job.sh"), "w") as f:
             f.write(job_sh)
