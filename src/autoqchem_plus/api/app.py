@@ -13,7 +13,7 @@ from typing import List, Optional
 import os
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
 from .. import __version__
 from .schemas import (
@@ -93,6 +93,18 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             engine=calc.engine, workflow=calc.workflow, status=record.status.value,
             remote_job_id=record.remote_job_id,
         )
+
+    @app.get("/calculations", response_model=List[CalculationOut])
+    def list_calculations():
+        return services.list_calculations()
+
+    @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
+    def molecule_svg(inchikey: str):
+        try:
+            svg = services.molecule_svg(inchikey)
+        except MoleculeNotFound:
+            raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
+        return Response(content=svg, media_type="image/svg+xml")
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
     def get_calculation(calc_id: str):

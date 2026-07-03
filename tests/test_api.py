@@ -141,3 +141,19 @@ def test_submit_runs_and_surfaces_energy_without_racing():
         time.sleep(0.05)
     assert energy == pytest.approx(-5.0701)
     assert not seen_done_null           # status never reports done before energy is populated
+
+
+def test_list_calculations_and_molecule_svg():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO"})
+    inchikey = client.get("/molecules").json()[0]["inchikey"]
+    # SVG depiction (RDKit, self-contained)
+    svg = client.get(f"/molecules/{inchikey}/svg")
+    assert svg.status_code == 200 and svg.headers["content-type"].startswith("image/svg")
+    assert "<svg" in svg.text
+    # empty then one calculation listed
+    assert client.get("/calculations").json() == []
+    cid = client.post("/calculations", json={"inchikey": inchikey, "engine": "xtb"}).json()["id"]
+    listed = client.get("/calculations").json()
+    assert len(listed) == 1 and listed[0]["id"] == cid and listed[0]["engine"] == "xtb"
+    assert client.get("/molecules/NOPE/svg").status_code == 404

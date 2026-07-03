@@ -167,6 +167,34 @@ class Services:
             raise KeyError(calc_id)
         return record
 
+    def list_calculations(self) -> List[dict]:
+        """All calculations, most recent first (for the job dashboard)."""
+        rows = []
+        for cid, rec in self._jobs.all().items():
+            m = rec.spec.metadata
+            rows.append({
+                "id": cid, "inchikey": str(m.get("inchikey", "")),
+                "engine": str(m.get("engine", "")), "workflow": str(m.get("workflow", "")),
+                "status": rec.status.value,
+                "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
+                "energy_h": self._energy.get(cid), "remote_job_id": rec.remote_job_id,
+            })
+        return list(reversed(rows))
+
+    def molecule_svg(self, inchikey: str) -> str:
+        """2D depiction of a molecule as an SVG string (RDKit, no external deps)."""
+        mol_row = self.get_molecule(inchikey)
+        from rdkit import Chem
+        from rdkit.Chem.Draw import rdMolDraw2D
+
+        mol = Chem.MolFromSmiles(mol_row["canonical_smiles"])
+        drawer = rdMolDraw2D.MolDraw2DSVG(320, 240)
+        opts = drawer.drawOptions()
+        opts.clearBackground = False
+        drawer.DrawMolecule(mol)
+        drawer.FinishDrawing()
+        return drawer.GetDrawingText()
+
     def calculation_id(self, record: JobRecord) -> str:
         for k, v in self._jobs.all().items():
             if v is record:
