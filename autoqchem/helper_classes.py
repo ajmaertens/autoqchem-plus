@@ -3,21 +3,22 @@ import os
 import numpy as np
 from dataclasses import dataclass
 
-import yaml
-
-#config = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", "config.yml")))
+# Runtime configuration. Secrets (DB user/password) come from environment
+# variables ONLY -- never hard-code or commit them. See .env.example for the
+# full list. Non-secret defaults (resources, DB host/port) may also be
+# overridden via env vars.
 config = {
     'resources': {
-        'wall_time': "23:59:00",
-        'atoms_per_processor': 6,
-        'max_processors': 20,
-        'ram_per_processor': 2,
+        'wall_time': os.environ.get("AUTOQCHEM_WALL_TIME", "23:59:00"),
+        'atoms_per_processor': int(os.environ.get("AUTOQCHEM_ATOMS_PER_PROCESSOR", "6")),
+        'max_processors': int(os.environ.get("AUTOQCHEM_MAX_PROCESSORS", "20")),
+        'ram_per_processor': int(os.environ.get("AUTOQCHEM_RAM_PER_PROCESSOR", "2")),
     },
-    'mongoDB':{
-        'host': "autoqchem.org",
-        'port': 27017,
-        'user': "acqWriter",
-        'password': "dftworks",
+    'mongoDB': {
+        'host': os.environ.get("AUTOQCHEM_DB_HOST", "autoqchem.org"),
+        'port': int(os.environ.get("AUTOQCHEM_DB_PORT", "27017")),
+        'user': os.environ.get("AUTOQCHEM_DB_USER"),
+        'password': os.environ.get("AUTOQCHEM_DB_PASSWORD"),
     }
 }
 
