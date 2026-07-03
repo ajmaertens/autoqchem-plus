@@ -183,4 +183,43 @@ def _register_toy_model(services: Services) -> None:
                             ModelRecord("reactivity:demo", 1, "reactivity", "dft", fnames, "demo"))
 
 
-app = create_app(build_offline_services() if os.environ.get("AQP_DEMO_OFFLINE") else build_demo_services())
+def _load_legacy_env() -> None:
+    """Load .env.legacy (project root, gitignored) into os.environ if present, so
+    credentials/tag don't depend on the launcher shell sourcing the file."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    path = os.path.join(root, ".env.legacy")
+    if not os.path.isfile(path):
+        return
+    for line in open(path):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+def build_legacy_services() -> Services:
+    """Import a tag from the legacy autoqchem.org Mongo (read-only) so the real
+    corpus is browsable in the new frontend. Env: AQP_LEGACY_TAG, AQP_LEGACY_LIMIT,
+    AUTOQCHEM_DB_USER/PASSWORD (or .env.legacy at the project root)."""
+    from ..persistence import LegacyMongoImporter
+
+    _load_legacy_env()
+    services = Services(known_engines=("xtb", "gaussian"))
+    _register_toy_model(services)
+    tag = os.environ.get("AQP_LEGACY_TAG")
+    if tag:
+        importer = LegacyMongoImporter()          # creds from env; read-only
+        importer.import_tag(services, tag, limit=int(os.environ.get("AQP_LEGACY_LIMIT", "30")))
+    return services
+
+
+def _select_services() -> Services:
+    mode = os.environ.get("AQP_DEMO_MODE")
+    if mode == "legacy":
+        return build_legacy_services()
+    if os.environ.get("AQP_DEMO_OFFLINE"):
+        return build_offline_services()
+    return build_demo_services()
+
+
+app = create_app(_select_services())

@@ -58,3 +58,28 @@ def test_filesystem_blob_store_content_addressed_dedup(tmp_path):
     # exactly one file on disk for the deduped blob
     files = [f for _, _, fs in os.walk(tmp_path / "blobs") for f in fs]
     assert len(files) == 1
+
+
+def test_legacy_importer_parsing_without_connection():
+    """descriptor_rows / geometry_xyz / representative on legacy-shaped docs (no Mongo)."""
+    from autoqchem_plus.persistence import LegacyMongoImporter as L
+    confs = [
+        {"weight": 0.2, "labels": ["O", "H", "H"],
+         "descriptors": {"E_scf": -76.4, "homo_energy": -0.3, "converged": True, "stoich": "H2O"},
+         "atom_descriptors": {"Mulliken_charge": [-0.8, 0.4, 0.4], "VBur": [10.0, 1.0, 1.0],
+                              "X": [0.0, 0.7, -0.7], "Y": [0.0, 0.0, 0.0], "Z": [0.1, -0.5, -0.5]}},
+        {"weight": 0.8, "labels": ["O", "H", "H"],
+         "descriptors": {"E_scf": -76.41, "homo_energy": -0.31, "converged": True},
+         "atom_descriptors": {"Mulliken_charge": [-0.82, 0.41, 0.41],
+                              "X": [0.0, 0.75, -0.75], "Y": [0.0, 0.0, 0.0], "Z": [0.12, -0.48, -0.48]}},
+    ]
+    rep = L.representative(confs)
+    assert rep["weight"] == 0.8                          # highest-weight conformer
+    rows = L.descriptor_rows(rep)
+    g = {r["name"]: r["value"] for r in rows if r["scope"] == "global"}
+    assert g["E_scf"] == -76.41 and "converged" not in g  # bools/strings skipped
+    atomic = [r for r in rows if r["scope"] == "atomic"]
+    assert {r["name"] for r in atomic} == {"Mulliken_charge"}   # X/Y/Z excluded; VBur absent here
+    assert atomic[0]["atom_label"] == "O"
+    xyz = L.geometry_xyz(rep)
+    assert xyz.startswith("3\n") and "O 0.000000" in xyz
