@@ -1,0 +1,156 @@
+"""Unit tests for the engine-agnostic featurizer.
+
+The descriptor math is tested on plain numpy arrays; the end-to-end path is
+tested on a synthetic cclib ``ccData`` object, so no real QM log file is needed.
+"""
+import math
+
+import numpy as np
+import pytest
+
+from autoqchem_plus.featurize import Descriptor, descriptors_from_ccdata
+from autoqchem_plus.featurize.descriptors import (
+    dipole_magnitude,
+    electronic_descriptors,
+    frontier_orbitals,
+)
+
+
+# --- pure descriptor math -------------------------------------------------
+
+def test_frontier_orbitals_restricted():
+    moenergies = [np.array([-10.0, -8.0, -5.0, 1.0, 3.0])]
+    homos = np.array([1])  # HOMO at index 1 -> -8.0 ; LUMO -> -5.0
+    homo, lumo = frontier_orbitals(moenergies, homos)
+    assert homo == -8.0
+    assert lumo == -5.0
+
+
+def test_frontier_orbitals_unrestricted_takes_extremes():
+    # alpha HOMO -6, beta HOMO -7 -> HOMO = max = -6
+    # alpha LUMO -1, beta LUMO -2 -> LUMO = min = -2
+    moenergies = [np.array([-9.0, -6.0, -1.0, 2.0]),
+                  np.array([-9.0, -7.0, -2.0, 2.0])]
+    homos = np.array([1, 1])
+    homo, lumo = frontier_orbitals(moenergies, homos)
+    assert homo == -6.0
+    assert lumo == -2.0
+
+
+def test_frontier_orbitals_no_virtual_gives_none_lumo():
+    moenergies = [np.array([-10.0, -8.0])]  # HOMO is last MO
+    homos = np.array([1])
+    homo, lumo = frontier_orbitals(moenergies, homos)
+    assert homo == -8.0
+    assert lumo is None
+
+
+def test_frontier_orbitals_missing_inputs():
+    assert frontier_orbitals(None, None) == (None, None)
+    assert frontier_orbitals([np.array([1.0])], np.array([])) == (None, None)
+
+
+def test_electronic_descriptors_values():
+    d = electronic_descriptors(homo=-8.0, lumo=-4.0)
+    assert d["homo_lumo_gap"] == 4.0
+    assert d["electronegativity"] == pytest.approx(6.0)   # -(-8 + -4)/2
+    assert d["hardness"] == pytest.approx(2.0)            # (-4 - -8)/2
+
+
+def test_electronic_descriptors_missing():
+    d = electronic_descriptors(homo=None, lumo=-4.0)
+    assert d["electronegativity"] is None
+    assert d["hardness"] is None
+    assert d["homo_lumo_gap"] is None
+
+
+def test_dipole_magnitude():
+    moments = [np.array([0.0, 0.0, 0.0]), np.array([3.0, 4.0, 0.0])]
+    assert dipole_magnitude(moments) == pytest.approx(5.0)
+    assert dipole_magnitude(None) is None
+    assert dipole_magnitude([np.array([0.0, 0.0, 0.0])]) is None
+
+
+# --- Descriptor data model ------------------------------------------------
+
+def test_descriptor_to_row_global():
+    d = Descriptor("scf_energy", "global", -100.5, units="eV")
+    assert d.to_row() == {
+        "name": "scf_energy", "scope": "global",
+        "atom_index": None, "atom_label": None, "value": -100.5,
+    }
+
+
+def test_descriptor_scope_validation():
+    with pytest.raises(ValueError):
+        Descriptor("x", "atomic", 0.1)  # atomic requires atom_index
+    with pytest.raises(ValueError):
+        Descriptor("x", "global", 0.1, atom_index=0)  # global forbids it
+    with pytest.raises(ValueError):
+        Descriptor("x", "nonsense", 0.1)
+
+
+# --- end-to-end on a synthetic ccData -------------------------------------
+
+def _synthetic_ccdata():
+    from cclib.parser.data import ccData
+
+    return ccData({
+        "scfenergies": np.array([-100.5]),                 # eV
+        "moenergies": [np.array([-10.0, -8.0, -5.0, 1.0])],  # HOMO -8, LUMO -5
+        "homos": np.array([1]),
+        "atomnos": np.array([6, 1, 1, 1, 1]),              # CH4
+        "atomcharges": {"mulliken": np.array([-0.4, 0.1, 0.1, 0.1, 0.1])},
+        "charge": 0,
+        "mult": 1,
+        "moments": [np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.5])],
+        "metadata": {"package": "Gaussian", "package_version": "g16"},
+    })
+
+
+def test_descriptors_from_ccdata_end_to_end():
+    result = descriptors_from_ccdata(_synthetic_ccdata())
+
+    assert result.engine == "Gaussian"
+    assert result.engine_version == "g16"
+    assert result.charge == 0
+    assert result.multiplicity == 1
+    assert result.n_atoms == 5
+    assert result.warnings == []
+
+    g = {d.name: d.value for d in result.global_descriptors()}
+    assert g["scf_energy"] == -100.5
+    assert g["homo_energy"] == -8.0
+    assert g["lumo_energy"] == -5.0
+    assert g["homo_lumo_gap"] == 3.0
+    assert g["electronegativity"] == pytest.approx(6.5)
+    assert g["hardness"] == pytest.approx(1.5)
+    assert g["dipole"] == pytest.approx(1.5)
+
+    atomic = result.atomic_descriptors()
+    assert len(atomic) == 5
+    assert all(d.name == "mulliken_charge" for d in atomic)
+    assert atomic[0].atom_label == "C"
+    assert atomic[1].atom_label == "H"
+    assert atomic[0].value == pytest.approx(-0.4)
+    # atomic charges should sum to the molecular charge
+    assert sum(d.value for d in atomic) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_descriptors_from_ccdata_degrades_gracefully():
+    from cclib.parser.data import ccData
+
+    result = descriptors_from_ccdata(ccData({"charge": 0, "mult": 1}))
+    # no crash; everything missing is recorded as warnings, nothing is stored
+    assert "no scfenergies in output" in result.warnings
+    assert "could not determine HOMO/LUMO" in result.warnings
+    assert "no atomic charges in output" in result.warnings
+    # a tidy store holds no NULL rows: missing descriptors are simply absent
+    assert result.descriptors == []
+
+
+def test_to_rows_shape_matches_db_columns():
+    rows = descriptors_from_ccdata(_synthetic_ccdata()).to_rows()
+    assert rows
+    for row in rows:
+        assert set(row) == {"name", "scope", "atom_index", "atom_label", "value"}
