@@ -1,0 +1,117 @@
+"""Beta demo app: the API wired to REAL compute on Hoffman2 (SGE) + a toy model.
+
+Run locally (never touches the live DB; compute goes to Hoffman2 over SSH):
+
+    PYTHONPATH=src python -m uvicorn autoqchem_plus.api.demo:app --port 8000
+    # open http://127.0.0.1:8000
+
+Override the cluster via env: AQP_HOFFMAN2_HOST, AQP_HOFFMAN2_SCRATCH.
+"""
+from __future__ import annotations
+
+import os
+
+import numpy as np
+
+from ..engines import CRESTEngine, GaussianEngine, ORCAEngine, XTBEngine
+from ..execute.remote import SGEExecutor, SSHRemote
+from ..model import BootstrapEnsembleRegressor
+from ..model.registry import ModelRecord
+from .app import create_app
+from .services import Services
+
+
+def build_demo_services() -> Services:
+    host = os.environ.get("AQP_HOFFMAN2_HOST", "hoffman2")
+    scratch = os.environ.get("AQP_HOFFMAN2_SCRATCH", "/u/scratch/m/maertens/aqp_runs")
+
+    # Hoffman2-specific invocation: ORCA must be called by full path; Gaussian
+    # runs via the g16 module. Modules loaded per engine on the cluster.
+    orca_bin = os.environ.get("AQP_ORCA_BIN", "/u/local/apps/orca/6.0.0/openmpi-4.1.6/orca")
+    crest_bin = os.environ.get("AQP_CREST_BIN", "/u/home/m/maertens/bin/crest/crest")
+    # crest loads the xtb module (its backend); others load their own module
+    module_map = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0",
+                  "gaussian": "gaussian/g16c02_avx", "crest": "xtb/6.4.1"}
+    executor = SGEExecutor(SSHRemote(host), scratch, module_map=module_map,
+                           walltime="00:30:00", mem="8G")
+    engines = {
+        "xtb": XTBEngine(),
+        "orca": ORCAEngine(binary=orca_bin),
+        "gaussian": GaussianEngine(),          # PBE1PBE/6-31G(d) single point
+        "crest": CRESTEngine(binary=crest_bin),  # GFN2-xTB conformer search
+    }
+    services = Services(known_engines=("xtb", "orca", "gaussian", "crest"),
+                        executor=executor, engines=engines)
+    _register_toy_model(services)
+    return services
+
+
+def build_offline_services() -> Services:
+    """Cluster-free demo: LocalExecutor + stub engines that emit a bundled real
+    Gaussian log, so the full UI (incl. descriptor extraction) works with no SSH.
+    Set AQP_DEMO_OFFLINE=1. Values are illustrative, not molecule-specific."""
+    import sys
+
+    from ..engines.base import Engine, EngineOutput
+    from ..engines.gaussian import parse_energy as g16_energy
+    from ..engines.xtb import parse_energy as xtb_energy
+    from ..execute import JobSpec, LocalExecutor
+
+    sample = os.path.join(os.path.dirname(__file__), "samples", "g16_water.log")
+
+    class OfflineGaussian(Engine):
+        name, kind, descriptor_log = "gaussian", "dft", "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            code = (f"import shutil,time; time.sleep(1); "
+                    f"shutil.copy({sample!r}, {os.path.join(workdir, 'mol.log')!r})")
+            return JobSpec(name="g", workdir=workdir, metadata={"engine": "gaussian"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            p = os.path.join(workdir, "mol.log")
+            t = open(p, errors="ignore").read() if os.path.isfile(p) else ""
+            return EngineOutput(engine="gaussian", energy_h=g16_energy(t))
+
+    class OfflineXTB(Engine):
+        name, kind, descriptor_log = "xtb", "xtb", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="x", workdir=workdir, metadata={"engine": "xtb"},
+                           command=[sys.executable, "-c",
+                                    "import time; time.sleep(1); print('TOTAL ENERGY  -11.3909 Eh')"])
+        def parse(self, result, workdir):
+            t = open(result.stdout_path).read() if result.stdout_path and os.path.isfile(result.stdout_path) else ""
+            return EngineOutput(engine="xtb", energy_h=xtb_energy(t))
+
+    ensemble = os.path.join(os.path.dirname(__file__), "samples", "crest_ensemble.xyz")
+
+    class OfflineCREST(Engine):
+        name, kind, descriptor_log = "crest", "xtb", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            dst = os.path.join(workdir, "crest_conformers.xyz")
+            code = f"import shutil,time; time.sleep(1); shutil.copy({ensemble!r}, {dst!r})"
+            return JobSpec(name="c", workdir=workdir, metadata={"engine": "crest"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            from ..engines.crest import parse_crest_energies
+            es = parse_crest_energies(workdir)
+            return EngineOutput(engine="crest", energy_h=min(es) if es else None,
+                                conformer_energies_h=es,
+                                ensemble_path=os.path.join(workdir, "crest_conformers.xyz"))
+
+    services = Services(known_engines=("xtb", "gaussian", "crest"), executor=LocalExecutor(),
+                        engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian(),
+                                 "crest": OfflineCREST()})
+    _register_toy_model(services)
+    return services
+
+
+def _register_toy_model(services: Services) -> None:
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(80, 2))
+    y = X @ np.array([1.3, -0.7]) + 0.05 * rng.normal(size=80)
+    model = BootstrapEnsembleRegressor(n_estimators=30, alpha=0.1, seed=0).fit(X, y)
+    fnames = ["homo_lumo_gap_eV", "dipole"]
+    services.register_model("reactivity", model, fnames,
+                            ModelRecord("reactivity:demo", 1, "reactivity", "dft", fnames, "demo"))
+
+
+app = create_app(build_offline_services() if os.environ.get("AQP_DEMO_OFFLINE") else build_demo_services())

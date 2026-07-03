@@ -51,6 +51,9 @@ class Engine(abc.ABC):
     #: maps to ``method.kind`` in db/schema/001_core_schema.sql
     #: (dft|mlip|xtb|semiempirical|ff). CREST samples with GFN-xTB -> 'xtb'.
     kind: str = "xtb"
+    #: output file (in the run dir) to feed the cclib featurizer for descriptor
+    #: extraction; None if this engine produces no descriptor-bearing output.
+    descriptor_log: Optional[str] = "engine_stdout.txt"
 
     @abc.abstractmethod
     def build_jobspec(self, input_xyz: str, workdir: str, **opts) -> JobSpec:
@@ -81,9 +84,10 @@ def run_engine(
     handle = executor.submit(spec)
     while executor.poll(handle) not in (JobStatus.DONE, JobStatus.FAILED):
         sleep(poll_interval)
-    result = executor.result(handle)
+    # fetch (remote executors) / locate (local) outputs into a known dir
+    result = executor.result(handle, local_dir=os.path.join(workdir, "_out"))
 
-    out = engine.parse(result, workdir)
+    out = engine.parse(result, result.output_dir or workdir)
     out.status = result.status
     out.failure_kind = result.failure_kind
     out.stdout_path = result.stdout_path

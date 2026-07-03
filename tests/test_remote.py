@@ -46,7 +46,9 @@ def test_ssh_remote_run_uses_login_shell():
         return (0, "ok", "")
 
     SSHRemote("hoffman2", runner=runner).run("echo hi")
-    assert calls["argv"] == ["ssh", "-o", "BatchMode=yes", "hoffman2", "bash -l"]
+    argv = calls["argv"]
+    assert argv[0] == "ssh" and argv[-2:] == ["hoffman2", "bash -l"]
+    assert "BatchMode=yes" in argv and "ConnectTimeout=15" in argv   # fail-fast opts
     assert calls["input"] == "echo hi"          # script piped to a login shell
 
 

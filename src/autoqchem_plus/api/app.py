@@ -10,12 +10,16 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+import os
+
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse, Response
 
 from .. import __version__
 from .schemas import (
     CalculationIn,
     CalculationOut,
+    DatasetMolecule,
     Health,
     MoleculeIn,
     MoleculeOut,
@@ -43,6 +47,21 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     services = services or Services()
     app = FastAPI(title="Auto-QChem+ API", version=__version__)
     require_api_key = _require_api_key_factory(services)
+
+    # bundled static assets (3Dmol.js for the conformer viewer) -- offline-safe
+    static_dir = os.path.join(os.path.dirname(__file__), "static")
+    if os.path.isdir(static_dir):
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def index():
+        path = os.path.join(os.path.dirname(__file__), "frontend.html")
+        if not os.path.isfile(path):
+            return HTMLResponse("<h1>Auto-QChem+ API</h1><p>See <a href='/docs'>/docs</a>.</p>")
+        with open(path) as f:
+            return HTMLResponse(f.read())
 
     @app.get("/health", response_model=Health)
     def health():
@@ -76,10 +95,51 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"molecule {calc.inchikey} not found")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        calc_id = services.calculation_id(record)
         return CalculationOut(
-            id=services.calculation_id(record), inchikey=calc.inchikey,
+            id=calc_id, inchikey=calc.inchikey,
             engine=calc.engine, workflow=calc.workflow, status=record.status.value,
+            remote_job_id=record.remote_job_id,
         )
+
+    @app.get("/calculations", response_model=List[CalculationOut])
+    def list_calculations():
+        return services.list_calculations()
+
+    # --- dataset browsing / query / export (Phase C) ---
+    @app.get("/tags", response_model=List[str])
+    def list_tags():
+        return services.list_tags()
+
+    @app.get("/dataset/molecules", response_model=List[DatasetMolecule])
+    def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
+                          smiles: Optional[str] = None):
+        try:
+            return services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/export/descriptors.csv", include_in_schema=False)
+    def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
+                           smiles: Optional[str] = None, preset: str = "min_max",
+                           aggregation: str = "boltzmann"):
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        columns, rows = services.export_descriptor_matrix(mols, preset=preset, aggregation=aggregation)
+        csv_text = services.matrix_csv(columns, rows)
+        fname = f"descriptors_{preset}_{aggregation}.csv"
+        return Response(content=csv_text, media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
+    def molecule_svg(inchikey: str):
+        try:
+            svg = services.molecule_svg(inchikey)
+        except MoleculeNotFound:
+            raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
+        return Response(content=svg, media_type="image/svg+xml")
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
     def get_calculation(calc_id: str):
@@ -93,7 +153,44 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             engine=str(meta.get("engine", "")), workflow=str(meta.get("workflow", "")),
             status=record.status.value,
             failure_kind=record.failure_kind.value if record.failure_kind else None,
+            energy_h=services.calculation_energy(calc_id),
+            remote_job_id=record.remote_job_id,
         )
+
+    @app.get("/calculations/{calc_id}/descriptors", include_in_schema=True)
+    def get_descriptors(calc_id: str):
+        try:
+            rows = services.get_descriptors(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return {
+            "calculation": calc_id,
+            "global": [r for r in rows if r["scope"] == "global"],
+            "atomic": [r for r in rows if r["scope"] == "atomic"],
+        }
+
+    @app.get("/calculations/{calc_id}/conformers")
+    def get_conformers(calc_id: str):
+        try:
+            confs = services.get_conformers(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return {
+            "calculation": calc_id,
+            "conformers": [
+                {"index": i, "energy_h": c.get("energy_h"), "xyz": c["xyz"]}
+                for i, c in enumerate(confs)
+            ],
+        }
+
+    @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
+    def get_descriptors_csv(calc_id: str):
+        try:
+            csv_text = services.descriptors_csv(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return Response(content=csv_text, media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
 
     # --- property prediction: read (inference) ---
     @app.post("/predict", response_model=PredictOut)

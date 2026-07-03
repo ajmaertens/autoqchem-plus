@@ -51,10 +51,14 @@ def test_orca_parse_energy():
     assert orca_energy("nothing") is None
 
 
-def test_crest_parse_energies_from_file(tmp_path):
-    (tmp_path / "crest.energies").write_text("-5.0701 0.00\n-5.0698 0.19\n-5.0690 0.71\n")
+def test_crest_parse_energies_from_ensemble(tmp_path):
+    # CREST ensemble: absolute Hartree energies on each conformer's comment line
+    # (matches real CREST 3.0.2 output). natoms / energy / coords per block.
+    (tmp_path / "crest_conformers.xyz").write_text(
+        "1\n      -11.39433939\nH 0 0 0\n"
+        "1\n      -11.39186743\nH 0 0 0\n")
     energies = parse_crest_energies(str(tmp_path))
-    assert energies == pytest.approx([-5.0701, -5.0698, -5.0690])
+    assert energies == pytest.approx([-11.39433939, -11.39186743])
 
 
 def test_crest_parse_energies_fallback_to_crest_out(tmp_path):
@@ -87,9 +91,11 @@ def test_write_orca_input_composite_method_no_basis(tmp_path):
 
 
 def test_crest_build_jobspec(water_xyz, tmp_path):
-    spec = CRESTEngine().build_jobspec(water_xyz, str(tmp_path), gfn=2)
+    spec = CRESTEngine().build_jobspec(water_xyz, str(tmp_path), gfn=2, threads=4)
     assert spec.command[0] == "crest"
-    assert spec.command[-2:] == ["--gfn", "2"]
+    assert "--gfn2" in spec.command                 # CREST 3.x one-token method flag
+    assert spec.command[-2:] == ["-T", "4"]         # threads
+    assert spec.resources["pe_shared"] == 4         # -> SGE `-pe shared 4`
     assert CRESTEngine().kind == "xtb"   # GFN-xTB sampling
 
 
@@ -127,3 +133,36 @@ def test_run_engine_propagates_failure(tmp_path):
     assert out.status is JobStatus.FAILED
     assert out.failure_kind is not None      # classified by the executor
     assert out.energy_h is None
+
+
+# --- Gaussian engine (validated live on Hoffman2) -------------------------
+
+def test_gaussian_parse_scf_done():
+    from autoqchem_plus.engines.gaussian import parse_energy
+    text = "  SCF Done:  E(RPBE1PBE) =  -76.3244476903     A.U. after    9 cycles\n"
+    assert parse_energy(text) == pytest.approx(-76.3244476903)
+    assert parse_energy("no scf here") is None
+
+
+def test_gaussian_build_jobspec_writes_gjf(tmp_path):
+    from autoqchem_plus.engines import GaussianEngine
+    xyz = tmp_path / "w.xyz"
+    xyz.write_text("1\n\nO 0 0 0\n")
+    spec = GaussianEngine(method="B3LYP", basis="6-31G(d)").build_jobspec(str(xyz), str(tmp_path))
+    assert spec.command == ["g16", "mol.gjf"]
+    gjf = (tmp_path / "mol.gjf").read_text()
+    assert "#p B3LYP/6-31G(d) SP" in gjf and gjf.rstrip().endswith("O  0.00000000  0.00000000  0.00000000") is False
+    assert "%mem=" in gjf and "0 1" in gjf
+
+
+def test_parse_xyz_conformers_multi():
+    from autoqchem_plus.engines.inputs import parse_xyz_conformers
+    import tempfile, os
+    text = ("2\n      -10.5\nH 0 0 0\nH 0 0 1\n"
+            "2\n      -10.4\nH 0 0 0\nH 0 0 1.1\n")
+    p = os.path.join(tempfile.mkdtemp(), "e.xyz"); open(p, "w").write(text)
+    confs = parse_xyz_conformers(p)
+    assert len(confs) == 2
+    assert confs[0]["energy_h"] == -10.5 and confs[1]["energy_h"] == -10.4
+    assert confs[0]["xyz"].startswith("2\n")
+    assert parse_xyz_conformers("/no/such/file") == []

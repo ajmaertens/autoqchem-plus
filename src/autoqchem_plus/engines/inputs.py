@@ -40,6 +40,39 @@ def smiles_to_xyz(smiles: str, path: str, name: str = "mol") -> Tuple[str, int]:
     return path, mol.GetNumAtoms()
 
 
+def parse_xyz_conformers(path: str) -> List[dict]:
+    """Parse a single- or multi-conformer .xyz into ``[{energy_h, xyz}]``.
+
+    Each block is ``natoms`` / comment / coords; the first float in the comment
+    line (if any) is the energy (Hartree). ``xyz`` is the raw block, ready for a
+    3D viewer.
+    """
+    if not os.path.isfile(path):
+        return []
+    with open(path) as f:
+        lines = f.readlines()
+    confs: List[dict] = []
+    i = 0
+    while i < len(lines):
+        try:
+            n = int(lines[i].strip())
+        except (ValueError, IndexError):
+            break
+        if i + n + 2 > len(lines):
+            break
+        block = lines[i:i + n + 2]
+        energy = None
+        for tok in lines[i + 1].split():
+            try:
+                energy = float(tok)
+                break
+            except ValueError:
+                continue
+        confs.append({"energy_h": energy, "xyz": "".join(block)})
+        i += n + 2
+    return confs
+
+
 def read_xyz(xyz_path: str) -> List[Tuple[str, float, float, float]]:
     """Parse an .xyz file into ``[(symbol, x, y, z), ...]``."""
     with open(xyz_path) as f:

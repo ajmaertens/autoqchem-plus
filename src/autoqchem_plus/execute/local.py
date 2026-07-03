@@ -112,20 +112,23 @@ class LocalExecutor(Executor):
             job.failure_kind = self._classify(rc, *self._read_output(job))
         return job.final_status
 
-    def result(self, handle: JobHandle) -> JobResult:
+    def result(self, handle: JobHandle, local_dir: str = None) -> JobResult:
+        # local_dir is accepted for interface parity with remote executors
+        # (outputs already live locally, so it is ignored here).
         job = self._require(handle)
         status = self.poll(handle)
         if status not in (JobStatus.DONE, JobStatus.FAILED):
             # not finished yet; report the live status without a terminal verdict
             return JobResult(status=status, exit_code=None,
                              stdout_path=job.stdout_path, stderr_path=job.stderr_path,
-                             detail="job still running")
+                             output_dir=job.spec.workdir, detail="job still running")
         return JobResult(
             status=status,
             failure_kind=job.failure_kind,
             exit_code=job.exit_code,
             stdout_path=job.stdout_path,
             stderr_path=job.stderr_path,
+            output_dir=job.spec.workdir,     # outputs already live here
             detail="" if status is JobStatus.DONE else f"exit={job.exit_code}",
         )
 

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-QChem+ · beta</title>
+<style>
+  :root{--bg:#0d1020;--panel:#161b30;--ink:#eaeefb;--mut:#98a2c8;--line:#2b3358;
+        --acc:#6ea8fe;--acc2:#8b7cff;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;}
+  *{box-sizing:border-box}
+  body{margin:0;font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);
+       min-height:100vh;background:radial-gradient(1200px 500px at 80% -10%,#1a2247 0%,var(--bg) 55%)}
+  header{padding:18px 26px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+         background:rgba(13,16,32,.6);backdrop-filter:blur(6px);position:sticky;top:0;z-index:5}
+  header h1{margin:0;font-size:19px;letter-spacing:.3px;background:linear-gradient(90deg,#fff,#a9c1ff);
+            -webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .tag{background:linear-gradient(90deg,var(--acc),var(--acc2));color:#0b0e1a;font-size:11px;padding:3px 9px;border-radius:20px;font-weight:800}
+  .sub{color:var(--mut);font-size:13px;margin-left:auto}.sub b{color:var(--ink)}
+  main{max-width:1180px;margin:0 auto;padding:22px;display:grid;grid-template-columns:360px 1fr;gap:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .card h2{margin:0 0 14px;font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:var(--mut)}
+  .full{grid-column:1/-1}
+  label{display:block;font-size:12px;color:var(--mut);margin:12px 0 5px}
+  input,select{width:100%;padding:10px 12px;background:#0f1428;border:1px solid var(--line);border-radius:9px;color:var(--ink);font-size:14px}
+  input:focus,select:focus{outline:none;border-color:var(--acc)}
+  .row{display:flex;gap:10px}.row>*{flex:1}
+  button{margin-top:14px;padding:11px 16px;background:linear-gradient(90deg,var(--acc),var(--acc2));color:#0b0e1a;border:0;border-radius:9px;font-weight:800;cursor:pointer;font-size:14px;width:100%}
+  button:hover{filter:brightness(1.08)}button:active{transform:translateY(1px)}
+  button.sec{background:#26305a;color:var(--ink)}
+  .struct{margin-top:14px;background:#f6f8ff;border-radius:11px;height:200px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .struct img{max-width:100%;max-height:100%}.struct .ph{color:#8894c0;font-size:13px}
+  .ident{margin-top:10px;font-size:12px;color:var(--mut)}
+  .ident code{color:var(--acc);font-family:ui-monospace,Menlo,monospace}
+  table{width:100%;border-collapse:collapse;margin-top:4px}
+  th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);padding:8px 10px;border-bottom:1px solid var(--line)}
+  td{padding:10px;border-bottom:1px solid #222a49;font-size:13.5px;vertical-align:middle}tr:last-child td{border-bottom:0}
+  .mono{font-family:ui-monospace,Menlo,monospace}.mut{color:var(--mut)}
+  .energy{color:var(--ok)}
+  .eng{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:#26305a;color:#b9c6f5}
+  .badge{font-size:11px;font-weight:800;padding:3px 9px;border-radius:20px;display:inline-flex;gap:6px;align-items:center}
+  .dot{width:7px;height:7px;border-radius:50%}
+  .b-created,.b-submitted{background:#26305a;color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
+  .b-running{background:#3a2f14;color:var(--warn)}.b-running .dot{background:var(--warn);animation:pulse 1s infinite}
+  .b-done{background:#12331f;color:var(--ok)}.b-done .dot{background:var(--ok)}
+  .b-failed{background:#3a1717;color:var(--err)}.b-failed .dot{background:var(--err)}
+  @keyframes pulse{50%{opacity:.35}}
+  .empty{color:var(--mut);font-size:13px;padding:20px 10px;text-align:center}
+  .hint{font-size:12px;color:var(--mut);margin-top:8px}
+  .pred{margin-top:12px;font-size:15px;font-family:ui-monospace,Menlo,monospace}
+  .grid{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
+  .molcard{width:158px;border:1px solid var(--line);border-radius:10px;padding:9px;background:#141931}
+  .molcard .thumb{background:#f6f8ff;border-radius:7px;height:96px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .molcard .thumb img{max-width:100%;max-height:100%}
+  .molcard .cap{margin-top:7px;font-size:12px}
+  .molcard .tags{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
+  .chip{font-size:10px;font-weight:700;background:#2a3155;color:#b9c6f5;border-radius:20px;padding:2px 7px}
+  .dl{display:inline-block;padding:11px 16px;border-radius:9px;font-weight:800;text-decoration:none;color:var(--ink);background:#26305a}
+  a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Auto-QChem+</h1><span class="tag">BETA</span>
+  <span class="sub">local API · compute on <b>Hoffman2</b> (SGE/qsub) · <a href="/docs">API</a></span>
+</header>
+<main>
+  <section class="card">
+    <h2>▸ New calculation</h2>
+    <label>SMILES</label>
+    <input id="smiles" placeholder="e.g. CCO, c1ccccc1O" value="CCO">
+    <label>Dataset tags (comma-separated, optional)</label>
+    <input id="tags" placeholder="e.g. alcohols, demo">
+    <button onclick="addMol()">Add / draw molecule</button>
+    <div class="struct" id="struct"><span class="ph">structure preview</span></div>
+    <div class="ident" id="ident"></div>
+    <div class="row" style="margin-top:6px">
+      <div><label>Engine</label><select id="engine"></select></div>
+      <div style="display:flex;align-items:flex-end"><button onclick="submitCalc()">Submit → cluster</button></div>
+    </div>
+    <div class="hint">Adds a molecule, then runs a real job via qsub.</div>
+  </section>
+
+  <section class="card">
+    <h2>▸ Calculations <span id="calcCount" class="mut"></span></h2>
+    <div id="dash"><div class="empty">No calculations yet — add a molecule and submit one.</div></div>
+  </section>
+
+  <section class="card full">
+    <h2>▸ Dataset browser <span id="dsCount" class="mut"></span></h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label>Tag</label><select id="fTag"><option value="">all</option></select></div>
+      <div><label>Substructure (SMARTS)</label><input id="fSub" placeholder="e.g. [OX2H]"></div>
+      <div><label>SMILES contains</label><input id="fSmi" placeholder="e.g. cc"></div>
+      <div style="flex:0 0 auto;display:flex;align-items:flex-end"><button class="sec" style="width:auto" onclick="browseDataset()">Filter</button></div>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+      <div class="mut" style="margin-bottom:6px">Export descriptor matrix (molecules × descriptors)</div>
+      <div class="row" style="align-items:flex-end">
+        <div><label>Preset</label><select id="ePreset" onchange="updateExport()">
+          <option value="min_max">min_max</option><option value="global">global</option><option value="all">all</option></select></div>
+        <div><label>Conformer aggregation</label><select id="eAgg" onchange="updateExport()">
+          <option value="boltzmann">boltzmann</option><option value="mean">mean</option>
+          <option value="min">min</option><option value="max">max</option><option value="std">std</option></select></div>
+        <div style="flex:0 0 auto;display:flex;align-items:flex-end"><a id="eDl" class="dl" href="#" download>⬇ Download CSV</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card full" id="detailCard" style="display:none">
+    <h2 style="display:flex;align-items:center"><span>▸ Structure & descriptors <span id="detailId" class="mut"></span></span>
+      <a id="dlCsv" href="#" style="margin-left:auto;font-size:12px" download>⬇ download CSV</a></h2>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+      <div style="flex:0 0 auto">
+        <div class="mut" style="margin-bottom:6px">3D structure / conformers</div>
+        <div id="viewer3d" style="width:380px;height:300px;position:relative;background:#f6f8ff;border-radius:11px;overflow:hidden"></div>
+        <div id="confControls" style="margin-top:10px;width:380px"></div>
+      </div>
+      <div id="detail" style="flex:1;min-width:340px"></div>
+    </div>
+  </section>
+
+  <section class="card full">
+    <h2>▸ Predict property (with uncertainty)</h2>
+    <div class="row">
+      <div><label>HOMO–LUMO gap (eV)</label><input id="f_gap" type="number" value="14.6" step="0.1"></div>
+      <div><label>Dipole (Debye)</label><input id="f_dip" type="number" value="1.7" step="0.1"></div>
+      <div style="display:flex;align-items:flex-end"><button class="sec" onclick="predict()">Predict "reactivity"</button></div>
+    </div>
+    <div class="pred" id="pred"></div>
+    <div class="hint">Bootstrap-ensemble model → prediction ± ensemble std (epistemic uncertainty).</div>
+  </section>
+</main>
+
+<script src="/static/3Dmol-min.js"></script>
+<script>
+const api=(p,o)=>fetch(p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});
+let currentMol=null;
+let viewer=null, confs=[];
+
+async function boot(){
+  const h=await api('/health');
+  document.getElementById('engine').innerHTML=h.engines.map(e=>`<option>${e}</option>`).join('');
+  const mols=await api('/molecules');
+  if(mols.length) drawStruct(mols[mols.length-1]);
+  loadTags(); browseDataset(); pollDash();
+}
+function drawStruct(m){
+  currentMol=m;
+  document.getElementById('struct').innerHTML=`<img src="/molecules/${m.inchikey}/svg?t=${Date.now()}">`;
+  document.getElementById('ident').innerHTML=`<code>${m.inchikey}</code> · ${m.formula||''} · <span class="mono">${m.canonical_smiles}</span>`;
+}
+async function addMol(){
+  const tags=document.getElementById('tags').value.split(',').map(s=>s.trim()).filter(Boolean);
+  try{
+    const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({canonical_smiles:document.getElementById('smiles').value.trim(),tags})});
+    drawStruct(m); loadTags(); browseDataset();
+  }catch(e){alert('Add failed: '+e.message);}
+}
+function exportQuery(){
+  const p=new URLSearchParams();
+  if(fTag.value)p.set('tag',fTag.value);
+  if(fSub.value.trim())p.set('substructure',fSub.value.trim());
+  if(fSmi.value.trim())p.set('smiles',fSmi.value.trim());
+  return p;
+}
+async function loadTags(){
+  try{const tags=await api('/tags');const cur=fTag.value;
+    fTag.innerHTML='<option value="">all</option>'+tags.map(t=>`<option ${t===cur?'selected':''}>${t}</option>`).join('');
+  }catch(e){}
+}
+async function browseDataset(){
+  let mols=[];
+  try{mols=await api('/dataset/molecules?'+exportQuery().toString());}catch(e){grid.innerHTML=`<div class="empty">${e.message}</div>`;}
+  document.getElementById('dsCount').textContent=mols.length?`(${mols.length})`:'';
+  grid.innerHTML=mols.length?mols.map(m=>`<div class="molcard">
+      <div class="thumb"><img src="/molecules/${m.inchikey}/svg?t=${Date.now()}"></div>
+      <div class="cap mono">${m.formula||''} <span class="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓desc':''}</span></div>
+      <div class="tags">${(m.tags||[]).map(t=>`<span class="chip">${t}</span>`).join('')}</div>
+    </div>`).join('')
+    :'<div class="empty">No molecules match — add some (with tags) above.</div>';
+  updateExport();
+}
+function updateExport(){
+  const p=exportQuery();
+  p.set('preset',document.getElementById('ePreset').value);
+  p.set('aggregation',document.getElementById('eAgg').value);
+  document.getElementById('eDl').href='/export/descriptors.csv?'+p.toString();
+}
+async function submitCalc(){
+  if(!currentMol){alert('Add a molecule first');return;}
+  try{ await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({inchikey:currentMol.inchikey,engine:document.getElementById('engine').value})});
+       pollDash(); setTimeout(browseDataset,1500); }
+  catch(e){alert('Submit failed: '+e.message);}
+}
+function badge(s){return `<span class="badge b-${s}"><span class="dot"></span>${s}</span>`;}
+async function pollDash(){
+  let calcs=[];
+  try{calcs=await api('/calculations');}catch(e){}
+  const active=calcs.some(c=>c.status!=='done'&&c.status!=='failed');
+  document.getElementById('calcCount').textContent=calcs.length?`(${calcs.length})`:'';
+  const dash=document.getElementById('dash');
+  if(!calcs.length){dash.innerHTML='<div class="empty">No calculations yet — add a molecule and submit one.</div>';}
+  else{
+    dash.innerHTML=`<table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE job</th></tr></thead>
+      <tbody>${calcs.map(c=>`<tr onclick="showDetail('${c.id}')" style="cursor:pointer" title="view descriptors">
+        <td class="mono">${c.id}</td>
+        <td><span class="eng">${c.engine}</span></td>
+        <td>${badge(c.status)}</td>
+        <td class="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):'<span class="mut">—</span>'}</td>
+        <td class="mono mut">${c.remote_job_id||'—'}</td></tr>`).join('')}</tbody></table>
+      <div class="hint">Click a calculation to view its extracted descriptors.</div>`;
+  }
+  setTimeout(pollDash, active?2500:6000);
+}
+function descTable(rows,cols){
+  if(!rows.length) return '<div class="empty">none</div>';
+  return `<table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>`+
+    rows.map(r=>`<tr>${cols.map(c=>`<td class="${c==='value'?'mono energy':(c==='name'?'mono':'mut')}">${r[c]!=null?(c==='value'?(+r[c]).toFixed(4):r[c]):'—'}</td>`).join('')}</tr>`).join('')+
+    '</tbody></table>';
+}
+function renderConf(k){
+  if(!viewer||!confs.length)return;
+  viewer.clear(); viewer.addModel(confs[k].xyz,'xyz');
+  viewer.setStyle({},{stick:{radius:0.13},sphere:{scale:0.26}});
+  viewer.zoomTo(); viewer.render();
+  const e=confs[k].energy_h, lab=document.getElementById('confLabel');
+  if(lab) lab.innerHTML=`${confs.length>1?`conformer ${k+1}/${confs.length}`:'single geometry'}${e!=null?` · E = <span class="energy">${e.toFixed(6)} Eh</span>`:''}`;
+}
+function setupViewer(){
+  const el=document.getElementById('viewer3d'); el.innerHTML='';
+  const ctl=document.getElementById('confControls');
+  if(!window.$3Dmol){el.innerHTML='<div class="empty">3D viewer unavailable</div>';ctl.innerHTML='';return;}
+  if(!confs.length){el.innerHTML='<div class="empty" style="padding-top:130px">no geometry</div>';ctl.innerHTML='';return;}
+  viewer=$3Dmol.createViewer(el,{backgroundColor:'0xf6f8ff'});
+  ctl.innerHTML=(confs.length>1
+    ?`<input id="confSlider" type="range" min="0" max="${confs.length-1}" value="0" style="width:100%">`:'')
+    +`<div class="mut mono" id="confLabel" style="text-align:center;margin-top:4px"></div>`;
+  const s=document.getElementById('confSlider');
+  if(s) s.addEventListener('input',e=>renderConf(+e.target.value));
+  renderConf(0);
+}
+async function showDetail(id){
+  const card=document.getElementById('detailCard');
+  document.getElementById('detailId').textContent='· '+id;
+  document.getElementById('dlCsv').href=`/calculations/${id}/descriptors.csv`;
+  card.style.display='';
+  try{confs=(await api(`/calculations/${id}/conformers`)).conformers;}catch(e){confs=[];}
+  setupViewer();
+  let d={global:[],atomic:[]};
+  try{d=await api(`/calculations/${id}/descriptors`);}catch(e){}
+  const g=d.global,a=d.atomic;
+  document.getElementById('detail').innerHTML= (g.length||a.length)?
+    `<div style="display:grid;grid-template-columns:1fr 1.2fr;gap:20px">
+       <div><div class="mut" style="margin-bottom:6px">Global (molecule-level)</div>${descTable(g,['name','value','units'])}</div>
+       <div><div class="mut" style="margin-bottom:6px">Atomic</div>${descTable(a,['name','atom_index','atom_label','value'])}</div>
+     </div>`
+    : '<div class="empty">No descriptors for this calculation yet (still running, or this engine/output isn\'t descriptor-parseable — e.g. CREST, or ORCA 6 with the current cclib).</div>';
+  card.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+async function predict(){
+  try{
+    const p=await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:'reactivity',features:{homo_lumo_gap_eV:+document.getElementById('f_gap').value,dipole:+document.getElementById('f_dip').value}})});
+    document.getElementById('pred').innerHTML=`reactivity = <b style="color:var(--acc)">${p.mean.toFixed(4)}</b> ± ${p.std.toFixed(4)} <span class="mut">(${p.feature_source} v${p.model_version})</span>`;
+  }catch(e){document.getElementById('pred').textContent='Predict failed: '+e.message;}
+}
+boot();
+</script>
+</body>
+</html>

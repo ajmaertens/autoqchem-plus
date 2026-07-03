@@ -13,14 +13,24 @@ class Health(BaseModel):
 
 
 class MoleculeIn(BaseModel):
-    inchikey: str
     canonical_smiles: str
+    inchikey: Optional[str] = None   # derived from SMILES server-side if omitted
     inchi: Optional[str] = None
     formula: Optional[str] = None
+    tags: Optional[List[str]] = None  # dataset tags
 
 
 class MoleculeOut(MoleculeIn):
     pass
+
+
+class DatasetMolecule(BaseModel):
+    inchikey: str
+    canonical_smiles: str
+    formula: Optional[str] = None
+    tags: List[str] = []
+    n_calcs: int = 0
+    has_descriptors: bool = False
 
 
 class CalculationIn(BaseModel):
@@ -37,6 +47,8 @@ class CalculationOut(BaseModel):
     workflow: str
     status: str
     failure_kind: Optional[str] = None
+    energy_h: Optional[float] = None
+    remote_job_id: Optional[str] = None
 
 
 class PredictIn(BaseModel):

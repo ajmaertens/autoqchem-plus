@@ -103,3 +103,200 @@ def test_predict_missing_model_404_and_missing_features_422():
     client2 = TestClient(create_app(services))
     r = client2.post("/predict", json={"target": "t", "features": {"a": 1.0}})   # missing 'b'
     assert r.status_code == 422
+
+
+# --- execution wiring: submit -> run -> energy (no cluster; LocalExecutor + stub) ---
+
+def test_submit_runs_and_surfaces_energy_without_racing():
+    import sys, os, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class StubEngine(Engine):
+        name = "xtb"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="stub", workdir=workdir, metadata={"engine": "xtb"},
+                           command=[sys.executable, "-c", "print('TOTAL ENERGY  -5.0701 Eh')"])
+        def parse(self, result, workdir):
+            from autoqchem_plus.engines.xtb import parse_energy
+            s = open(result.stdout_path).read() if result.stdout_path and os.path.isfile(result.stdout_path) else ""
+            return EngineOutput(engine="xtb", energy_h=parse_energy(s))
+
+    services = Services(known_engines=("xtb",), executor=LocalExecutor(), engines={"xtb": StubEngine()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "CCO"})     # inchikey derived
+    inchikey = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": inchikey, "engine": "xtb"}).json()["id"]
+
+    # poll like the frontend does; the fix guarantees energy is set once status==done
+    seen_done_null = False
+    energy = None
+    for _ in range(100):
+        c = client.get(f"/calculations/{cid}").json()
+        if c["status"] == "done":
+            if c["energy_h"] is None:
+                seen_done_null = True
+            energy = c["energy_h"]
+            break
+        time.sleep(0.05)
+    assert energy == pytest.approx(-5.0701)
+    assert not seen_done_null           # status never reports done before energy is populated
+
+
+def test_list_calculations_and_molecule_svg():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO"})
+    inchikey = client.get("/molecules").json()[0]["inchikey"]
+    # SVG depiction (RDKit, self-contained)
+    svg = client.get(f"/molecules/{inchikey}/svg")
+    assert svg.status_code == 200 and svg.headers["content-type"].startswith("image/svg")
+    assert "<svg" in svg.text
+    # empty then one calculation listed
+    assert client.get("/calculations").json() == []
+    cid = client.post("/calculations", json={"inchikey": inchikey, "engine": "xtb"}).json()["id"]
+    listed = client.get("/calculations").json()
+    assert len(listed) == 1 and listed[0]["id"] == cid and listed[0]["engine"] == "xtb"
+    assert client.get("/molecules/NOPE/svg").status_code == 404
+
+
+# --- Phase A: descriptor extraction + endpoints (real Gaussian log fixture) ---
+
+def test_descriptor_pipeline_end_to_end(tmp_path):
+    """submit -> run (stub 'gaussian' that emits a real .log) -> descriptors served."""
+    import os, shutil, sys, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
+
+    class StubGaussian(Engine):
+        name = "gaussian"
+        descriptor_log = "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            # "running" copies the real Gaussian log into the workdir as mol.log
+            code = f"import shutil; shutil.copy({fixture!r}, {os.path.join(workdir,'mol.log')!r})"
+            return JobSpec(name="g", workdir=workdir, metadata={"engine": "gaussian"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="gaussian")
+
+    services = Services(known_engines=("gaussian",), executor=LocalExecutor(),
+                        engines={"gaussian": StubGaussian()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "O"})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "gaussian"}).json()["id"]
+
+    for _ in range(100):
+        if client.get(f"/calculations/{cid}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+
+    d = client.get(f"/calculations/{cid}/descriptors").json()
+    names = {r["name"] for r in d["global"]}
+    assert {"scf_energy", "homo_energy", "lumo_energy", "dipole"} <= names
+    assert d["atomic"] and d["atomic"][0]["name"] == "mulliken_charge"
+    # CSV download
+    csv = client.get(f"/calculations/{cid}/descriptors.csv")
+    assert csv.status_code == 200 and "mulliken_charge" in csv.text
+    assert csv.headers["content-disposition"].endswith('.csv"')
+
+
+def test_descriptors_404_for_unknown_calc():
+    client = TestClient(create_app(Services()))
+    assert client.get("/calculations/nope/descriptors").status_code == 404
+
+
+def test_extract_descriptors_graceful_without_log():
+    # CREST-like engine (descriptor_log=None) and missing files -> empty, no crash
+    class NoDescEngine:
+        descriptor_log = None
+    assert Services._extract_descriptors(NoDescEngine(), "/tmp") == []
+
+
+def test_conformers_endpoint_end_to_end():
+    """A CREST-like stub emits the bundled ensemble -> /conformers returns them."""
+    import os, sys, time, shutil
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    ensemble = os.path.join(os.path.dirname(__file__), "..", "src", "autoqchem_plus",
+                            "api", "samples", "crest_ensemble.xyz")
+
+    class StubCrest(Engine):
+        name, descriptor_log = "crest", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            dst = os.path.join(workdir, "crest_conformers.xyz")
+            return JobSpec(name="c", workdir=workdir, metadata={"engine": "crest"},
+                           command=[sys.executable, "-c", f"import shutil; shutil.copy({ensemble!r}, {dst!r})"])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="crest",
+                                ensemble_path=os.path.join(workdir, "crest_conformers.xyz"))
+
+    services = Services(known_engines=("crest",), executor=LocalExecutor(),
+                        engines={"crest": StubCrest()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "CCCCO"})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "crest"}).json()["id"]
+    for _ in range(100):
+        if client.get(f"/calculations/{cid}").json()["status"] in ("done", "failed"): break
+        time.sleep(0.05)
+    confs = client.get(f"/calculations/{cid}/conformers").json()["conformers"]
+    assert len(confs) == 3
+    assert confs[0]["energy_h"] is not None and "\n" in confs[0]["xyz"]
+    assert client.get("/calculations/nope/conformers").status_code == 404
+
+
+# --- Phase C: dataset browse, tags, query, export ---
+
+def test_tags_and_dataset_query():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["alcohols", "demo"]})
+    client.post("/molecules", json={"canonical_smiles": "c1ccccc1", "tags": ["arenes"]})
+    assert set(client.get("/tags").json()) == {"alcohols", "arenes", "demo"}
+    # filter by tag
+    al = client.get("/dataset/molecules?tag=alcohols").json()
+    assert len(al) == 1 and al[0]["canonical_smiles"] == "CCO"
+    # filter by SMARTS substructure (hydroxyl)
+    oh = client.get("/dataset/molecules?substructure=[OX2H]").json()
+    assert {m["canonical_smiles"] for m in oh} == {"CCO"}
+    # aromatic ring SMARTS
+    ar = client.get("/dataset/molecules?substructure=c1ccccc1").json()
+    assert {m["canonical_smiles"] for m in ar} == {"c1ccccc1"}
+    # invalid SMARTS -> 400
+    assert client.get("/dataset/molecules?substructure=%%%").status_code == 400
+
+
+def test_export_descriptor_matrix(tmp_path):
+    import os, sys, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
+
+    class StubGaussian(Engine):
+        name, descriptor_log = "gaussian", "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            code = f"import shutil; shutil.copy({fixture!r}, {os.path.join(workdir,'mol.log')!r})"
+            return JobSpec(name="g", workdir=workdir, metadata={"engine": "gaussian"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="gaussian")
+
+    services = Services(known_engines=("gaussian",), executor=LocalExecutor(),
+                        engines={"gaussian": StubGaussian()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "O", "tags": ["demo"]})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "gaussian"}).json()["id"]
+    for _ in range(100):
+        if client.get(f"/calculations/{cid}").json()["status"] in ("done", "failed"): break
+        time.sleep(0.05)
+
+    csv = client.get("/export/descriptors.csv?tag=demo&preset=min_max&aggregation=mean")
+    assert csv.status_code == 200
+    header, *lines = csv.text.strip().splitlines()
+    assert header.startswith("molecule,")
+    assert "homo_energy" in header and "mulliken_charge_min" in header  # global + atomic min/max
+    assert "mulliken_charge_mean" not in header                        # min_max preset drops _mean
+    assert lines and lines[0].startswith(ik)
