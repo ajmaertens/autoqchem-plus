@@ -123,15 +123,24 @@ DB (feature store) → training pipeline → model registry (versioned) → host
 
 ## 7. Revised phasing
 
-| Phase | Focus | Deliverables |
-|---|---|---|
-| **0. Secure** | public-readiness | Rotate Mongo creds → Secrets Manager; lock SG; remove hard-coded paths |
-| **1. Storage tiering** | scale to 1M | S3 blob offload (fixes 16 MB truncation + enables `.xyz`); Postgres schema + dual-write; RDKit cartridge |
-| **2. Executors** | hybrid compute | Executor interface (SLURM/Local/GPU/AWS Batch); server-side job state + failure-taxonomy restarts |
-| **3. Featurization** | engine-agnostic + MLIP track | cclib extractor; ORCA/xTB/MLIP engines; Hirshfeld/CM5; morféus in main path |
-| **4. Benchmark** | de-risk MLIP | DFT-vs-MLIP harness + standing parity reports; feature-analytics module |
-| **5. Property model** | answer #6 | Training pipeline, uncertainty, model registry, HF inference endpoint |
-| **6. Web** | public UX | FastAPI + React/Mol\*; browser submission; auth/quotas/projects; HF dataset + Space |
+| Phase | Focus | Deliverables | Status |
+|---|---|---|---|
+| **0. Secure** | public-readiness | creds → env; SG locked; (rotation deferred: retire-don't-rotate) | ✅ done (rotation deferred by decision) |
+| **1. Storage tiering** | scale to 1M | Postgres/SQLite schema + content-addressed blobs (FS/S3); migration + read-only Mongo importer | ✅ built (app durable-optional; live import validated) |
+| **2. Executors** | hybrid compute | Executor interface; **Local + SGE (Hoffman2, live)**; durable job state + failure-taxonomy restarts | ✅ done (GPU/AWS-Batch backends still open) |
+| **3. Featurization** | engine-agnostic + MLIP track | cclib extractor; **xTB/ORCA/Gaussian/CREST** (live) + **MLIP UMA/eSEN/MACE**; morféus geometric | ✅ done (learned embeddings, Hirshfeld/CM5 still open) |
+| **4. Benchmark** | de-risk MLIP | DFT-vs-MLIP parity harness; **feature-analytics module** | ✅ done |
+| **5. Property model** | answer #6 | training pipeline, uncertainty, model registry, DFT-vs-MLIP downstream test | ✅ done (HF inference endpoint still open) |
+| **6. Web** | public UX | **FastAPI + React/Mol\***; browser submission; **auth + projects/folders**; deploy path (Docker/HF Space) | ✅ done (HF dataset publish still open) |
+
+> **Delivery (2026-07):** all seven phases are built as a tested vertical slice
+> (~130 tests) across PRs #17–#29, plus four pre-D hardening items (MLIP engine,
+> feature-analytics, durable persistence, packaging/CI/morféus). Real cluster
+> (Hoffman2 xTB/ORCA/Gaussian/CREST), real MLIP (UMA/eSEN/MACE), and a read-only
+> import of the live 58k-molecule legacy Mongo were all validated end-to-end.
+> **Remaining (optional / at-scale):** GPU/AWS-Batch executors, learned embeddings +
+> Hirshfeld/CM5, HuggingFace dataset/model hosting, wiring the running app onto
+> Postgres by default, and multi-user quotas.
 
 ---
 
