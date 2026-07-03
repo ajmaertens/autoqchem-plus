@@ -212,3 +212,37 @@ def test_extract_descriptors_graceful_without_log():
     class NoDescEngine:
         descriptor_log = None
     assert Services._extract_descriptors(NoDescEngine(), "/tmp") == []
+
+
+def test_conformers_endpoint_end_to_end():
+    """A CREST-like stub emits the bundled ensemble -> /conformers returns them."""
+    import os, sys, time, shutil
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    ensemble = os.path.join(os.path.dirname(__file__), "..", "src", "autoqchem_plus",
+                            "api", "samples", "crest_ensemble.xyz")
+
+    class StubCrest(Engine):
+        name, descriptor_log = "crest", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            dst = os.path.join(workdir, "crest_conformers.xyz")
+            return JobSpec(name="c", workdir=workdir, metadata={"engine": "crest"},
+                           command=[sys.executable, "-c", f"import shutil; shutil.copy({ensemble!r}, {dst!r})"])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="crest",
+                                ensemble_path=os.path.join(workdir, "crest_conformers.xyz"))
+
+    services = Services(known_engines=("crest",), executor=LocalExecutor(),
+                        engines={"crest": StubCrest()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "CCCCO"})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "crest"}).json()["id"]
+    for _ in range(100):
+        if client.get(f"/calculations/{cid}").json()["status"] in ("done", "failed"): break
+        time.sleep(0.05)
+    confs = client.get(f"/calculations/{cid}/conformers").json()["conformers"]
+    assert len(confs) == 3
+    assert confs[0]["energy_h"] is not None and "\n" in confs[0]["xyz"]
+    assert client.get("/calculations/nope/conformers").status_code == 404

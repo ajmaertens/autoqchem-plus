@@ -81,8 +81,25 @@ def build_offline_services() -> Services:
             t = open(result.stdout_path).read() if result.stdout_path and os.path.isfile(result.stdout_path) else ""
             return EngineOutput(engine="xtb", energy_h=xtb_energy(t))
 
-    services = Services(known_engines=("xtb", "gaussian"), executor=LocalExecutor(),
-                        engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian()})
+    ensemble = os.path.join(os.path.dirname(__file__), "samples", "crest_ensemble.xyz")
+
+    class OfflineCREST(Engine):
+        name, kind, descriptor_log = "crest", "xtb", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            dst = os.path.join(workdir, "crest_conformers.xyz")
+            code = f"import shutil,time; time.sleep(1); shutil.copy({ensemble!r}, {dst!r})"
+            return JobSpec(name="c", workdir=workdir, metadata={"engine": "crest"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            from ..engines.crest import parse_crest_energies
+            es = parse_crest_energies(workdir)
+            return EngineOutput(engine="crest", energy_h=min(es) if es else None,
+                                conformer_energies_h=es,
+                                ensemble_path=os.path.join(workdir, "crest_conformers.xyz"))
+
+    services = Services(known_engines=("xtb", "gaussian", "crest"), executor=LocalExecutor(),
+                        engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian(),
+                                 "crest": OfflineCREST()})
     _register_toy_model(services)
     return services
 

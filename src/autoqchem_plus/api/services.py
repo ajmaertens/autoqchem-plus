@@ -57,6 +57,7 @@ class Services:
         self._models: Dict[str, _FittedModel] = {}   # target -> fitted predictor
         self._energy: Dict[str, Optional[float]] = {}
         self._descriptors: Dict[str, list] = {}      # calc_id -> [descriptor row dicts]
+        self._conformers: Dict[str, list] = {}       # calc_id -> [{energy_h, xyz}]
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
@@ -155,6 +156,7 @@ class Services:
             out = engine_obj.parse(result, out_dir)
             self._energy[calc_id] = out.energy_h
             self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
+            self._conformers[calc_id] = self._collect_conformers(out, out_dir)
             record.failure_kind = result.failure_kind
             record.status = result.status         # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
@@ -187,6 +189,33 @@ class Services:
             return [{**d.to_row(), "units": d.units} for d in res.descriptors]
         except Exception:
             return []
+
+    @staticmethod
+    def _collect_conformers(out, out_dir: str) -> list:
+        """Conformer geometries for the 3D viewer: prefer the CREST ensemble,
+        then an optimized geometry, then the input geometry."""
+        import os
+
+        from ..engines.inputs import parse_xyz_conformers
+
+        candidates = [
+            getattr(out, "ensemble_path", None),     # CREST ensemble (many)
+            getattr(out, "geometry_path", None),     # optimized geometry (xtb --opt)
+            os.path.join(out_dir, "crest_conformers.xyz"),
+            os.path.join(out_dir, "xtbopt.xyz"),
+            os.path.join(out_dir, "mol.xyz"),        # input geometry (fallback)
+        ]
+        for path in candidates:
+            if path and os.path.isfile(path):
+                confs = parse_xyz_conformers(path)
+                if confs:
+                    return confs
+        return []
+
+    def get_conformers(self, calc_id: str) -> list:
+        if self._jobs.get(calc_id) is None:
+            raise KeyError(calc_id)
+        return self._conformers.get(calc_id, [])
 
     def get_descriptors(self, calc_id: str) -> list:
         if self._jobs.get(calc_id) is None:

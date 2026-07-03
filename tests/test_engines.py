@@ -153,3 +153,16 @@ def test_gaussian_build_jobspec_writes_gjf(tmp_path):
     gjf = (tmp_path / "mol.gjf").read_text()
     assert "#p B3LYP/6-31G(d) SP" in gjf and gjf.rstrip().endswith("O  0.00000000  0.00000000  0.00000000") is False
     assert "%mem=" in gjf and "0 1" in gjf
+
+
+def test_parse_xyz_conformers_multi():
+    from autoqchem_plus.engines.inputs import parse_xyz_conformers
+    import tempfile, os
+    text = ("2\n      -10.5\nH 0 0 0\nH 0 0 1\n"
+            "2\n      -10.4\nH 0 0 0\nH 0 0 1.1\n")
+    p = os.path.join(tempfile.mkdtemp(), "e.xyz"); open(p, "w").write(text)
+    confs = parse_xyz_conformers(p)
+    assert len(confs) == 2
+    assert confs[0]["energy_h"] == -10.5 and confs[1]["energy_h"] == -10.4
+    assert confs[0]["xyz"].startswith("2\n")
+    assert parse_xyz_conformers("/no/such/file") == []

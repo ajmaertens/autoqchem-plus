@@ -76,9 +76,16 @@
   </section>
 
   <section class="card full" id="detailCard" style="display:none">
-    <h2 style="display:flex;align-items:center"><span>▸ Descriptors <span id="detailId" class="mut"></span></span>
+    <h2 style="display:flex;align-items:center"><span>▸ Structure & descriptors <span id="detailId" class="mut"></span></span>
       <a id="dlCsv" href="#" style="margin-left:auto;font-size:12px" download>⬇ download CSV</a></h2>
-    <div id="detail"></div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+      <div style="flex:0 0 auto">
+        <div class="mut" style="margin-bottom:6px">3D structure / conformers</div>
+        <div id="viewer3d" style="width:380px;height:300px;position:relative;background:#f6f8ff;border-radius:11px;overflow:hidden"></div>
+        <div id="confControls" style="margin-top:10px;width:380px"></div>
+      </div>
+      <div id="detail" style="flex:1;min-width:340px"></div>
+    </div>
   </section>
 
   <section class="card full">
@@ -93,9 +100,11 @@
   </section>
 </main>
 
+<script src="/static/3Dmol-min.js"></script>
 <script>
 const api=(p,o)=>fetch(p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});
 let currentMol=null;
+let viewer=null, confs=[];
 
 async function boot(){
   const h=await api('/health');
@@ -149,11 +158,34 @@ function descTable(rows,cols){
     rows.map(r=>`<tr>${cols.map(c=>`<td class="${c==='value'?'mono energy':(c==='name'?'mono':'mut')}">${r[c]!=null?(c==='value'?(+r[c]).toFixed(4):r[c]):'—'}</td>`).join('')}</tr>`).join('')+
     '</tbody></table>';
 }
+function renderConf(k){
+  if(!viewer||!confs.length)return;
+  viewer.clear(); viewer.addModel(confs[k].xyz,'xyz');
+  viewer.setStyle({},{stick:{radius:0.13},sphere:{scale:0.26}});
+  viewer.zoomTo(); viewer.render();
+  const e=confs[k].energy_h, lab=document.getElementById('confLabel');
+  if(lab) lab.innerHTML=`${confs.length>1?`conformer ${k+1}/${confs.length}`:'single geometry'}${e!=null?` · E = <span class="energy">${e.toFixed(6)} Eh</span>`:''}`;
+}
+function setupViewer(){
+  const el=document.getElementById('viewer3d'); el.innerHTML='';
+  const ctl=document.getElementById('confControls');
+  if(!window.$3Dmol){el.innerHTML='<div class="empty">3D viewer unavailable</div>';ctl.innerHTML='';return;}
+  if(!confs.length){el.innerHTML='<div class="empty" style="padding-top:130px">no geometry</div>';ctl.innerHTML='';return;}
+  viewer=$3Dmol.createViewer(el,{backgroundColor:'0xf6f8ff'});
+  ctl.innerHTML=(confs.length>1
+    ?`<input id="confSlider" type="range" min="0" max="${confs.length-1}" value="0" style="width:100%">`:'')
+    +`<div class="mut mono" id="confLabel" style="text-align:center;margin-top:4px"></div>`;
+  const s=document.getElementById('confSlider');
+  if(s) s.addEventListener('input',e=>renderConf(+e.target.value));
+  renderConf(0);
+}
 async function showDetail(id){
   const card=document.getElementById('detailCard');
   document.getElementById('detailId').textContent='· '+id;
   document.getElementById('dlCsv').href=`/calculations/${id}/descriptors.csv`;
   card.style.display='';
+  try{confs=(await api(`/calculations/${id}/conformers`)).conformers;}catch(e){confs=[];}
+  setupViewer();
   let d={global:[],atomic:[]};
   try{d=await api(`/calculations/${id}/descriptors`);}catch(e){}
   const g=d.global,a=d.atomic;

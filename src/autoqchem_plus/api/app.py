@@ -47,6 +47,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     app = FastAPI(title="Auto-QChem+ API", version=__version__)
     require_api_key = _require_api_key_factory(services)
 
+    # bundled static assets (3Dmol.js for the conformer viewer) -- offline-safe
+    static_dir = os.path.join(os.path.dirname(__file__), "static")
+    if os.path.isdir(static_dir):
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index():
         path = os.path.join(os.path.dirname(__file__), "frontend.html")
@@ -132,6 +139,20 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             "calculation": calc_id,
             "global": [r for r in rows if r["scope"] == "global"],
             "atomic": [r for r in rows if r["scope"] == "atomic"],
+        }
+
+    @app.get("/calculations/{calc_id}/conformers")
+    def get_conformers(calc_id: str):
+        try:
+            confs = services.get_conformers(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return {
+            "calculation": calc_id,
+            "conformers": [
+                {"index": i, "energy_h": c.get("energy_h"), "xyz": c["xyz"]}
+                for i, c in enumerate(confs)
+            ],
         }
 
     @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
