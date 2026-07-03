@@ -1,0 +1,14 @@
+.git
+.venv
+**/__pycache__
+**/*.pyc
+tests
+docs
+db
+dash_app
+autoqchem
+morfeus_ml
+test_usage
+*.log
+mongo_profile.json
+aq_sample

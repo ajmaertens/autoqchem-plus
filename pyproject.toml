@@ -41,6 +41,9 @@ package-dir = { "" = "src" }
 where = ["src"]
 include = ["autoqchem_plus*"]
 
+[tool.setuptools.package-data]
+"autoqchem_plus.api" = ["*.html", "static/*", "samples/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
