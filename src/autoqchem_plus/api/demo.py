@@ -107,7 +107,70 @@ def build_offline_services() -> Services:
                         engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian(),
                                  "crest": OfflineCREST(), "mlip": MLIPEngine(model=mlip_model)})
     _register_toy_model(services)
+    if int(os.environ.get("AQP_DEMO_SEED", "20")):
+        _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))
     return services
+
+
+# 24 diverse molecules with tags -> a realistic dataset to inspect the UI + analytics
+_SEED = [
+    ("CCO", "alcohols"), ("CCCO", "alcohols"), ("CCCCO", "alcohols"), ("CC(C)O", "alcohols"),
+    ("CC(C)(C)O", "alcohols"), ("OCCO", "alcohols"),
+    ("c1ccccc1O", "phenols"), ("Cc1ccccc1O", "phenols"), ("Oc1ccc(Cl)cc1", "phenols"),
+    ("CC(=O)O", "acids"), ("CCC(=O)O", "acids"), ("OC(=O)c1ccccc1", "acids"),
+    ("CCN", "amines"), ("CCCN", "amines"), ("Nc1ccccc1", "amines"), ("CN(C)C", "amines"),
+    ("c1ccccc1", "aromatics"), ("Cc1ccccc1", "aromatics"), ("c1ccncc1", "aromatics"), ("c1ccc2ccccc2c1", "aromatics"),
+    ("CC(=O)C", "carbonyls"), ("CCC(=O)C", "carbonyls"),
+    ("COC", "ethers"), ("CCOCC", "ethers"),
+]
+
+
+def _seed_dataset(services: Services, n: int) -> None:
+    """Populate the demo with diverse molecules + varied, real RDKit descriptors
+    (global physchem + Gasteiger atomic charges) and 3D geometry -- so the dataset
+    browser, analytics, and 3D viewer show meaningful data with no cluster."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem, Descriptors, rdMolDescriptors
+
+    from ..engines import smiles_to_xyz
+    from ..engines.inputs import parse_xyz_conformers
+    from ..execute import JobRecord, JobSpec, JobStatus
+
+    def globals_of(m):
+        return {"mol_weight": Descriptors.MolWt(m), "logp": Descriptors.MolLogP(m),
+                "tpsa": rdMolDescriptors.CalcTPSA(m), "num_h_donors": Descriptors.NumHDonors(m),
+                "num_h_acceptors": Descriptors.NumHAcceptors(m),
+                "num_rot_bonds": Descriptors.NumRotatableBonds(m),
+                "fraction_csp3": Descriptors.FractionCSP3(m),
+                "aromatic_rings": rdMolDescriptors.CalcNumAromaticRings(m)}
+
+    for smi, tag in _SEED[:n]:
+        mol_row = services.add_molecule({"canonical_smiles": smi, "tags": [tag]})
+        ik = mol_row["inchikey"]
+        m = Chem.MolFromSmiles(smi)
+        AllChem.ComputeGasteigerCharges(m)
+        rows = [{"name": k, "scope": "global", "atom_index": None, "atom_label": None,
+                 "value": float(v), "units": ""} for k, v in globals_of(m).items()]
+        for a in m.GetAtoms():
+            q = a.GetDoubleProp("_GasteigerCharge")
+            if q == q:  # skip NaN
+                rows.append({"name": "gasteiger_charge", "scope": "atomic", "atom_index": a.GetIdx(),
+                             "atom_label": a.GetSymbol(), "value": float(q), "units": "e"})
+        services._counter += 1
+        cid = f"calc-{services._counter}"
+        spec = JobSpec(name=cid, command=["rdkit"],
+                       metadata={"inchikey": ik, "engine": "rdkit", "workflow": "descriptors"})
+        services._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = rows
+        services._energy[cid] = None
+        try:
+            import os as _os
+            import tempfile
+            xyz = _os.path.join(tempfile.mkdtemp(), "m.xyz")
+            smiles_to_xyz(smi, xyz)
+            services._conformers[cid] = parse_xyz_conformers(xyz)
+        except Exception:
+            services._conformers[cid] = []
 
 
 def _register_toy_model(services: Services) -> None:
