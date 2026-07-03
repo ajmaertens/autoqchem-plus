@@ -1,0 +1,105 @@
+"""API tests via FastAPI TestClient (no running server).
+
+Skipped cleanly if FastAPI isn't installed (it's the optional 'web' extra).
+"""
+import numpy as np
+import pytest
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient      # noqa: E402
+
+from autoqchem_plus.api.app import create_app   # noqa: E402
+from autoqchem_plus.api.services import Services  # noqa: E402
+from autoqchem_plus.model import BootstrapEnsembleRegressor  # noqa: E402
+from autoqchem_plus.model.registry import ModelRecord         # noqa: E402
+
+
+MOL = {"inchikey": "AAAAAAAAAAAAAA-AAAAAAAAAA", "canonical_smiles": "CCO",
+       "inchi": "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3", "formula": "C2H6O"}
+
+
+def test_health_lists_engines():
+    client = TestClient(create_app(Services()))
+    r = client.get("/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert set(body["engines"]) == {"xtb", "orca", "crest"}
+
+
+def test_molecule_write_then_read_open():
+    client = TestClient(create_app(Services()))         # no api_key -> writes open (dev)
+    assert client.post("/molecules", json=MOL).status_code == 201
+    assert client.get("/molecules").json()[0]["inchikey"] == MOL["inchikey"]
+    got = client.get(f"/molecules/{MOL['inchikey']}")
+    assert got.status_code == 200 and got.json()["canonical_smiles"] == "CCO"
+
+
+def test_missing_molecule_404():
+    client = TestClient(create_app(Services()))
+    assert client.get("/molecules/NOPE").status_code == 404
+
+
+def test_write_requires_api_key_when_configured():
+    client = TestClient(create_app(Services(api_key="secret")))
+    # no key -> 401
+    assert client.post("/molecules", json=MOL).status_code == 401
+    # wrong key -> 401
+    assert client.post("/molecules", json=MOL, headers={"X-API-Key": "nope"}).status_code == 401
+    # right key -> 201
+    assert client.post("/molecules", json=MOL, headers={"X-API-Key": "secret"}).status_code == 201
+    # reads stay open without a key
+    assert client.get("/molecules").status_code == 200
+
+
+def test_submit_calculation_and_poll_status():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json=MOL)
+    r = client.post("/calculations", json={"inchikey": MOL["inchikey"], "engine": "xtb"})
+    assert r.status_code == 202
+    calc = r.json()
+    assert calc["status"] == "submitted" and calc["engine"] == "xtb"
+    got = client.get(f"/calculations/{calc['id']}")
+    assert got.status_code == 200 and got.json()["id"] == calc["id"]
+
+
+def test_submit_unknown_engine_400_and_unknown_molecule_404():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json=MOL)
+    bad_engine = client.post("/calculations", json={"inchikey": MOL["inchikey"], "engine": "vasp"})
+    assert bad_engine.status_code == 400
+    bad_mol = client.post("/calculations", json={"inchikey": "MISSING", "engine": "xtb"})
+    assert bad_mol.status_code == 404
+
+
+def test_predict_with_registered_model():
+    services = Services()
+    # train a tiny model and register it for target 'yield'
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60, 3)); w = np.array([1.0, -2.0, 0.5])
+    y = X @ w
+    model = BootstrapEnsembleRegressor(n_estimators=20, alpha=0.1, seed=0).fit(X, y)
+    fnames = ["f0", "f1", "f2"]
+    services.register_model("yield", model, fnames,
+                            ModelRecord("yield:dft", 1, "yield", "dft", fnames, "hash"))
+    client = TestClient(create_app(services))
+
+    r = client.post("/predict", json={"target": "yield", "features": {"f0": 1.0, "f1": 0.0, "f2": 0.0}})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mean"] == pytest.approx(1.0, abs=0.3)     # ~ w[0]
+    assert body["std"] >= 0.0
+    assert body["model_version"] == 1 and body["feature_source"] == "dft"
+
+
+def test_predict_missing_model_404_and_missing_features_422():
+    client = TestClient(create_app(Services()))
+    assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404
+
+    services = Services()
+    model = BootstrapEnsembleRegressor(seed=0).fit(np.zeros((5, 2)) + [[1, 2]], [1, 1, 1, 1, 1])
+    services.register_model("t", model, ["a", "b"], ModelRecord("t", 1, "t", "dft", ["a", "b"], "h"))
+    client2 = TestClient(create_app(services))
+    r = client2.post("/predict", json={"target": "t", "features": {"a": 1.0}})   # missing 'b'
+    assert r.status_code == 422
