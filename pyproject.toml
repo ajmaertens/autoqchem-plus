@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autoqchem-plus"
+version = "0.1.0"
+description = "Modernized DFT/MLIP descriptor & property-prediction platform (Auto-QChem+)"
+readme = "AUTOQCHEM_PLUS.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "Auto-QChem+ contributors" }]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "cclib>=1.8",
+    "rdkit>=2023.3",
+    "scikit-learn>=1.3",
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+geom = ["morfeus-ml>=0.8"]                      # Sterimol / %V_bur geometric descriptors
+analytics = ["umap-learn>=0.5", "hdbscan>=0.8"]  # richer clustering (sklearn used otherwise)
+# MLIP deps (fairchem needs numpy>=2, conflicting with the base env's cclib/rdkit)
+# -> install into a SEPARATE venv and point AQP_MLIP_PYTHON at it (see engines/README.md).
+mlip = ["torch>=2", "fairchem-core>=2", "mace-torch>=0.3", "ase>=3.22"]  # UMA/eSEN/MACE
+db = ["sqlalchemy>=2", "psycopg[binary]>=3", "boto3>=1.28"]  # Postgres + S3 persistence
+export = ["openpyxl>=3.1"]                       # .xlsx descriptor export
+test = ["pytest>=7"]
+all = ["autoqchem-plus[web,geom,analytics,db,export,test]"]
+
+[project.urls]
+Homepage = "https://github.com/ajmaertens/autoqchem-plus"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["autoqchem_plus*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

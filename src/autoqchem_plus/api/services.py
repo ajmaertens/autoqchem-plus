@@ -47,6 +47,7 @@ class Services:
     executor: Optional[object] = None
     engines: Optional[Dict[str, object]] = None      # engine name -> Engine instance
     run_root: Optional[str] = None                   # local dir for job workdirs
+    store: Optional[object] = None                   # optional SqlStore for durability
 
     def __post_init__(self) -> None:
         import tempfile
@@ -81,6 +82,11 @@ class Services:
         if existing:  # merge tags on re-add rather than clobber
             payload["tags"] = sorted(set(existing.get("tags", [])) | set(payload["tags"]))
         self._molecules[payload["inchikey"]] = payload
+        if self.store is not None:                     # durable mirror (optional)
+            self.store.upsert_molecule(
+                payload["inchikey"], payload["canonical_smiles"],
+                inchi=payload.get("inchi"), formula=payload.get("formula"),
+                tags=payload.get("tags"))
         return payload
 
     # --- dataset browsing / query (Phase C) ---
@@ -202,6 +208,16 @@ class Services:
             self._energy[calc_id] = out.energy_h
             self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
             self._conformers[calc_id] = self._collect_conformers(out, out_dir)
+            if self.store is not None:            # durable record of the finished calc
+                try:
+                    self.store.record_calculation(
+                        inchikey, engine, kind=getattr(engine_obj, "kind", "dft"),
+                        status="done", energy_h=out.energy_h, executor=record.executor,
+                        remote_job_id=record.remote_job_id,
+                        descriptors=self._descriptors[calc_id],
+                        conformers=self._conformers[calc_id])
+                except Exception as exc:
+                    record.detail = f"persist warning: {exc}"
             record.failure_kind = result.failure_kind
             record.status = result.status         # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
@@ -394,6 +410,30 @@ class Services:
         if preset == "min_max":
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
+
+    def analyze_dataset(self, molecules: list, preset: str = "all",
+                        aggregation: str = "mean", corr_threshold: float = 0.95) -> dict:
+        """Feature analytics over the queried molecules' descriptor matrix."""
+        import numpy as np
+
+        from ..analytics import analyze_matrix
+
+        columns, rows = self.export_descriptor_matrix(molecules, preset=preset,
+                                                      aggregation=aggregation)
+        data_rows = [r for r in rows if any(r.get(c) is not None for c in columns)]
+        mol_ids = [r["molecule"] for r in data_rows]
+        if not columns or len(data_rows) < 2:
+            return {"n_molecules": len(data_rows), "n_features": len(columns),
+                    "molecules": mol_ids,
+                    "note": "need >= 2 molecules with descriptors for analytics"}
+
+        X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
+        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
+        nan = np.isnan(X)
+        X[nan] = np.take(col_mean, np.where(nan)[1])
+        result = analyze_matrix(X, columns, corr_threshold=corr_threshold)
+        result["molecules"] = mol_ids
+        return result
 
     @staticmethod
     def matrix_csv(columns: list, rows: list) -> str:

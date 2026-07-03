@@ -166,3 +166,24 @@ def test_parse_xyz_conformers_multi():
     assert confs[0]["energy_h"] == -10.5 and confs[1]["energy_h"] == -10.4
     assert confs[0]["xyz"].startswith("2\n")
     assert parse_xyz_conformers("/no/such/file") == []
+
+
+# --- MLIP engine (mock model -> torch-free end-to-end) ---
+
+def test_mlip_parse_energy():
+    from autoqchem_plus.engines.mlip import parse_energy
+    assert parse_energy("MLIP ENERGY  -5.07010000 Eh\n") == pytest.approx(-5.0701)
+    assert parse_energy("nothing") is None
+
+
+def test_mlip_engine_runs_via_localexecutor(tmp_path):
+    pytest.importorskip("ase")
+    from autoqchem_plus.engines import MLIPEngine, run_engine
+    from autoqchem_plus.execute import LocalExecutor
+    xyz = tmp_path / "w.xyz"
+    xyz.write_text("3\nwater\nO 0 0 0\nH 0.76 0 0.5\nH 0.76 0 -0.5\n")
+    out = run_engine(MLIPEngine(model="mock"), str(xyz), str(tmp_path / "run"),
+                     LocalExecutor())
+    assert out.status.value == "done"
+    assert out.energy_h is not None       # deterministic mock energy parsed
+    assert out.engine == "mlip"

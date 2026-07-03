@@ -119,6 +119,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.get("/analytics/dataset")
+    def analytics_dataset(tag: Optional[str] = None, substructure: Optional[str] = None,
+                          smiles: Optional[str] = None, preset: str = "all",
+                          aggregation: str = "mean", corr_threshold: float = 0.95):
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
+                                        corr_threshold=corr_threshold)
+
     @app.get("/export/descriptors.csv", include_in_schema=False)
     def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
                            smiles: Optional[str] = None, preset: str = "min_max",

@@ -300,3 +300,22 @@ def test_export_descriptor_matrix(tmp_path):
     assert "homo_energy" in header and "mulliken_charge_min" in header  # global + atomic min/max
     assert "mulliken_charge_mean" not in header                        # min_max preset drops _mean
     assert lines and lines[0].startswith(ik)
+
+
+def test_analytics_endpoint_note_when_insufficient_data():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["t"]})
+    a = client.get("/analytics/dataset?tag=t").json()
+    assert a["n_molecules"] == 0 and "note" in a   # no descriptors yet
+
+
+def test_services_with_sqlstore_persists_molecules(tmp_path):
+    pytest.importorskip("sqlalchemy")
+    from autoqchem_plus.persistence import SqlStore
+    url = f"sqlite:///{tmp_path/'svc.db'}"
+    services = Services(store=SqlStore(url))
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["demo"]})
+    # a fresh store on the same file sees the persisted molecule (durable)
+    assert SqlStore(url).counts()["molecules"] == 1
+    assert SqlStore(url).list_molecules(tag="demo")[0]["canonical_smiles"] == "CCO"

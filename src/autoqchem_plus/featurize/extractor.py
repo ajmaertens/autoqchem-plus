@@ -139,7 +139,25 @@ def descriptors_from_ccdata(data) -> ExtractionResult:
     if not atomcharges:
         result.warnings.append("no atomic charges in output")
 
+    # --- geometric descriptors (morféus %V_bur), best-effort ---
+    atomcoords = getattr(data, "atomcoords", None)
+    if labels and atomcoords is not None and len(atomcoords):
+        from .geometry import geometric_descriptors
+
+        geo = geometric_descriptors(labels, np.asarray(atomcoords[-1], dtype=float))
+        result.descriptors.extend(geo)
+        if not geo and not _morfeus_installed():
+            result.warnings.append("morféus not installed; skipped geometric descriptors")
+
     return result
+
+
+def _morfeus_installed() -> bool:
+    try:
+        import morfeus  # noqa: F401
+        return True
+    except Exception:
+        return False
 
 
 def extract(path: str) -> ExtractionResult:

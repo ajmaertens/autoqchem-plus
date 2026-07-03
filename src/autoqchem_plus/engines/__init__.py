@@ -12,12 +12,13 @@ returns a normalized ``EngineOutput``.
 from .base import Engine, EngineOutput, run_engine
 from .crest import CRESTEngine
 from .gaussian import GaussianEngine
-from .inputs import read_xyz, smiles_to_xyz
+from .inputs import parse_xyz_conformers, read_xyz, smiles_to_xyz
+from .mlip import MLIPEngine
 from .orca import ORCAEngine
 from .xtb import XTBEngine
 
 __all__ = [
     "Engine", "EngineOutput", "run_engine",
-    "XTBEngine", "ORCAEngine", "CRESTEngine", "GaussianEngine",
-    "smiles_to_xyz", "read_xyz",
+    "XTBEngine", "ORCAEngine", "CRESTEngine", "GaussianEngine", "MLIPEngine",
+    "smiles_to_xyz", "read_xyz", "parse_xyz_conformers",
 ]
