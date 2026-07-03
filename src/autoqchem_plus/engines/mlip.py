@@ -1,11 +1,16 @@
 """MLIP engine -- machine-learned interatomic potentials (roadmap §3.2).
 
-MLIPs (ANI-2x, MACE-OFF, UMA, ...) approximate DFT at a fraction of the cost and
-run on a laptop/GPU without a scheduler -- so this engine targets the
-LocalExecutor (or a GPU executor), not the DFT cluster. It runs an ASE-based
-runner (``_mlip_run.py``) as a subprocess and parses the energy. This gives the
-DFT-vs-MLIP benchmark harness (and the property model's MLIP track) an actual
-MLIP to compare against -- the piece that was missing.
+Runs **UMA** / **eSEN** (fairchem) and **MACE-OFF** (mace-torch). MLIPs
+approximate DFT at a fraction of the cost and run on a laptop/GPU without a
+scheduler -- so this engine targets the LocalExecutor, not the DFT cluster.
+Because MLIP deps (fairchem/torch/numpy2) conflict with the base env, it runs the
+ASE runner (``_mlip_run.py``) as a subprocess in a *separate* interpreter
+(``python=`` / $AQP_MLIP_PYTHON); fairchem checkpoints load from ``nnp_dir`` /
+$AQP_NNP_DIR. This gives the DFT-vs-MLIP benchmark and the property model's MLIP
+track an actual MLIP to compare against.
+
+Models: ``uma-s``, ``uma-m``, ``esen-sm``, ``esen-sm-direct``, ``esen-md``,
+``mace``, ``mock`` (deterministic, dependency-free -- for tests/CI).
 """
 from __future__ import annotations
 
@@ -32,12 +37,19 @@ class MLIPEngine(Engine):
     kind = "mlip"
     descriptor_log = None      # MLIPs give energy/geometry, not QM descriptors
 
-    def __init__(self, model: str = "ani2x", python: Optional[str] = None):
+    def __init__(self, model: str = "esen-sm", python: Optional[str] = None,
+                 nnp_dir: Optional[str] = None):
         self.model = model
-        self.python = python or sys.executable
+        # a dedicated MLIP env (fairchem/mace); base interpreter is fine for 'mock'
+        self.python = python or os.environ.get("AQP_MLIP_PYTHON") or sys.executable
+        self.nnp_dir = nnp_dir or os.environ.get("AQP_NNP_DIR", "")
 
-    def build_jobspec(self, input_xyz: str, workdir: str, *, optimize: bool = False, **_) -> JobSpec:
-        cmd = [self.python, _RUNNER, os.path.abspath(input_xyz), "--model", self.model]
+    def build_jobspec(self, input_xyz: str, workdir: str, *, optimize: bool = False,
+                      charge: int = 0, spin: int = 1, **_) -> JobSpec:
+        cmd = [self.python, _RUNNER, os.path.abspath(input_xyz), "--model", self.model,
+               "--charge", str(charge), "--spin", str(spin)]
+        if self.nnp_dir:
+            cmd += ["--nnp-dir", self.nnp_dir]
         if optimize:
             cmd.append("--opt")
         return JobSpec(name=f"mlip_{self.model}", command=cmd, workdir=workdir,

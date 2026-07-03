@@ -58,3 +58,31 @@ DFT-funnel workflows (the harvested `workflows/` logic will layer on top of
 ```bash
 PYTHONPATH=src pytest tests/test_engines.py tests/test_aggregate.py -q   # 16 tests, no binaries
 ```
+
+## MLIP engine (UMA / eSEN / MACE)
+
+MLIPs run in-process via ASE and target the `LocalExecutor` (no scheduler). Their
+dependencies (fairchem, torch, numpy≥2) conflict with the base env's cclib/rdkit,
+so `MLIPEngine` runs its runner (`_mlip_run.py`) as a subprocess in a **separate
+interpreter**:
+
+```bash
+# one-time: dedicated MLIP env
+python -m venv ~/mlipenv
+~/mlipenv/bin/pip install fairchem-core mace-torch ase
+# point the engine at it + the checkpoint dir (UMA/eSEN .pt files)
+export AQP_MLIP_PYTHON=~/mlipenv/bin/python
+export AQP_NNP_DIR=/path/to/checkpoints
+```
+
+```python
+from autoqchem_plus.engines import MLIPEngine, run_engine
+from autoqchem_plus.execute import LocalExecutor
+out = run_engine(MLIPEngine(model="esen-sm"), "mol.xyz", "work/", LocalExecutor())
+out.energy_h   # Hartree
+```
+
+Models: `uma-s`, `uma-m` (fairchem, task `omol`), `esen-sm`, `esen-sm-direct`,
+`esen-md` (fairchem), `mace` (mace-torch), `mock` (deterministic, dependency-free
+— used by tests/CI). Validated on Hoffman2-comparable geometries: ethanol eSEN-sm
+−155.023 Eh, UMA-s −155.023 Eh (≈ DFT).
