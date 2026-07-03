@@ -1,0 +1,114 @@
+"""FastAPI application -- one API over the whole platform (roadmap §6).
+
+Design: **public read open, write gated** by an API key. The same interface
+serves the web UI, a Python client, and agentic pipelines. Routes are a thin
+shell over ``Services`` (services.py), where the real wiring lives.
+
+Run locally:  uvicorn autoqchem_plus.api.app:app --reload
+"""
+from __future__ import annotations
+
+from typing import List, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+
+from .. import __version__
+from .schemas import (
+    CalculationIn,
+    CalculationOut,
+    Health,
+    MoleculeIn,
+    MoleculeOut,
+    PredictIn,
+    PredictOut,
+)
+from .services import (
+    MissingFeatures,
+    ModelNotFound,
+    MoleculeNotFound,
+    Services,
+)
+
+
+def _require_api_key_factory(services: Services):
+    def require_api_key(x_api_key: Optional[str] = Header(default=None)):
+        # If no key is configured, writes are open (dev mode). Configure
+        # AUTOQCHEM_API_KEY in any public deployment.
+        if services.api_key and x_api_key != services.api_key:
+            raise HTTPException(status_code=401, detail="invalid or missing API key")
+    return require_api_key
+
+
+def create_app(services: Optional[Services] = None) -> FastAPI:
+    services = services or Services()
+    app = FastAPI(title="Auto-QChem+ API", version=__version__)
+    require_api_key = _require_api_key_factory(services)
+
+    @app.get("/health", response_model=Health)
+    def health():
+        return Health(version=__version__, engines=list(services.known_engines))
+
+    # --- molecules: read open ---
+    @app.get("/molecules", response_model=List[MoleculeOut])
+    def list_molecules():
+        return services.list_molecules()
+
+    @app.get("/molecules/{inchikey}", response_model=MoleculeOut)
+    def get_molecule(inchikey: str):
+        try:
+            return services.get_molecule(inchikey)
+        except MoleculeNotFound:
+            raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
+
+    # --- molecules: write gated ---
+    @app.post("/molecules", response_model=MoleculeOut, status_code=201,
+              dependencies=[Depends(require_api_key)])
+    def add_molecule(mol: MoleculeIn):
+        return services.add_molecule(mol.model_dump())
+
+    # --- calculations: submit gated, status open ---
+    @app.post("/calculations", response_model=CalculationOut, status_code=202,
+              dependencies=[Depends(require_api_key)])
+    def submit_calculation(calc: CalculationIn):
+        try:
+            record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow)
+        except MoleculeNotFound:
+            raise HTTPException(status_code=404, detail=f"molecule {calc.inchikey} not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return CalculationOut(
+            id=services.calculation_id(record), inchikey=calc.inchikey,
+            engine=calc.engine, workflow=calc.workflow, status=record.status.value,
+        )
+
+    @app.get("/calculations/{calc_id}", response_model=CalculationOut)
+    def get_calculation(calc_id: str):
+        try:
+            record = services.get_calculation(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        meta = record.spec.metadata
+        return CalculationOut(
+            id=calc_id, inchikey=str(meta.get("inchikey", "")),
+            engine=str(meta.get("engine", "")), workflow=str(meta.get("workflow", "")),
+            status=record.status.value,
+            failure_kind=record.failure_kind.value if record.failure_kind else None,
+        )
+
+    # --- property prediction: read (inference) ---
+    @app.post("/predict", response_model=PredictOut)
+    def predict(req: PredictIn):
+        try:
+            mean, std, record = services.predict(req.target, req.features)
+        except ModelNotFound:
+            raise HTTPException(status_code=404, detail=f"no model registered for target {req.target!r}")
+        except MissingFeatures as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        return PredictOut(target=req.target, mean=mean, std=std,
+                          model_version=record.version, feature_source=record.feature_source)
+
+    return app
+
+
+#: module-level app for `uvicorn autoqchem_plus.api.app:app`
+app = create_app()
