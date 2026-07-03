@@ -1,11 +1,20 @@
+# Non-secret operational defaults only.
+#
+# SECRETS DO NOT BELONG HERE. Database credentials are read from environment
+# variables at runtime (see autoqchem/helper_classes.py and .env.example):
+#   AUTOQCHEM_DB_HOST, AUTOQCHEM_DB_PORT, AUTOQCHEM_DB_USER, AUTOQCHEM_DB_PASSWORD
+#
+# This file is retained to document the resource defaults; the code does NOT
+# read it. Override any value below via the matching AUTOQCHEM_* env var.
+
 resources:
-    wall_time: "23:59:00"
-    atoms_per_processor: 6
-    max_processors: 20
-    ram_per_processor: 2
+    wall_time: "23:59:00"        # AUTOQCHEM_WALL_TIME
+    atoms_per_processor: 6       # AUTOQCHEM_ATOMS_PER_PROCESSOR
+    max_processors: 20           # AUTOQCHEM_MAX_PROCESSORS
+    ram_per_processor: 2         # AUTOQCHEM_RAM_PER_PROCESSOR
 
 mongoDB:
-    host: "autoqchem.org"
-    port: 27017
-    user: "acqWriter"
-    password: "dftworks"
+    host: "autoqchem.org"        # AUTOQCHEM_DB_HOST
+    port: 27017                  # AUTOQCHEM_DB_PORT
+    # user     -> AUTOQCHEM_DB_USER      (env only, no default)
+    # password -> AUTOQCHEM_DB_PASSWORD  (env only, no default)
