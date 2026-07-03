@@ -154,3 +154,34 @@ def test_to_rows_shape_matches_db_columns():
     assert rows
     for row in rows:
         assert set(row) == {"name", "scope", "atom_index", "atom_label", "value"}
+
+
+# --- geometric descriptors via morféus (Phase pre-D) ---
+
+def test_geometric_descriptors_vbur():
+    morfeus = pytest.importorskip("morfeus")
+    import numpy as np
+    from autoqchem_plus.featurize.geometry import buried_volumes, sterimol, geometric_descriptors
+    sym = ["C", "H", "H", "H", "H"]
+    coord = np.array([[0, 0, 0], [0.629, 0.629, 0.629], [-0.629, -0.629, 0.629],
+                      [-0.629, 0.629, -0.629], [0.629, -0.629, -0.629]])
+    bv = buried_volumes(sym, coord)
+    assert len(bv) == 5
+    assert all(d.name == "percent_buried_volume" and d.scope == "atomic" for d in bv)
+    assert all(0.0 <= d.value <= 100.0 for d in bv)
+    # Sterimol along C->H axis
+    s = sterimol(sym, coord, 0, 1)
+    assert set(s) == {"sterimol_L", "sterimol_B1", "sterimol_B5"}
+    assert s["sterimol_L"] > 0
+    assert geometric_descriptors(sym, coord) == bv
+
+
+def test_extractor_includes_geometry_when_available():
+    pytest.importorskip("morfeus")
+    import os
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
+    if not os.path.isfile(fixture):
+        pytest.skip("fixture missing")
+    from autoqchem_plus.featurize import extract
+    vbur = [d for d in extract(fixture).descriptors if d.name == "percent_buried_volume"]
+    assert len(vbur) == 3   # water: one per atom
