@@ -1,0 +1,111 @@
+"""Tests for the SSH/SGE remote executor -- no network (stubbed transport)."""
+import os
+
+import pytest
+
+from autoqchem_plus.execute import JobSpec, JobStatus
+from autoqchem_plus.execute.remote import SGEExecutor, SSHRemote
+
+
+class StubRemote(SSHRemote):
+    """SSHRemote whose run() is driven by substring->response rules."""
+
+    def __init__(self, rules):
+        self.rules = rules            # list of (substring, (rc, out, err))
+        self.runs = []
+        self.puts = []
+        self.gets = []
+
+    def run(self, script):
+        self.runs.append(script)
+        for needle, resp in self.rules:
+            if needle in script:
+                return resp
+        return (0, "", "")
+
+    def put_dir(self, local_dir, remote_dir):
+        self.puts.append((local_dir, remote_dir))
+
+    def get_dir(self, remote_dir, local_dir):
+        self.gets.append((remote_dir, local_dir))
+        os.makedirs(local_dir, exist_ok=True)
+
+
+@pytest.fixture
+def workdir(tmp_path):
+    (tmp_path / "mol.xyz").write_text("1\n\nH 0 0 0\n")
+    return str(tmp_path)
+
+
+def test_ssh_remote_run_uses_login_shell():
+    calls = {}
+
+    def runner(argv, input_text):
+        calls["argv"] = argv
+        calls["input"] = input_text
+        return (0, "ok", "")
+
+    SSHRemote("hoffman2", runner=runner).run("echo hi")
+    assert calls["argv"] == ["ssh", "-o", "BatchMode=yes", "hoffman2", "bash -l"]
+    assert calls["input"] == "echo hi"          # script piped to a login shell
+
+
+def test_submit_stages_writes_scripts_and_parses_job_id(workdir):
+    remote = StubRemote([("qsub", (0, "Your job 987654 (\"xtb_sp\") has been submitted", ""))])
+    ex = SGEExecutor(remote, "/u/scratch/m/maertens/aqp", module_map={"xtb": "xtb/6.4.1"})
+    spec = JobSpec(name="xtb_sp", command=["xtb", os.path.join(workdir, "mol.xyz"), "--sp"],
+                   workdir=workdir, metadata={"engine": "xtb"})
+
+    handle = ex.submit(spec)
+    assert handle.executor == "sge" and handle.job_id == "987654"
+    # staged the workdir and wrote both scripts into it
+    assert remote.puts and remote.puts[0][0] == workdir
+    job_sh = open(os.path.join(workdir, "job.sh")).read()
+    inner = open(os.path.join(workdir, "run_inner.sh")).read()
+    assert "#$ -l h_rt=" in job_sh and "bash -l" in job_sh
+    assert "module load xtb/6.4.1" in inner
+    assert "xtb mol.xyz --sp" in inner            # local path -> basename
+    assert "echo EXIT_CODE=$? > STATUS" in inner
+
+
+def test_submit_requires_workdir():
+    ex = SGEExecutor(StubRemote([]), "/scratch")
+    with pytest.raises(ValueError):
+        ex.submit(JobSpec(name="j", command=["xtb"], metadata={"engine": "xtb"}))
+
+
+def test_poll_maps_queue_states(workdir):
+    def make(state_out, status_file=""):
+        rules = [("awk", (0, state_out, "")), ("cat", (0, status_file, ""))]
+        remote = StubRemote([("qsub", (0, "Your job 5 has been submitted", ""))] + rules)
+        ex = SGEExecutor(remote, "/scratch", module_map={"xtb": "xtb/6.4.1"})
+        h = ex.submit(JobSpec(name="j", command=["xtb", os.path.join(workdir, "mol.xyz")],
+                              workdir=workdir, metadata={"engine": "xtb"}))
+        return ex, h
+
+    ex, h = make("r"); assert ex.poll(h) is JobStatus.RUNNING
+    ex, h = make("qw"); assert ex.poll(h) is JobStatus.SUBMITTED
+    ex, h = make("", "EXIT_CODE=0\n"); assert ex.poll(h) is JobStatus.DONE
+    ex, h = make("", "EXIT_CODE=1\n"); assert ex.poll(h) is JobStatus.FAILED
+    ex, h = make("", ""); assert ex.poll(h) is JobStatus.SUBMITTED   # gone but STATUS not flushed
+
+
+def test_result_fetches_and_reads_exit_code(workdir, tmp_path):
+    remote = StubRemote([
+        ("qsub", (0, "Your job 42 has been submitted", "")),
+        ("awk", (0, "", "")),                       # not in queue
+        ("cat", (0, "EXIT_CODE=0\n", "")),          # done
+    ])
+    ex = SGEExecutor(remote, "/scratch", module_map={"xtb": "xtb/6.4.1"})
+    h = ex.submit(JobSpec(name="j", command=["xtb", os.path.join(workdir, "mol.xyz")],
+                          workdir=workdir, metadata={"engine": "xtb"}))
+    local = str(tmp_path / "fetched")
+    # simulate the fetched STATUS file the executor will read
+    os.makedirs(local, exist_ok=True)
+    open(os.path.join(local, "STATUS"), "w").write("EXIT_CODE=0\n")
+    open(os.path.join(local, "engine_stdout.txt"), "w").write("TOTAL ENERGY -5.07 Eh\n")
+
+    res = ex.result(h, local_dir=local)
+    assert res.status is JobStatus.DONE and res.exit_code == 0
+    assert res.stdout_path.endswith("engine_stdout.txt")
+    assert remote.gets                                    # fetched the rundir
