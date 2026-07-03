@@ -69,7 +69,9 @@
 <script>
 const {useState,useEffect,useRef,useCallback}=React;
 const html=htm.bind(React.createElement);
-const api=(p,o)=>fetch(p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});
+let authToken=localStorage.getItem('aqp_token')||null;
+const api=(p,o={})=>{const h={...(o.headers||{})};if(authToken)h.Authorization='Bearer '+authToken;
+  return fetch(p,{...o,headers:h}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});};
 const badge=s=>html`<span className=${'badge b-'+s}><span className="dot"></span>${s}</span>`;
 
 // ---------- Mol* viewer ----------
@@ -139,9 +141,13 @@ function App(){
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null);
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
   const [gap,setGap]=useState(14.6); const [dip,setDip]=useState(1.7); const [pred,setPred]=useState(null);
+  const [user,setUser]=useState(null); const [uname,setUname]=useState(''); const [pw,setPw]=useState('');
+  const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
-    refreshMols(); loadTags(); browse(); },[]);
+    refreshMols(); loadTags(); browse();
+    if(authToken)api('/auth/me').then(m=>setUser(m.username)).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
+    loadProjects(); },[]);
   useEffect(()=>{ const t=setInterval(pollCalcs,3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
   const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
@@ -167,9 +173,32 @@ function App(){
     body:JSON.stringify({target:'reactivity',features:{homo_lumo_gap_eV:+gap,dipole:+dip}})}));}catch(e){setPred({err:e.message});}};
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);return '/export/descriptors.csv?'+p.toString();};
 
+  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();};
+  const authAction=async(kind)=>{try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:uname.trim(),password:pw})});setToken(r.token,r.username);setUname('');setPw('');}
+    catch(e){alert(kind+' failed: '+e.message);}};
+  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);loadProjects();};
+  const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
+  const createProject=async()=>{if(!pname.trim())return;try{await api('/projects',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:pname.trim(),is_public:ppub})});setPname('');setPpub(false);loadProjects();}catch(e){alert('Create failed: '+e.message);}};
+  const addToProject=async(pid)=>{if(!mol)return alert('Add/select a molecule first');
+    try{await api(`/projects/${pid}/molecules`,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({inchikey:mol.inchikey})});loadProjects();}catch(e){alert('Add failed: '+e.message);}};
+  const shareProject=async(pid)=>{const u=prompt('Share with username:');if(!u)return;
+    try{await api(`/projects/${pid}/share`,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){alert('Share failed: '+e.message);}};
+
   return html`
   <header><h1>Auto-QChem+</h1><span className="tag">REACT · Mol*</span>
-    <span className="sub">local API · compute on <b>Hoffman2</b> · <a href="/docs">API</a> · <a href="/legacy">classic UI</a></span></header>
+    <span className="sub">compute on <b>Hoffman2</b> · <a href="/docs">API</a> · <a href="/legacy">classic</a></span>
+    <div style=${{display:'flex',gap:'8px',alignItems:'center',marginLeft:'14px'}}>
+      ${user?html`<span className="mut" style=${{fontSize:'13px'}}>signed in as <b style=${{color:'var(--ink)'}}>${user}</b></span>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${logout}>logout</button>`
+        :html`<input style=${{width:'110px',padding:'6px 9px'}} placeholder="username" value=${uname} onInput=${e=>setUname(e.target.value)}/>
+          <input style=${{width:'110px',padding:'6px 9px'}} type="password" placeholder="password" value=${pw} onInput=${e=>setPw(e.target.value)}/>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>authAction('login')}>login</button>
+          <button style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>authAction('register')}>register</button>`}
+    </div></header>
   <main>
     <section className="card">
       <h2>▸ New calculation</h2>
@@ -193,6 +222,27 @@ function App(){
           <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)}</tbody></table>
         <div className="hint">Click a calculation for 3D structure + descriptors.</div>`
         :html`<div className="empty">No calculations yet.</div>`}
+    </section>
+
+    <section className="card full">
+      <h2>▸ Projects / folders ${projects.length?`(${projects.length})`:''}</h2>
+      ${user?html`<div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>New project</label><input value=${pname} placeholder="project name" onInput=${e=>setPname(e.target.value)}/></div>
+          <div style=${{flex:'0 0 auto'}}><label>&nbsp;</label><label style=${{display:'flex',gap:'6px',alignItems:'center',color:'var(--mut)',fontSize:'13px',cursor:'pointer'}}>
+            <input type="checkbox" style=${{width:'auto'}} checked=${ppub} onChange=${e=>setPpub(e.target.checked)}/> public</label></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
+        </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
+      <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'220px',cursor:'default'}}>
+          <div style=${{fontWeight:700}}>${p.name}</div>
+          <div className="mut" style=${{fontSize:'12px',marginTop:'2px'}}>${p.owner}${p.owner===user?' (you)':''} · ${p.n_molecules} mol${p.n_molecules===1?'':'s'}</div>
+          <div style=${{marginTop:'6px',display:'flex',flexWrap:'wrap',gap:'4px'}}>
+            <span className="chip" style=${p.is_public?{background:'#12331f',color:'var(--ok)'}:{}}>${p.is_public?'public':'private'}</span>
+            ${(p.shared_with||[]).length?html`<span className="chip">shared ×${p.shared_with.length}</span>`:''}</div>
+          ${user&&html`<div style=${{marginTop:'8px',display:'flex',gap:'6px'}}>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'5px 10px',fontSize:'12px'}} onClick=${()=>addToProject(p.id)}>+ molecule</button>
+            ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'5px 10px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
+          </div>`}
+        </div>`):html`<div className="empty">No projects yet.</div>`}</div>
     </section>
 
     ${detail&&html`<section className="card full">

@@ -22,6 +22,14 @@ class MoleculeNotFound(KeyError):
     pass
 
 
+class ProjectNotFound(KeyError):
+    pass
+
+
+class Forbidden(Exception):
+    pass
+
+
 class ModelNotFound(KeyError):
     pass
 
@@ -62,6 +70,11 @@ class Services:
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
+
+        from .auth import UserStore
+        self._users = UserStore()
+        self._projects: Dict[str, dict] = {}         # project id -> project
+        self._project_counter = 0
 
     # --- molecules (read open / write gated) ---
     def list_molecules(self) -> List[dict]:
@@ -446,6 +459,74 @@ class Services:
         for r in rows:
             writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in ["molecule"] + columns})
         return buf.getvalue()
+
+    # --- users / auth ---
+    def register_user(self, username: str, password: str) -> str:
+        return self._users.register(username, password)   # -> token
+
+    def login_user(self, username: str, password: str) -> str:
+        return self._users.authenticate(username, password)
+
+    def user_for_token(self, token: Optional[str]) -> Optional[str]:
+        return self._users.user_for_token(token)
+
+    # --- projects / folders (owner + sharing + public) ---
+    def create_project(self, owner: str, name: str, is_public: bool = False) -> dict:
+        self._project_counter += 1
+        pid = f"proj-{self._project_counter}"
+        proj = {"id": pid, "name": name, "owner": owner, "is_public": bool(is_public),
+                "shared_with": set(), "molecules": set()}
+        self._projects[pid] = proj
+        return self._project_view(proj)
+
+    @staticmethod
+    def _can_access(proj: dict, user: Optional[str]) -> bool:
+        return proj["is_public"] or (user is not None and
+                                     (user == proj["owner"] or user in proj["shared_with"]))
+
+    @staticmethod
+    def _can_write(proj: dict, user: Optional[str]) -> bool:
+        return user is not None and (user == proj["owner"] or user in proj["shared_with"])
+
+    def _project_view(self, proj: dict) -> dict:
+        return {"id": proj["id"], "name": proj["name"], "owner": proj["owner"],
+                "is_public": proj["is_public"], "shared_with": sorted(proj["shared_with"]),
+                "molecules": sorted(proj["molecules"]), "n_molecules": len(proj["molecules"])}
+
+    def list_projects(self, user: Optional[str]) -> list:
+        return [self._project_view(p) for p in self._projects.values()
+                if self._can_access(p, user)]
+
+    def get_project(self, pid: str, user: Optional[str]) -> dict:
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)            # hide existence of inaccessible projects
+        view = self._project_view(proj)
+        view["molecule_details"] = [self._molecules[ik] for ik in proj["molecules"]
+                                    if ik in self._molecules]
+        return view
+
+    def share_project(self, pid: str, user: str, target_username: str) -> dict:
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)            # hide inaccessible projects
+        if user != proj["owner"]:
+            raise Forbidden("only the owner can share a project")
+        if not self._users.exists(target_username):
+            raise ValueError(f"unknown user {target_username!r}")
+        proj["shared_with"].add(target_username)
+        return self._project_view(proj)
+
+    def add_molecule_to_project(self, pid: str, user: str, inchikey: str) -> dict:
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)
+        if not self._can_write(proj, user):
+            raise Forbidden("no write access to this project")
+        if inchikey not in self._molecules:
+            raise MoleculeNotFound(inchikey)
+        proj["molecules"].add(inchikey)
+        return self._project_view(proj)
 
     # --- models / prediction ---
     def register_model(self, target: str, model: BootstrapEnsembleRegressor,

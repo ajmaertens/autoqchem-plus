@@ -51,6 +51,39 @@ class CalculationOut(BaseModel):
     remote_job_id: Optional[str] = None
 
 
+class Credentials(BaseModel):
+    username: str
+    password: str
+
+
+class TokenOut(BaseModel):
+    token: str
+    username: str
+
+
+class ProjectIn(BaseModel):
+    name: str
+    is_public: bool = False
+
+
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    owner: str
+    is_public: bool
+    shared_with: List[str] = []
+    molecules: List[str] = []
+    n_molecules: int = 0
+
+
+class ShareIn(BaseModel):
+    username: str
+
+
+class ProjectMoleculeIn(BaseModel):
+    inchikey: str
+
+
 class PredictIn(BaseModel):
     target: str
     features: Dict[str, float] = Field(description="feature name -> value")
