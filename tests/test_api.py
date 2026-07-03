@@ -103,3 +103,41 @@ def test_predict_missing_model_404_and_missing_features_422():
     client2 = TestClient(create_app(services))
     r = client2.post("/predict", json={"target": "t", "features": {"a": 1.0}})   # missing 'b'
     assert r.status_code == 422
+
+
+# --- execution wiring: submit -> run -> energy (no cluster; LocalExecutor + stub) ---
+
+def test_submit_runs_and_surfaces_energy_without_racing():
+    import sys, os, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class StubEngine(Engine):
+        name = "xtb"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="stub", workdir=workdir, metadata={"engine": "xtb"},
+                           command=[sys.executable, "-c", "print('TOTAL ENERGY  -5.0701 Eh')"])
+        def parse(self, result, workdir):
+            from autoqchem_plus.engines.xtb import parse_energy
+            s = open(result.stdout_path).read() if result.stdout_path and os.path.isfile(result.stdout_path) else ""
+            return EngineOutput(engine="xtb", energy_h=parse_energy(s))
+
+    services = Services(known_engines=("xtb",), executor=LocalExecutor(), engines={"xtb": StubEngine()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "CCO"})     # inchikey derived
+    inchikey = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": inchikey, "engine": "xtb"}).json()["id"]
+
+    # poll like the frontend does; the fix guarantees energy is set once status==done
+    seen_done_null = False
+    energy = None
+    for _ in range(100):
+        c = client.get(f"/calculations/{cid}").json()
+        if c["status"] == "done":
+            if c["energy_h"] is None:
+                seen_done_null = True
+            energy = c["energy_h"]
+            break
+        time.sleep(0.05)
+    assert energy == pytest.approx(-5.0701)
+    assert not seen_done_null           # status never reports done before energy is populated

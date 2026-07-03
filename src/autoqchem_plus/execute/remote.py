@@ -49,7 +49,15 @@ def _subprocess_runner(argv, input_text=None):
 
 
 class SSHRemote:
-    """Minimal SSH/SCP transport to one host (an ssh_config alias)."""
+    """Minimal SSH/SCP transport to one host (an ssh_config alias).
+
+    Every ssh/scp call carries a connect timeout so a flaky/unreachable cluster
+    fails fast instead of hanging a caller (e.g. a poll loop) indefinitely.
+    """
+
+    #: options that make ssh/scp fail fast rather than hang or prompt
+    _OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+             "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2"]
 
     def __init__(self, host: str, runner: Runner = _subprocess_runner):
         self.host = host
@@ -57,13 +65,11 @@ class SSHRemote:
 
     def run(self, script: str) -> "tuple[int, str, str]":
         """Run ``script`` in a login shell on the remote host."""
-        return self._runner(
-            ["ssh", "-o", "BatchMode=yes", self.host, "bash -l"], script
-        )
+        return self._runner(["ssh", *self._OPTS, self.host, "bash -l"], script)
 
     def put_dir(self, local_dir: str, remote_dir: str) -> None:
         rc, out, err = self._runner(
-            ["scp", "-q", "-r", f"{local_dir}/.", f"{self.host}:{remote_dir}/"], None
+            ["scp", *self._OPTS, "-q", "-r", f"{local_dir}/.", f"{self.host}:{remote_dir}/"], None
         )
         if rc != 0:
             raise RuntimeError(f"scp put failed: {err.strip() or out.strip()}")
@@ -71,7 +77,7 @@ class SSHRemote:
     def get_dir(self, remote_dir: str, local_dir: str) -> None:
         os.makedirs(local_dir, exist_ok=True)
         rc, out, err = self._runner(
-            ["scp", "-q", "-r", f"{self.host}:{remote_dir}/.", f"{local_dir}/"], None
+            ["scp", *self._OPTS, "-q", "-r", f"{self.host}:{remote_dir}/.", f"{local_dir}/"], None
         )
         if rc != 0:
             raise RuntimeError(f"scp get failed: {err.strip() or out.strip()}")
@@ -173,12 +179,26 @@ class SGEExecutor(Executor):
             return JobStatus.SUBMITTED   # left queue but STATUS not flushed yet
         return JobStatus.DONE if m.group(1) == "0" else JobStatus.FAILED
 
-    def result(self, handle: JobHandle, local_dir: Optional[str] = None) -> JobResult:
+    def result(self, handle: JobHandle, local_dir: Optional[str] = None,
+               fetch_retries: int = 5, fetch_delay: float = 2.0) -> JobResult:
+        import time
+
         jid = handle.job_id
         rundir = self._rundirs[jid]
         status = self.poll(handle)
         local_dir = local_dir or rundir.split("/")[-1]
-        self.remote.get_dir(rundir, local_dir)
+
+        # Refetch until the engine output is actually present AND non-empty:
+        # on a shared FS the STATUS sentinel can become visible to the login
+        # node a beat before the stdout contents do, yielding an empty file.
+        stdout_local = os.path.join(local_dir, "engine_stdout.txt")
+        for attempt in range(max(1, fetch_retries)):
+            self.remote.get_dir(rundir, local_dir)
+            if status is not JobStatus.DONE:
+                break
+            if os.path.isfile(stdout_local) and os.path.getsize(stdout_local) > 0:
+                break
+            time.sleep(fetch_delay)
 
         exit_code = None
         try:

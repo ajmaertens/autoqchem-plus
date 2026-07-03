@@ -138,19 +138,22 @@ class Services:
             record.remote_job_id = handle.job_id
             record.status = _JS.SUBMITTED
 
+            import time
             while True:
                 status = self.executor.poll(handle)
-                record.status = status
                 if status in (_JS.DONE, _JS.FAILED):
                     break
-                import time
+                record.status = status            # intermediate (submitted/running) only
                 time.sleep(3)
 
+            # Fetch + parse BEFORE flipping to a terminal status, so the API never
+            # reports 'done' before the energy is populated (the status would
+            # otherwise race ahead of the result the client is waiting for).
             result = self.executor.result(handle, local_dir=os.path.join(workdir, "out"))
             out = engine_obj.parse(result, os.path.join(workdir, "out"))
-            record.status = result.status
-            record.failure_kind = result.failure_kind
             self._energy[calc_id] = out.energy_h
+            record.failure_kind = result.failure_kind
+            record.status = result.status         # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
             record.status = _JS.FAILED
             record.detail = f"{type(exc).__name__}: {exc}"

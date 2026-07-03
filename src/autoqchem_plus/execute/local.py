@@ -112,7 +112,9 @@ class LocalExecutor(Executor):
             job.failure_kind = self._classify(rc, *self._read_output(job))
         return job.final_status
 
-    def result(self, handle: JobHandle) -> JobResult:
+    def result(self, handle: JobHandle, local_dir: str = None) -> JobResult:
+        # local_dir is accepted for interface parity with remote executors
+        # (outputs already live locally, so it is ignored here).
         job = self._require(handle)
         status = self.poll(handle)
         if status not in (JobStatus.DONE, JobStatus.FAILED):
