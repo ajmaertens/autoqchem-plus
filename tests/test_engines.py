@@ -127,3 +127,23 @@ def test_run_engine_propagates_failure(tmp_path):
     assert out.status is JobStatus.FAILED
     assert out.failure_kind is not None      # classified by the executor
     assert out.energy_h is None
+
+
+# --- Gaussian engine (validated live on Hoffman2) -------------------------
+
+def test_gaussian_parse_scf_done():
+    from autoqchem_plus.engines.gaussian import parse_energy
+    text = "  SCF Done:  E(RPBE1PBE) =  -76.3244476903     A.U. after    9 cycles\n"
+    assert parse_energy(text) == pytest.approx(-76.3244476903)
+    assert parse_energy("no scf here") is None
+
+
+def test_gaussian_build_jobspec_writes_gjf(tmp_path):
+    from autoqchem_plus.engines import GaussianEngine
+    xyz = tmp_path / "w.xyz"
+    xyz.write_text("1\n\nO 0 0 0\n")
+    spec = GaussianEngine(method="B3LYP", basis="6-31G(d)").build_jobspec(str(xyz), str(tmp_path))
+    assert spec.command == ["g16", "mol.gjf"]
+    gjf = (tmp_path / "mol.gjf").read_text()
+    assert "#p B3LYP/6-31G(d) SP" in gjf and gjf.rstrip().endswith("O  0.00000000  0.00000000  0.00000000") is False
+    assert "%mem=" in gjf and "0 1" in gjf

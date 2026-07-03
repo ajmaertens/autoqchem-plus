@@ -134,6 +134,7 @@ class SGEExecutor(Executor):
         inner = (
             f"source {self.module_init}\n"
             f"{load}"
+            f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
             f"cd {rundir}\n"
             f"{self._remote_command(spec)} > engine_stdout.txt 2>&1\n"
             "echo EXIT_CODE=$? > STATUS\n"
@@ -215,6 +216,7 @@ class SGEExecutor(Executor):
         return JobResult(
             status=status, failure_kind=failure, exit_code=exit_code,
             stdout_path=stdout_path if os.path.isfile(stdout_path) else None,
+            output_dir=local_dir,            # results were fetched here
             detail=f"sge job {jid}",
         )
 

@@ -85,6 +85,9 @@ class JobResult:
     exit_code: Optional[int] = None
     stdout_path: Optional[str] = None
     stderr_path: Optional[str] = None
+    #: local directory holding the job's output files (where it ran, or where a
+    #: remote executor fetched results to) -- engines read output files from here
+    output_dir: Optional[str] = None
     detail: str = ""
 
 

@@ -81,9 +81,10 @@ def run_engine(
     handle = executor.submit(spec)
     while executor.poll(handle) not in (JobStatus.DONE, JobStatus.FAILED):
         sleep(poll_interval)
-    result = executor.result(handle)
+    # fetch (remote executors) / locate (local) outputs into a known dir
+    result = executor.result(handle, local_dir=os.path.join(workdir, "_out"))
 
-    out = engine.parse(result, workdir)
+    out = engine.parse(result, result.output_dir or workdir)
     out.status = result.status
     out.failure_kind = result.failure_kind
     out.stdout_path = result.stdout_path
