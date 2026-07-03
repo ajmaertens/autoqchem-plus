@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+import os
+
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
 
 from .. import __version__
 from .schemas import (
@@ -44,6 +47,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     app = FastAPI(title="Auto-QChem+ API", version=__version__)
     require_api_key = _require_api_key_factory(services)
 
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def index():
+        path = os.path.join(os.path.dirname(__file__), "frontend.html")
+        if not os.path.isfile(path):
+            return HTMLResponse("<h1>Auto-QChem+ API</h1><p>See <a href='/docs'>/docs</a>.</p>")
+        with open(path) as f:
+            return HTMLResponse(f.read())
+
     @app.get("/health", response_model=Health)
     def health():
         return Health(version=__version__, engines=list(services.known_engines))
@@ -76,9 +87,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"molecule {calc.inchikey} not found")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        calc_id = services.calculation_id(record)
         return CalculationOut(
-            id=services.calculation_id(record), inchikey=calc.inchikey,
+            id=calc_id, inchikey=calc.inchikey,
             engine=calc.engine, workflow=calc.workflow, status=record.status.value,
+            remote_job_id=record.remote_job_id,
         )
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
@@ -93,6 +106,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             engine=str(meta.get("engine", "")), workflow=str(meta.get("workflow", "")),
             status=record.status.value,
             failure_kind=record.failure_kind.value if record.failure_kind else None,
+            energy_h=services.calculation_energy(calc_id),
+            remote_job_id=record.remote_job_id,
         )
 
     # --- property prediction: read (inference) ---

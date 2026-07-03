@@ -43,12 +43,21 @@ class _FittedModel:
 class Services:
     api_key: Optional[str] = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
     known_engines: Tuple[str, ...] = ("xtb", "orca", "crest")
+    #: optional real execution backend; when set, submitted calcs actually run
+    executor: Optional[object] = None
+    engines: Optional[Dict[str, object]] = None      # engine name -> Engine instance
+    run_root: Optional[str] = None                   # local dir for job workdirs
 
     def __post_init__(self) -> None:
+        import tempfile
+
         self._molecules: Dict[str, dict] = {}
         self._jobs = InMemoryJobStore()
         self._registry = InMemoryModelRegistry()
         self._models: Dict[str, _FittedModel] = {}   # target -> fitted predictor
+        self._energy: Dict[str, Optional[float]] = {}
+        self._engines = self.engines or {}
+        self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
 
     # --- molecules (read open / write gated) ---
@@ -62,8 +71,26 @@ class Services:
             raise MoleculeNotFound(inchikey) from exc
 
     def add_molecule(self, payload: dict) -> dict:
+        # derive identity from SMILES when the caller only supplies structure
+        if not payload.get("inchikey"):
+            payload = {**payload, **self._identity_from_smiles(payload["canonical_smiles"])}
         self._molecules[payload["inchikey"]] = payload
         return payload
+
+    @staticmethod
+    def _identity_from_smiles(smiles: str) -> dict:
+        from rdkit import Chem
+        from rdkit.Chem import rdMolDescriptors
+
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            raise ValueError(f"invalid SMILES: {smiles}")
+        return {
+            "inchikey": Chem.MolToInchiKey(mol),
+            "canonical_smiles": Chem.MolToSmiles(mol),
+            "inchi": Chem.MolToInchi(mol),
+            "formula": rdMolDescriptors.CalcMolFormula(mol),
+        }
 
     # --- calculations ---
     def submit_calculation(self, inchikey: str, engine: str, workflow: str) -> JobRecord:
@@ -75,10 +102,61 @@ class Services:
         calc_id = f"calc-{self._counter}"
         spec = JobSpec(name=calc_id, command=[engine],  # placeholder; real cmd built by the engine
                        metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow})
-        record = JobRecord(spec=spec, status=JobStatus.SUBMITTED, executor="local",
+        record = JobRecord(spec=spec, status=JobStatus.CREATED,
+                           executor=(self.executor.name if self.executor else "local"),
                            n_submissions=1)
         self._jobs.put(calc_id, record)
-        return record  # note: skeleton records the calc; execution is wired via execute.run_engine
+        self._energy[calc_id] = None
+
+        if self.executor and engine in self._engines:
+            # actually run it, in the background, updating status live
+            import threading
+
+            threading.Thread(target=self._run_calc, args=(calc_id, inchikey, engine),
+                             daemon=True).start()
+        else:
+            record.status = JobStatus.SUBMITTED       # skeleton mode: recorded only
+        return record
+
+    def _run_calc(self, calc_id: str, inchikey: str, engine: str) -> None:
+        """Background: prep geometry, submit to the executor, poll to done, parse."""
+        import os
+
+        from ..engines import smiles_to_xyz
+        from ..execute import JobStatus as _JS
+
+        record = self._jobs.get(calc_id)
+        try:
+            workdir = os.path.join(self.run_root, calc_id)
+            os.makedirs(workdir, exist_ok=True)
+            xyz = os.path.join(workdir, "mol.xyz")
+            smiles_to_xyz(self._molecules[inchikey]["canonical_smiles"], xyz, calc_id)
+
+            engine_obj = self._engines[engine]
+            spec = engine_obj.build_jobspec(xyz, workdir)
+            handle = self.executor.submit(spec)
+            record.remote_job_id = handle.job_id
+            record.status = _JS.SUBMITTED
+
+            while True:
+                status = self.executor.poll(handle)
+                record.status = status
+                if status in (_JS.DONE, _JS.FAILED):
+                    break
+                import time
+                time.sleep(3)
+
+            result = self.executor.result(handle, local_dir=os.path.join(workdir, "out"))
+            out = engine_obj.parse(result, os.path.join(workdir, "out"))
+            record.status = result.status
+            record.failure_kind = result.failure_kind
+            self._energy[calc_id] = out.energy_h
+        except Exception as exc:                       # never let a worker thread die silently
+            record.status = _JS.FAILED
+            record.detail = f"{type(exc).__name__}: {exc}"
+
+    def calculation_energy(self, calc_id: str) -> Optional[float]:
+        return self._energy.get(calc_id)
 
     def get_calculation(self, calc_id: str) -> JobRecord:
         record = self._jobs.get(calc_id)

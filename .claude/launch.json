@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "aqp-demo",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["-c", "PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "port": 8000
+    }
+  ]
+}

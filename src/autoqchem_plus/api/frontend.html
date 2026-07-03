@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-QChem+ · beta</title>
+<style>
+  :root { --bg:#0f1220; --card:#1a1f36; --ink:#e8ecf7; --mut:#9aa4c4; --acc:#6ea8fe; --ok:#4ade80; --warn:#fbbf24; --err:#f87171; --line:#2a3155; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:22px 28px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; letter-spacing:.3px; }
+  header .tag { background:#2a3155; color:var(--acc); font-size:11px; padding:3px 8px; border-radius:20px; font-weight:600; }
+  header .sub { color:var(--mut); font-size:13px; }
+  main { max-width:1080px; margin:0 auto; padding:24px; display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .card h2 { margin:0 0 14px; font-size:14px; text-transform:uppercase; letter-spacing:1px; color:var(--mut); }
+  .full { grid-column:1 / -1; }
+  label { display:block; font-size:12px; color:var(--mut); margin:10px 0 4px; }
+  input, select { width:100%; padding:9px 11px; background:#11152a; border:1px solid var(--line); border-radius:8px; color:var(--ink); font-size:14px; }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  button { margin-top:14px; padding:10px 16px; background:var(--acc); color:#0b0e1a; border:0; border-radius:8px; font-weight:700; cursor:pointer; font-size:14px; }
+  button:hover { filter:brightness(1.08); }
+  button.sec { background:#2a3155; color:var(--ink); }
+  .list { margin-top:6px; }
+  .item { border:1px solid var(--line); border-radius:9px; padding:10px 12px; margin-top:8px; background:#141931; }
+  .item .k { font-family:ui-monospace,Menlo,monospace; font-size:12px; color:var(--acc); }
+  .muted { color:var(--mut); font-size:12px; }
+  .badge { display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:20px; }
+  .b-created,.b-submitted { background:#2a3155; color:var(--mut); }
+  .b-running { background:#3a2f14; color:var(--warn); }
+  .b-done { background:#12331f; color:var(--ok); }
+  .b-failed { background:#3a1717; color:var(--err); }
+  .energy { font-family:ui-monospace,Menlo,monospace; color:var(--ok); font-size:13px; }
+  .result { margin-top:12px; font-family:ui-monospace,Menlo,monospace; font-size:13px; }
+  .hint { font-size:12px; color:var(--mut); margin-top:2px; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Auto-QChem+</h1><span class="tag">BETA</span>
+  <span class="sub">local API · compute on <b>Hoffman2</b> (SGE/qsub) · <a href="/docs">API docs</a></span>
+</header>
+<main>
+  <section class="card">
+    <h2>1 · Add molecule</h2>
+    <label>SMILES</label>
+    <input id="smiles" placeholder="e.g. CCO" value="CCO">
+    <button onclick="addMol()">Add molecule</button>
+    <div class="hint">InChIKey / formula are derived server-side via RDKit.</div>
+    <div class="list" id="mols"></div>
+  </section>
+
+  <section class="card">
+    <h2>2 · Submit calculation → Hoffman2</h2>
+    <div class="row">
+      <div><label>Molecule</label><select id="calcMol"></select></div>
+      <div><label>Engine</label><select id="engine"></select></div>
+    </div>
+    <button onclick="submitCalc()">Submit to cluster</button>
+    <div class="hint">Runs a real job via <code>qsub</code>; status polls live.</div>
+    <div class="list" id="calcs"></div>
+  </section>
+
+  <section class="card full">
+    <h2>3 · Predict property (with uncertainty)</h2>
+    <div class="row">
+      <div><label>HOMO–LUMO gap (eV)</label><input id="f_gap" type="number" value="14.6" step="0.1"></div>
+      <div><label>Dipole (Debye)</label><input id="f_dip" type="number" value="1.7" step="0.1"></div>
+      <div style="display:flex;align-items:flex-end"><button class="sec" onclick="predict()">Predict "reactivity"</button></div>
+    </div>
+    <div class="result" id="pred"></div>
+    <div class="hint">Bootstrap-ensemble model → prediction ± ensemble std (epistemic uncertainty).</div>
+  </section>
+</main>
+
+<script>
+const api = (p, opt) => fetch(p, opt).then(async r => { const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.detail||r.status); return j; });
+let engines = [];
+
+async function boot() {
+  const h = await api('/health');
+  engines = h.engines;
+  document.getElementById('engine').innerHTML = engines.map(e=>`<option>${e}</option>`).join('');
+  refreshMols();
+}
+async function refreshMols() {
+  const mols = await api('/molecules');
+  document.getElementById('mols').innerHTML = mols.map(m =>
+    `<div class="item"><div class="k">${m.inchikey||''}</div><div class="muted">${m.canonical_smiles} · ${m.formula||''}</div></div>`).join('') || '<div class="muted">none yet</div>';
+  document.getElementById('calcMol').innerHTML = mols.map(m=>`<option value="${m.inchikey}">${m.canonical_smiles} (${m.formula||''})</option>`).join('');
+}
+async function addMol() {
+  try { await api('/molecules', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({canonical_smiles: document.getElementById('smiles').value.trim()})});
+    refreshMols(); } catch(e){ alert('Add failed: '+e.message); }
+}
+const calcState = {};
+async function submitCalc() {
+  const inchikey = document.getElementById('calcMol').value;
+  const engine = document.getElementById('engine').value;
+  if(!inchikey){ alert('Add a molecule first'); return; }
+  try {
+    const c = await api('/calculations', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({inchikey, engine})});
+    calcState[c.id] = c; renderCalcs(); poll(c.id);
+  } catch(e){ alert('Submit failed: '+e.message); }
+}
+function badge(s){ return `<span class="badge b-${s}">${s}</span>`; }
+function renderCalcs() {
+  document.getElementById('calcs').innerHTML = Object.values(calcState).reverse().map(c =>
+    `<div class="item"><div class="k">${c.id} · ${c.engine} ${badge(c.status)}</div>
+     <div class="muted">${c.remote_job_id?('SGE job '+c.remote_job_id+' · '):''}${c.energy_h!=null?`<span class="energy">E = ${c.energy_h.toFixed(6)} Eh</span>`:'waiting for cluster…'}</div></div>`).join('');
+}
+async function poll(id) {
+  try {
+    const c = await api('/calculations/'+id);
+    calcState[id] = c; renderCalcs();
+    if(c.status!=='done' && c.status!=='failed') setTimeout(()=>poll(id), 3000);
+  } catch(e){ setTimeout(()=>poll(id), 4000); }
+}
+async function predict() {
+  try {
+    const p = await api('/predict', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:'reactivity', features:{homo_lumo_gap_eV:+document.getElementById('f_gap').value, dipole:+document.getElementById('f_dip').value}})});
+    document.getElementById('pred').innerHTML = `reactivity = <b style="color:var(--acc)">${p.mean.toFixed(4)}</b> ± ${p.std.toFixed(4)} <span class="muted">(model ${p.feature_source} v${p.model_version})</span>`;
+  } catch(e){ document.getElementById('pred').textContent = 'Predict failed: '+e.message; }
+}
+boot();
+</script>
+</body>
+</html>
