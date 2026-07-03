@@ -97,9 +97,15 @@ def build_offline_services() -> Services:
                                 conformer_energies_h=es,
                                 ensemble_path=os.path.join(workdir, "crest_conformers.xyz"))
 
-    services = Services(known_engines=("xtb", "gaussian", "crest"), executor=LocalExecutor(),
+    from ..engines import MLIPEngine
+
+    # MLIP runs via the LocalExecutor (no cluster); 'mock' is torch-free, real
+    # ANI-2x/MACE with the [mlip] extra (set AQP_MLIP_MODEL).
+    mlip_model = os.environ.get("AQP_MLIP_MODEL", "mock")
+    services = Services(known_engines=("xtb", "gaussian", "crest", "mlip"),
+                        executor=LocalExecutor(),
                         engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian(),
-                                 "crest": OfflineCREST()})
+                                 "crest": OfflineCREST(), "mlip": MLIPEngine(model=mlip_model)})
     _register_toy_model(services)
     return services
 
