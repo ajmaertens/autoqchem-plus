@@ -1,0 +1,129 @@
+"""Tests for the engine layer.
+
+Engine command-building and output-parsing are unit-tested with sample text
+(no real xtb/orca/crest binaries). The engine<->executor integration is tested
+end-to-end with a stub engine whose "binary" is a Python one-liner, so the full
+run_engine + LocalExecutor loop runs with no external tools.
+"""
+import os
+
+import pytest
+
+from autoqchem_plus.engines import (
+    CRESTEngine,
+    Engine,
+    EngineOutput,
+    ORCAEngine,
+    XTBEngine,
+    run_engine,
+)
+from autoqchem_plus.engines.crest import parse_crest_energies
+from autoqchem_plus.engines.orca import parse_energy as orca_energy, write_orca_input
+from autoqchem_plus.engines.xtb import parse_energy as xtb_energy
+from autoqchem_plus.execute import JobSpec, JobStatus, LocalExecutor
+
+XYZ = """3
+water
+O  0.000000  0.000000  0.000000
+H  0.758602  0.000000  0.504284
+H  0.758602  0.000000 -0.504284
+"""
+
+
+@pytest.fixture
+def water_xyz(tmp_path):
+    p = tmp_path / "water.xyz"
+    p.write_text(XYZ)
+    return str(p)
+
+
+# --- output parsers (harvested regexes) -----------------------------------
+
+def test_xtb_parse_energy_takes_last():
+    text = "TOTAL ENERGY -5.000000000 Eh\n...\nTOTAL ENERGY  -5.070100000 Eh\n"
+    assert xtb_energy(text) == pytest.approx(-5.0701)
+    assert xtb_energy("no energy here") is None
+
+
+def test_orca_parse_energy():
+    text = "FINAL SINGLE POINT ENERGY   -76.026041234\n"
+    assert orca_energy(text) == pytest.approx(-76.026041234)
+    assert orca_energy("nothing") is None
+
+
+def test_crest_parse_energies_from_file(tmp_path):
+    (tmp_path / "crest.energies").write_text("-5.0701 0.00\n-5.0698 0.19\n-5.0690 0.71\n")
+    energies = parse_crest_energies(str(tmp_path))
+    assert energies == pytest.approx([-5.0701, -5.0698, -5.0690])
+
+
+def test_crest_parse_energies_fallback_to_crest_out(tmp_path):
+    (tmp_path / "crest.out").write_text("junk\nTOTAL ENERGY -5.0701 Eh\nmore\nTOTAL ENERGY -5.0688 Eh\n")
+    assert parse_crest_energies(str(tmp_path)) == pytest.approx([-5.0688])  # last one
+
+
+# --- command / input building ---------------------------------------------
+
+def test_xtb_build_jobspec(water_xyz, tmp_path):
+    spec = XTBEngine().build_jobspec(water_xyz, str(tmp_path), gfn=1, optimize=True)
+    assert spec.command[0] == "xtb"
+    assert "--opt" in spec.command and "--sp" not in spec.command
+    assert spec.command[-2:] == ["--gfn", "1"]
+
+
+def test_orca_build_jobspec_writes_input(water_xyz, tmp_path):
+    spec = ORCAEngine().build_jobspec(water_xyz, str(tmp_path), method="B3LYP", basis="def2-SVP")
+    assert spec.command == ["orca", "job.inp"]
+    written = (tmp_path / "job.inp").read_text()
+    assert written.startswith("! B3LYP def2-SVP SP")
+    assert "* xyz 0 1" in written
+    assert "O  0.00000000" in written
+
+
+def test_write_orca_input_composite_method_no_basis(tmp_path):
+    inp = tmp_path / "j.inp"
+    write_orca_input(str(inp), [("H", 0, 0, 0)], "B97-3c", None)
+    assert inp.read_text().startswith("! B97-3c SP")   # no double space / no basis
+
+
+def test_crest_build_jobspec(water_xyz, tmp_path):
+    spec = CRESTEngine().build_jobspec(water_xyz, str(tmp_path), gfn=2)
+    assert spec.command[0] == "crest"
+    assert spec.command[-2:] == ["--gfn", "2"]
+    assert CRESTEngine().kind == "xtb"   # GFN-xTB sampling
+
+
+# --- engine <-> executor integration (no real binaries) -------------------
+
+class _StubEngine(Engine):
+    """Pretend engine: its 'job' just prints an xTB-style energy line."""
+
+    name = "stub"
+
+    def build_jobspec(self, input_xyz, workdir, **opts):
+        import sys
+        code = "print('TOTAL ENERGY  -5.0701 Eh')"
+        if opts.get("fail"):
+            code = "import sys; print('SCF has not converged'); sys.exit(1)"
+        return JobSpec(name="stub", command=[sys.executable, "-c", code], workdir=workdir)
+
+    def parse(self, result, workdir):
+        from autoqchem_plus.engines.xtb import parse_energy
+        stdout = ""
+        if result.stdout_path and os.path.isfile(result.stdout_path):
+            stdout = open(result.stdout_path).read()
+        return EngineOutput(engine=self.name, energy_h=parse_energy(stdout))
+
+
+def test_run_engine_end_to_end(tmp_path):
+    out = run_engine(_StubEngine(), "ignored.xyz", str(tmp_path / "w"), LocalExecutor())
+    assert out.status is JobStatus.DONE
+    assert out.energy_h == pytest.approx(-5.0701)
+    assert out.failure_kind is None
+
+
+def test_run_engine_propagates_failure(tmp_path):
+    out = run_engine(_StubEngine(), "ignored.xyz", str(tmp_path / "w"), LocalExecutor(), fail=True)
+    assert out.status is JobStatus.FAILED
+    assert out.failure_kind is not None      # classified by the executor
+    assert out.energy_h is None
