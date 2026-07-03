@@ -19,6 +19,7 @@ from .. import __version__
 from .schemas import (
     CalculationIn,
     CalculationOut,
+    DatasetMolecule,
     Health,
     MoleculeIn,
     MoleculeOut,
@@ -104,6 +105,33 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/calculations", response_model=List[CalculationOut])
     def list_calculations():
         return services.list_calculations()
+
+    # --- dataset browsing / query / export (Phase C) ---
+    @app.get("/tags", response_model=List[str])
+    def list_tags():
+        return services.list_tags()
+
+    @app.get("/dataset/molecules", response_model=List[DatasetMolecule])
+    def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
+                          smiles: Optional[str] = None):
+        try:
+            return services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/export/descriptors.csv", include_in_schema=False)
+    def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
+                           smiles: Optional[str] = None, preset: str = "min_max",
+                           aggregation: str = "boltzmann"):
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        columns, rows = services.export_descriptor_matrix(mols, preset=preset, aggregation=aggregation)
+        csv_text = services.matrix_csv(columns, rows)
+        fname = f"descriptors_{preset}_{aggregation}.csv"
+        return Response(content=csv_text, media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
     @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
     def molecule_svg(inchikey: str):

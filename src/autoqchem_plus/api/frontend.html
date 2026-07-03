@@ -47,6 +47,14 @@
   .empty{color:var(--mut);font-size:13px;padding:20px 10px;text-align:center}
   .hint{font-size:12px;color:var(--mut);margin-top:8px}
   .pred{margin-top:12px;font-size:15px;font-family:ui-monospace,Menlo,monospace}
+  .grid{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
+  .molcard{width:158px;border:1px solid var(--line);border-radius:10px;padding:9px;background:#141931}
+  .molcard .thumb{background:#f6f8ff;border-radius:7px;height:96px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .molcard .thumb img{max-width:100%;max-height:100%}
+  .molcard .cap{margin-top:7px;font-size:12px}
+  .molcard .tags{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
+  .chip{font-size:10px;font-weight:700;background:#2a3155;color:#b9c6f5;border-radius:20px;padding:2px 7px}
+  .dl{display:inline-block;padding:11px 16px;border-radius:9px;font-weight:800;text-decoration:none;color:var(--ink);background:#26305a}
   a{color:var(--acc)}
 </style>
 </head>
@@ -60,6 +68,8 @@
     <h2>▸ New calculation</h2>
     <label>SMILES</label>
     <input id="smiles" placeholder="e.g. CCO, c1ccccc1O" value="CCO">
+    <label>Dataset tags (comma-separated, optional)</label>
+    <input id="tags" placeholder="e.g. alcohols, demo">
     <button onclick="addMol()">Add / draw molecule</button>
     <div class="struct" id="struct"><span class="ph">structure preview</span></div>
     <div class="ident" id="ident"></div>
@@ -73,6 +83,28 @@
   <section class="card">
     <h2>▸ Calculations <span id="calcCount" class="mut"></span></h2>
     <div id="dash"><div class="empty">No calculations yet — add a molecule and submit one.</div></div>
+  </section>
+
+  <section class="card full">
+    <h2>▸ Dataset browser <span id="dsCount" class="mut"></span></h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label>Tag</label><select id="fTag"><option value="">all</option></select></div>
+      <div><label>Substructure (SMARTS)</label><input id="fSub" placeholder="e.g. [OX2H]"></div>
+      <div><label>SMILES contains</label><input id="fSmi" placeholder="e.g. cc"></div>
+      <div style="flex:0 0 auto;display:flex;align-items:flex-end"><button class="sec" style="width:auto" onclick="browseDataset()">Filter</button></div>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+      <div class="mut" style="margin-bottom:6px">Export descriptor matrix (molecules × descriptors)</div>
+      <div class="row" style="align-items:flex-end">
+        <div><label>Preset</label><select id="ePreset" onchange="updateExport()">
+          <option value="min_max">min_max</option><option value="global">global</option><option value="all">all</option></select></div>
+        <div><label>Conformer aggregation</label><select id="eAgg" onchange="updateExport()">
+          <option value="boltzmann">boltzmann</option><option value="mean">mean</option>
+          <option value="min">min</option><option value="max">max</option><option value="std">std</option></select></div>
+        <div style="flex:0 0 auto;display:flex;align-items:flex-end"><a id="eDl" class="dl" href="#" download>⬇ Download CSV</a></div>
+      </div>
+    </div>
   </section>
 
   <section class="card full" id="detailCard" style="display:none">
@@ -111,7 +143,7 @@ async function boot(){
   document.getElementById('engine').innerHTML=h.engines.map(e=>`<option>${e}</option>`).join('');
   const mols=await api('/molecules');
   if(mols.length) drawStruct(mols[mols.length-1]);
-  pollDash();
+  loadTags(); browseDataset(); pollDash();
 }
 function drawStruct(m){
   currentMol=m;
@@ -119,17 +151,48 @@ function drawStruct(m){
   document.getElementById('ident').innerHTML=`<code>${m.inchikey}</code> · ${m.formula||''} · <span class="mono">${m.canonical_smiles}</span>`;
 }
 async function addMol(){
+  const tags=document.getElementById('tags').value.split(',').map(s=>s.trim()).filter(Boolean);
   try{
     const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({canonical_smiles:document.getElementById('smiles').value.trim()})});
-    drawStruct(m);
+      body:JSON.stringify({canonical_smiles:document.getElementById('smiles').value.trim(),tags})});
+    drawStruct(m); loadTags(); browseDataset();
   }catch(e){alert('Add failed: '+e.message);}
+}
+function exportQuery(){
+  const p=new URLSearchParams();
+  if(fTag.value)p.set('tag',fTag.value);
+  if(fSub.value.trim())p.set('substructure',fSub.value.trim());
+  if(fSmi.value.trim())p.set('smiles',fSmi.value.trim());
+  return p;
+}
+async function loadTags(){
+  try{const tags=await api('/tags');const cur=fTag.value;
+    fTag.innerHTML='<option value="">all</option>'+tags.map(t=>`<option ${t===cur?'selected':''}>${t}</option>`).join('');
+  }catch(e){}
+}
+async function browseDataset(){
+  let mols=[];
+  try{mols=await api('/dataset/molecules?'+exportQuery().toString());}catch(e){grid.innerHTML=`<div class="empty">${e.message}</div>`;}
+  document.getElementById('dsCount').textContent=mols.length?`(${mols.length})`:'';
+  grid.innerHTML=mols.length?mols.map(m=>`<div class="molcard">
+      <div class="thumb"><img src="/molecules/${m.inchikey}/svg?t=${Date.now()}"></div>
+      <div class="cap mono">${m.formula||''} <span class="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓desc':''}</span></div>
+      <div class="tags">${(m.tags||[]).map(t=>`<span class="chip">${t}</span>`).join('')}</div>
+    </div>`).join('')
+    :'<div class="empty">No molecules match — add some (with tags) above.</div>';
+  updateExport();
+}
+function updateExport(){
+  const p=exportQuery();
+  p.set('preset',document.getElementById('ePreset').value);
+  p.set('aggregation',document.getElementById('eAgg').value);
+  document.getElementById('eDl').href='/export/descriptors.csv?'+p.toString();
 }
 async function submitCalc(){
   if(!currentMol){alert('Add a molecule first');return;}
   try{ await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({inchikey:currentMol.inchikey,engine:document.getElementById('engine').value})});
-       pollDash(); }
+       pollDash(); setTimeout(browseDataset,1500); }
   catch(e){alert('Submit failed: '+e.message);}
 }
 function badge(s){return `<span class="badge b-${s}"><span class="dot"></span>${s}</span>`;}

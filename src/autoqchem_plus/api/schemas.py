@@ -17,10 +17,20 @@ class MoleculeIn(BaseModel):
     inchikey: Optional[str] = None   # derived from SMILES server-side if omitted
     inchi: Optional[str] = None
     formula: Optional[str] = None
+    tags: Optional[List[str]] = None  # dataset tags
 
 
 class MoleculeOut(MoleculeIn):
     pass
+
+
+class DatasetMolecule(BaseModel):
+    inchikey: str
+    canonical_smiles: str
+    formula: Optional[str] = None
+    tags: List[str] = []
+    n_calcs: int = 0
+    has_descriptors: bool = False
 
 
 class CalculationIn(BaseModel):

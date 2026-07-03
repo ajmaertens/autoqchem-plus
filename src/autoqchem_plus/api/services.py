@@ -76,8 +76,53 @@ class Services:
         # derive identity from SMILES when the caller only supplies structure
         if not payload.get("inchikey"):
             payload = {**payload, **self._identity_from_smiles(payload["canonical_smiles"])}
+        payload.setdefault("tags", [])
+        existing = self._molecules.get(payload["inchikey"])
+        if existing:  # merge tags on re-add rather than clobber
+            payload["tags"] = sorted(set(existing.get("tags", [])) | set(payload["tags"]))
         self._molecules[payload["inchikey"]] = payload
         return payload
+
+    # --- dataset browsing / query (Phase C) ---
+    def list_tags(self) -> List[str]:
+        return sorted({t for m in self._molecules.values() for t in m.get("tags", [])})
+
+    def browse_molecules(self, tag: Optional[str] = None, substructure: Optional[str] = None,
+                         smiles: Optional[str] = None) -> List[dict]:
+        """Filtered, enriched molecule list for the dataset browser."""
+        smarts = None
+        if substructure:
+            from rdkit import Chem
+            smarts = Chem.MolFromSmarts(substructure)
+            if smarts is None:
+                raise ValueError(f"invalid SMARTS: {substructure}")
+
+        rows = []
+        for ik, m in self._molecules.items():
+            if tag and tag not in m.get("tags", []):
+                continue
+            if smiles and smiles.lower() not in m["canonical_smiles"].lower():
+                continue
+            if smarts is not None and not self._matches_smarts(m["canonical_smiles"], smarts):
+                continue
+            calc_ids = self._calc_ids_for(ik)
+            rows.append({
+                "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
+                "formula": m.get("formula"), "tags": m.get("tags", []),
+                "n_calcs": len(calc_ids),
+                "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
+            })
+        return rows
+
+    @staticmethod
+    def _matches_smarts(smiles: str, smarts) -> bool:
+        from rdkit import Chem
+        mol = Chem.MolFromSmiles(smiles)
+        return bool(mol and mol.HasSubstructMatch(smarts))
+
+    def _calc_ids_for(self, inchikey: str) -> List[str]:
+        return [cid for cid, rec in self._jobs.all().items()
+                if rec.spec.metadata.get("inchikey") == inchikey]
 
     @staticmethod
     def _identity_from_smiles(smiles: str) -> dict:
@@ -274,6 +319,93 @@ class Services:
             if v is record:
                 return k
         raise KeyError("record not in store")
+
+    # --- descriptor-matrix export (preset x conformer aggregation) ---
+    def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
+                                 aggregation: str = "boltzmann"):
+        """Assemble a molecules x descriptors matrix for the queried set.
+
+        Reuses model.features.molecule_features (global cols + atomic min/max/mean)
+        and featurize.aggregate for Boltzmann weighting. Returns (columns, rows).
+        Aggregation combines a molecule's multiple descriptor-bearing calcs; with a
+        single calc it's a passthrough (per-conformer DFT descriptors would make it
+        a true conformer average).
+        """
+        from ..featurize.descriptors import Descriptor
+        from ..model.features import molecule_features
+
+        cols: set = set()
+        per_mol = []
+        for m in molecules:
+            ik = m["inchikey"]
+            feat_dicts, energies = [], []
+            for cid in self._calc_ids_for(ik):
+                rows = self._descriptors.get(cid) or []
+                descs = [Descriptor(r["name"], r["scope"], r["value"],
+                                    atom_index=r.get("atom_index"), atom_label=r.get("atom_label"))
+                         for r in rows if r.get("value") is not None]
+                if descs:
+                    feat_dicts.append(molecule_features(descs))
+                    energies.append(self._energy.get(cid))
+            feats = self._apply_preset(self._aggregate_features(feat_dicts, energies, aggregation),
+                                       preset)
+            per_mol.append((ik, feats))
+            cols |= set(feats)
+
+        columns = sorted(cols)
+        rows = [{"molecule": ik, **{c: feats.get(c) for c in columns}} for ik, feats in per_mol]
+        return columns, rows
+
+    @staticmethod
+    def _aggregate_features(feat_dicts: list, energies: list, aggregation: str) -> dict:
+        import numpy as np
+
+        from ..featurize.aggregate import boltzmann_average, boltzmann_weights
+
+        if not feat_dicts:
+            return {}
+        keys: set = set().union(*(set(f) for f in feat_dicts))
+        weights = None
+        if aggregation == "boltzmann" and len(feat_dicts) > 1 and all(e is not None for e in energies):
+            weights = boltzmann_weights(energies)
+        out = {}
+        for k in keys:
+            vals = [f[k] for f in feat_dicts if k in f]
+            if not vals:
+                continue
+            if len(vals) == 1:
+                out[k] = vals[0]
+            elif weights and len(weights) == len(vals):
+                out[k] = boltzmann_average(vals, weights)
+            elif aggregation == "min":
+                out[k] = min(vals)
+            elif aggregation == "max":
+                out[k] = max(vals)
+            elif aggregation == "std":
+                out[k] = float(np.std(vals))
+            else:  # mean (and boltzmann fallback when energies missing)
+                out[k] = float(np.mean(vals))
+        return out
+
+    @staticmethod
+    def _apply_preset(feats: dict, preset: str) -> dict:
+        if preset == "global":
+            return {k: v for k, v in feats.items() if not k.endswith(("_min", "_max", "_mean"))}
+        if preset == "min_max":
+            return {k: v for k, v in feats.items() if not k.endswith("_mean")}
+        return dict(feats)   # 'all'
+
+    @staticmethod
+    def matrix_csv(columns: list, rows: list) -> str:
+        import csv
+        import io
+
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=["molecule"] + columns)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in ["molecule"] + columns})
+        return buf.getvalue()
 
     # --- models / prediction ---
     def register_model(self, target: str, model: BootstrapEnsembleRegressor,

@@ -246,3 +246,57 @@ def test_conformers_endpoint_end_to_end():
     assert len(confs) == 3
     assert confs[0]["energy_h"] is not None and "\n" in confs[0]["xyz"]
     assert client.get("/calculations/nope/conformers").status_code == 404
+
+
+# --- Phase C: dataset browse, tags, query, export ---
+
+def test_tags_and_dataset_query():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["alcohols", "demo"]})
+    client.post("/molecules", json={"canonical_smiles": "c1ccccc1", "tags": ["arenes"]})
+    assert set(client.get("/tags").json()) == {"alcohols", "arenes", "demo"}
+    # filter by tag
+    al = client.get("/dataset/molecules?tag=alcohols").json()
+    assert len(al) == 1 and al[0]["canonical_smiles"] == "CCO"
+    # filter by SMARTS substructure (hydroxyl)
+    oh = client.get("/dataset/molecules?substructure=[OX2H]").json()
+    assert {m["canonical_smiles"] for m in oh} == {"CCO"}
+    # aromatic ring SMARTS
+    ar = client.get("/dataset/molecules?substructure=c1ccccc1").json()
+    assert {m["canonical_smiles"] for m in ar} == {"c1ccccc1"}
+    # invalid SMARTS -> 400
+    assert client.get("/dataset/molecules?substructure=%%%").status_code == 400
+
+
+def test_export_descriptor_matrix(tmp_path):
+    import os, sys, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
+
+    class StubGaussian(Engine):
+        name, descriptor_log = "gaussian", "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            code = f"import shutil; shutil.copy({fixture!r}, {os.path.join(workdir,'mol.log')!r})"
+            return JobSpec(name="g", workdir=workdir, metadata={"engine": "gaussian"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="gaussian")
+
+    services = Services(known_engines=("gaussian",), executor=LocalExecutor(),
+                        engines={"gaussian": StubGaussian()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "O", "tags": ["demo"]})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "gaussian"}).json()["id"]
+    for _ in range(100):
+        if client.get(f"/calculations/{cid}").json()["status"] in ("done", "failed"): break
+        time.sleep(0.05)
+
+    csv = client.get("/export/descriptors.csv?tag=demo&preset=min_max&aggregation=mean")
+    assert csv.status_code == 200
+    header, *lines = csv.text.strip().splitlines()
+    assert header.startswith("molecule,")
+    assert "homo_energy" in header and "mulliken_charge_min" in header  # global + atomic min/max
+    assert "mulliken_charge_mean" not in header                        # min_max preset drops _mean
+    assert lines and lines[0].startswith(ik)
