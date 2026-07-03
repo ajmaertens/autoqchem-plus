@@ -1,0 +1,22 @@
+"""QM/MLIP engines as strategy plug-ins.
+
+Each engine builds a job (``build_jobspec``) and parses its output (``parse``);
+``run_engine`` submits the job to any ``autoqchem_plus.execute`` executor and
+returns a normalized ``EngineOutput``.
+
+    >>> from autoqchem_plus.engines import XTBEngine, run_engine
+    >>> from autoqchem_plus.execute import LocalExecutor
+    >>> out = run_engine(XTBEngine(), "mol.xyz", "work/", LocalExecutor(), gfn=2)
+    >>> out.energy_h
+"""
+from .base import Engine, EngineOutput, run_engine
+from .crest import CRESTEngine
+from .inputs import read_xyz, smiles_to_xyz
+from .orca import ORCAEngine
+from .xtb import XTBEngine
+
+__all__ = [
+    "Engine", "EngineOutput", "run_engine",
+    "XTBEngine", "ORCAEngine", "CRESTEngine",
+    "smiles_to_xyz", "read_xyz",
+]
