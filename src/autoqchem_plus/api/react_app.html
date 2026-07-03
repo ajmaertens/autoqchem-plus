@@ -272,7 +272,8 @@ function App(){
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
-      <div className="grid">${dataset.length?dataset.map(m=>html`<div key=${m.inchikey} className="molcard" onClick=${()=>drawMol(m)}>
+      ${dataset.length>60&&html`<div className="hint">Showing 60 of ${dataset.length} molecules — analytics & export use all ${dataset.length}.</div>`}
+      <div className="grid">${dataset.length?dataset.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard" onClick=${()=>drawMol(m)}>
         <div className="thumb"><img src=${`/molecules/${m.inchikey}/svg?t=${Date.now()}`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'7px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
         <div style=${{marginTop:'4px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
