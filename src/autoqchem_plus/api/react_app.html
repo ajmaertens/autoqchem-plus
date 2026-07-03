@@ -18,11 +18,13 @@
     --hover:rgba(145,158,171,.08);
     --line:rgba(145,158,171,.20);
     --ink:#FFFFFF; --mut:#919EAB; --dim:#637381;
-    --acc:#00A76F; --acc-d:#007867; --acc-l:#5BE49B; --acc-soft:rgba(0,167,111,.10);
+    --acc:#5983BC; --acc-d:#47699B; --acc-l:#93B1DB; --acc-soft:rgba(89,131,188,.12);
+    --gray:#A8A8A8; --gray-soft:rgba(168,168,168,.14);
+    --purple:#8C8DB7; --purple-l:#AEAFD2; --purple-soft:rgba(140,141,183,.16);
     --info:#00B8D9; --warn:#FFAB00; --err:#FF5630; --ok:#22C55E;
     --r:16px; --rs:8px;
     --shadow:0 0 2px 0 rgba(0,0,0,.24),0 12px 24px -4px rgba(0,0,0,.24);
-    --shadow-acc:0 8px 16px 0 rgba(0,167,111,.24);
+    --shadow-acc:0 8px 16px 0 rgba(89,131,188,.24);
     --font:'Public Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
     --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
   }
@@ -134,7 +136,7 @@
   .dot{width:7px;height:7px;border-radius:50%}
   .b-created,.b-submitted{background:rgba(145,158,171,.16);color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
   .b-running{background:rgba(255,171,0,.16);color:#FFC53D}.b-running .dot{background:#FFC53D;animation:pulse 1s infinite}
-  .b-done{background:rgba(34,197,94,.16);color:var(--acc-l)}.b-done .dot{background:var(--acc-l)}
+  .b-done{background:rgba(89,131,188,.18);color:var(--acc-l)}.b-done .dot{background:var(--acc-l)}
   .b-failed{background:rgba(255,86,48,.16);color:#FFAC82}.b-failed .dot{background:#FFAC82}
   @keyframes pulse{50%{opacity:.35}}
 
@@ -177,12 +179,12 @@ const I={
   projects:html`<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
   predict:html`<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-5 3 3 5-7"/></svg>`,
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
-  atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#00A76F" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#00A76F"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
+  atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
 const statIco={
-  mol:html`<svg viewBox="0 0 24 24" stroke="#00A76F"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="17" cy="17" r="2.2"/><path d="M8 16.5L15.5 7.5M8.6 17.4l6.6.2"/></svg>`,
-  calc:html`<svg viewBox="0 0 24 24" stroke="#00B8D9"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>`,
-  done:html`<svg viewBox="0 0 24 24" stroke="#22C55E"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
+  mol:html`<svg viewBox="0 0 24 24" stroke="#5983BC"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="17" cy="17" r="2.2"/><path d="M8 16.5L15.5 7.5M8.6 17.4l6.6.2"/></svg>`,
+  calc:html`<svg viewBox="0 0 24 24" stroke="#A8A8A8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>`,
+  done:html`<svg viewBox="0 0 24 24" stroke="#8C8DB7"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
 };
 
 // ---------- Mol* viewer ----------
@@ -211,20 +213,22 @@ function Heatmap({names,matrix}){
   const tip=()=>document.getElementById('tip');
   if(!matrix||!matrix.length)return null;
   const n=names.length, cell=Math.max(6,Math.min(22,Math.floor(360/n))), W=n*cell;
-  const color=v=>{const t=(v+1)/2; const r=Math.round(255*(1-t)+0*t),g=Math.round(86*(1-t)+167*t),b=Math.round(48*(1-t)+111*t);return `rgb(${r},${g},${b})`;};
+  const P=[140,141,183],G=[168,168,168],B=[89,131,188],mx=(a,b,t)=>Math.round(a+(b-a)*t);
+  const color=v=>{const c=v<0?[mx(P[0],G[0],v+1),mx(P[1],G[1],v+1),mx(P[2],G[2],v+1)]
+    :[mx(G[0],B[0],v),mx(G[1],B[1],v),mx(G[2],B[2],v)];return `rgb(${c[0]},${c[1]},${c[2]})`;};
   const show=(e,i,j)=>{const t=tip();t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
     t.textContent=`${names[i]} · ${names[j]} = ${matrix[i][j].toFixed(3)}`;};
   const hide=()=>{tip().style.display='none';};
   return html`<svg width=${W} height=${W} style=${{marginTop:'8px',borderRadius:'8px'}}>
     ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${j*cell} y=${i*cell} width=${cell-1} height=${cell-1}
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
-  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation (green +1 … red −1) — hover a cell</div>`;
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation (blue +1 … purple −1) — hover a cell</div>`;
 }
 function Scatter({coords,labels}){
   if(!coords||!coords.length)return null;
   const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
-  const W=380,H=210,p=16,pal=['#00A76F','#00B8D9','#FFAB00','#8E33FF','#FF5630','#5BE49B','#919EAB'];
+  const W=380,H=210,p=16,pal=['#5983BC','#8C8DB7','#A8A8A8','#93B1DB','#6C6EA0','#c3c4dc','#3f5f8f'];
   const sx=v=>p+(xmax>xmin?(v-xmin)/(xmax-xmin):.5)*(W-2*p), sy=v=>H-p-(ymax>ymin?(v-ymin)/(ymax-ymin):.5)*(H-2*p);
   return html`<svg width=${W} height=${H} style=${{marginTop:'8px',background:'var(--surface2)',borderRadius:'10px'}}>
     ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="5"
@@ -375,15 +379,15 @@ function App(){
         <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span>
           <span className="s-ico" style=${{background:'var(--acc-soft)'}}>${statIco.mol}</span></div>
           <div className="s-val">${dataset.length.toLocaleString()}</div><div className="s-foot">in the dataset</div>
-          <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#00A76F"/></div></div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#5983BC"/></div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
-          <span className="s-ico" style=${{background:'rgba(0,184,217,.12)'}}>${statIco.calc}</span></div>
+          <span className="s-ico" style=${{background:'var(--gray-soft)'}}>${statIco.calc}</span></div>
           <div className="s-val">${calcs.length.toLocaleString()}</div><div className="s-foot">submitted this session</div>
-          <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#00B8D9"/></div></div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#A8A8A8"/></div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Completed</span>
-          <span className="s-ico" style=${{background:'rgba(34,197,94,.12)'}}>${statIco.done}</span></div>
+          <span className="s-ico" style=${{background:'var(--purple-soft)'}}>${statIco.done}</span></div>
           <div className="s-val">${nDone.toLocaleString()}</div><div className="s-foot">finished with descriptors</div>
-          <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#22C55E"/></div></div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#8C8DB7"/></div></div>
       </div>
       <div className="grid2">
         <section className="card">
