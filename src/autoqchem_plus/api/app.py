@@ -55,13 +55,20 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def index():
-        path = os.path.join(os.path.dirname(__file__), "frontend.html")
+    def _page(filename: str) -> HTMLResponse:
+        path = os.path.join(os.path.dirname(__file__), filename)
         if not os.path.isfile(path):
             return HTMLResponse("<h1>Auto-QChem+ API</h1><p>See <a href='/docs'>/docs</a>.</p>")
         with open(path) as f:
             return HTMLResponse(f.read())
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def index():
+        return _page("react_app.html")           # React + Mol* SPA (Phase D)
+
+    @app.get("/legacy", response_class=HTMLResponse, include_in_schema=False)
+    def legacy():
+        return _page("frontend.html")             # classic vanilla SPA
 
     @app.get("/health", response_model=Health)
     def health():
