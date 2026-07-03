@@ -3,59 +3,155 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auto-QChem+ · React</title>
+<title>Auto-QChem+</title>
 <link rel="stylesheet" href="/static/molstar.css">
 <style>
-  :root{--bg:#0d1020;--panel:#161b30;--ink:#eaeefb;--mut:#98a2c8;--line:#2b3358;
-        --acc:#6ea8fe;--acc2:#8b7cff;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/public-sans-400.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:500;font-display:swap;src:url('/static/fonts/public-sans-500.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:600;font-display:swap;src:url('/static/fonts/public-sans-600.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/public-sans-700.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:800;font-display:swap;src:url('/static/fonts/public-sans-800.woff2') format('woff2')}
+  :root{
+    --bg:#161C24;         /* body */
+    --surface:#212B36;    /* cards */
+    --surface2:#1A222C;   /* insets / thumbs bg */
+    --hover:rgba(145,158,171,.08);
+    --line:rgba(145,158,171,.20);
+    --ink:#FFFFFF; --mut:#919EAB; --dim:#637381;
+    --acc:#00A76F; --acc-d:#007867; --acc-l:#5BE49B; --acc-soft:rgba(0,167,111,.10);
+    --info:#00B8D9; --warn:#FFAB00; --err:#FF5630; --ok:#22C55E;
+    --r:16px; --rs:8px;
+    --shadow:0 0 2px 0 rgba(0,0,0,.24),0 12px 24px -4px rgba(0,0,0,.24);
+    --shadow-acc:0 8px 16px 0 rgba(0,167,111,.24);
+    --font:'Public Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  }
   *{box-sizing:border-box}
-  body{margin:0;font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);
-       min-height:100vh;background:radial-gradient(1200px 500px at 80% -10%,#1a2247 0%,var(--bg) 55%)}
-  header{padding:18px 26px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap;
-         background:rgba(13,16,32,.6);backdrop-filter:blur(6px);position:sticky;top:0;z-index:20}
-  header h1{margin:0;font-size:19px;letter-spacing:.3px;background:linear-gradient(90deg,#fff,#a9c1ff);
-            -webkit-background-clip:text;-webkit-text-fill-color:transparent}
-  .tag{background:linear-gradient(90deg,var(--acc),var(--acc2));color:#0b0e1a;font-size:11px;padding:3px 9px;border-radius:20px;font-weight:800}
-  .sub{color:var(--mut);font-size:13px;margin-left:auto}.sub b{color:var(--ink)}
-  main{max-width:1180px;margin:0 auto;padding:22px;display:grid;grid-template-columns:360px 1fr;gap:18px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
-  .card h2{margin:0 0 14px;font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:var(--mut)}
-  .full{grid-column:1/-1}
-  label{display:block;font-size:12px;color:var(--mut);margin:12px 0 5px}
-  input,select{width:100%;padding:10px 12px;background:#0f1428;border:1px solid var(--line);border-radius:9px;color:var(--ink);font-size:14px}
+  body{margin:0;font-family:var(--font);font-size:14px;line-height:1.55;color:var(--ink);background:var(--bg);
+       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  ::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#2f3b48;border-radius:9px}
+  a{color:var(--acc-l);text-decoration:none}a:hover{text-decoration:underline}
+
+  /* ---- app shell ---- */
+  .app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
+  .sidebar{background:var(--bg);border-right:1px dashed var(--line);padding:22px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}
+  .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}
+  .brand .mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc-l),var(--acc));
+    display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:17px;flex:0 0 auto;box-shadow:var(--shadow-acc)}
+  .brand .name{font-weight:800;font-size:16px;letter-spacing:.2px}
+  .brand .name small{display:block;font-weight:600;font-size:11px;color:var(--dim);letter-spacing:.3px}
+  .navgroup{margin:14px 0 6px;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--dim)}
+  .navitem{display:flex;align-items:center;gap:14px;padding:11px 12px;margin:2px 0;border-radius:10px;color:var(--mut);
+    font-weight:600;cursor:pointer;transition:background .15s,color .15s;user-select:none}
+  .navitem:hover{background:var(--hover);color:var(--ink)}
+  .navitem.active{background:var(--acc-soft);color:var(--acc-l);font-weight:700}
+  .navitem svg{width:22px;height:22px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .navitem .count{margin-left:auto;font-size:11px;font-weight:700;background:var(--acc-soft);color:var(--acc-l);border-radius:20px;padding:1px 8px}
+  .side-foot{margin-top:22px;padding:14px;border-radius:12px;background:var(--surface);font-size:12px;color:var(--mut)}
+  .side-foot .on{display:inline-flex;align-items:center;gap:7px;font-weight:700;color:var(--acc-l)}
+  .side-foot .on i{width:8px;height:8px;border-radius:50%;background:var(--acc-l);box-shadow:0 0 0 3px var(--acc-soft)}
+
+  /* ---- topbar ---- */
+  .topbar{height:72px;display:flex;align-items:center;gap:16px;padding:0 28px;position:sticky;top:0;z-index:20;
+    background:rgba(22,28,36,.72);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .search{display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid transparent;border-radius:10px;
+    padding:9px 13px;width:320px;max-width:38vw;transition:border-color .15s}
+  .search:focus-within{border-color:var(--acc)}
+  .search svg{width:18px;height:18px;stroke:var(--mut);fill:none;stroke-width:2;flex:0 0 auto}
+  .search input{border:0;background:transparent;color:var(--ink);font:inherit;width:100%;outline:none}
+  .search kbd{font-family:var(--mono);font-size:11px;color:var(--mut);background:var(--surface2);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+  .spacer{margin-left:auto}
+  .pill{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--mut);
+    background:var(--surface);border-radius:20px;padding:7px 14px}
+  .pill i{width:8px;height:8px;border-radius:50%;background:var(--acc-l);box-shadow:0 0 0 3px var(--acc-soft)}
+  .pill b{color:var(--ink)}
+  .avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--acc-l),var(--acc));
+    display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:15px}
+
+  /* ---- content ---- */
+  .content{padding:28px 32px 60px;max-width:1360px}
+  .page-h{font-size:22px;font-weight:800;margin:0 0 3px}
+  .crumb{color:var(--mut);font-size:13.5px;margin:0 0 22px}
+  .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-bottom:22px}
+  @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
+
+  .card{background:var(--surface);border-radius:var(--r);padding:24px;box-shadow:var(--shadow)}
+  .card+.card{margin-top:22px}
+  .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
+  .card-h h2{margin:0;font-size:17px;font-weight:700;letter-spacing:.1px}
+  .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
+  .card-h .link{margin-left:auto;font-size:12.5px;font-weight:600}
+
+  /* hero */
+  .hero{display:flex;align-items:center;gap:20px;background:
+      radial-gradient(120% 140% at 100% 0%,rgba(0,167,111,.20),transparent 60%),var(--surface);
+    border:1px solid var(--acc-soft);border-radius:var(--r);padding:28px 30px;margin-bottom:22px;box-shadow:var(--shadow)}
+  .hero .h-txt{flex:1;min-width:0}
+  .hero h1{margin:0 0 8px;font-size:24px;font-weight:800}
+  .hero p{margin:0 0 18px;color:var(--mut);font-size:14.5px;max-width:560px}
+  .hero .glyph{flex:0 0 auto;width:130px;height:130px;border-radius:20px;background:var(--surface2);
+    display:flex;align-items:center;justify-content:center}
+  .hero .glyph svg{width:88px;height:88px}
+
+  /* stat card */
+  .stat .s-top{display:flex;align-items:center;justify-content:space-between}
+  .stat .s-label{color:var(--mut);font-weight:600;font-size:13.5px}
+  .stat .s-ico{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center}
+  .stat .s-ico svg{width:24px;height:24px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .stat .s-val{font-size:30px;font-weight:800;margin:12px 0 2px;letter-spacing:.3px}
+  .stat .s-foot{color:var(--mut);font-size:12.5px}
+
+  /* forms */
+  label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:14px 0 6px}
+  input,select{width:100%;padding:12px 13px;background:transparent;border:1px solid var(--line);border-radius:var(--rs);
+    color:var(--ink);font:inherit;transition:border-color .15s}
+  input::placeholder{color:var(--dim)}
   input:focus,select:focus{outline:none;border-color:var(--acc)}
-  .row{display:flex;gap:10px}.row>*{flex:1}
-  button{margin-top:14px;padding:11px 16px;background:linear-gradient(90deg,var(--acc),var(--acc2));color:#0b0e1a;border:0;border-radius:9px;font-weight:800;cursor:pointer;font-size:14px;width:100%}
-  button:hover{filter:brightness(1.08)}button.sec{background:#26305a;color:var(--ink)}
-  .struct{margin-top:14px;background:#f6f8ff;border-radius:11px;height:190px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  select{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23919EAB' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6l4 4 4-4'/></svg>");background-repeat:no-repeat;background-position:right 12px center}
+  .row{display:flex;gap:12px}.row>*{flex:1}
+  button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
+    font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
+  button:hover{background:var(--acc-d)}
+  button.sec{background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none}
+  button.sec:hover{background:var(--hover);border-color:var(--mut)}
+  .struct{margin-top:16px;background:#fff;border-radius:12px;height:190px;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .struct img{max-width:100%;max-height:100%}
-  .ident{margin-top:10px;font-size:12px;color:var(--mut)}.ident code{color:var(--acc);font-family:ui-monospace,Menlo,monospace}
-  table{width:100%;border-collapse:collapse;margin-top:4px}
-  th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);padding:8px 10px;border-bottom:1px solid var(--line)}
-  td{padding:10px;border-bottom:1px solid #222a49;font-size:13.5px}tr:last-child td{border-bottom:0}
-  .mono{font-family:ui-monospace,Menlo,monospace}.mut{color:var(--mut)}.energy{color:var(--ok)}
-  .eng{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:#26305a;color:#b9c6f5}
-  .badge{font-size:11px;font-weight:800;padding:3px 9px;border-radius:20px;display:inline-flex;gap:6px;align-items:center}
+  .ident{margin-top:12px;font-size:12.5px;color:var(--mut)}.ident code{color:var(--acc-l);font-family:var(--mono)}
+
+  /* tables */
+  table{width:100%;border-collapse:collapse;margin-top:2px}
+  th{text-align:left;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--dim);
+    padding:10px 12px;background:var(--surface2);border:0}
+  th:first-child{border-radius:8px 0 0 8px}th:last-child{border-radius:0 8px 8px 0}
+  td{padding:13px 12px;border-bottom:1px solid var(--line);font-size:13.5px}tr:last-child td{border-bottom:0}
+  .mono{font-family:var(--mono);font-size:12.5px}.mut{color:var(--mut)}.energy{color:var(--acc-l);font-family:var(--mono)}
+  .eng{font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;background:var(--surface2);color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
+  .clk{cursor:pointer}.clk:hover td{background:var(--hover)}
+
+  /* labels / badges */
+  .badge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:7px;display:inline-flex;gap:7px;align-items:center;text-transform:capitalize}
   .dot{width:7px;height:7px;border-radius:50%}
-  .b-created,.b-submitted{background:#26305a;color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
-  .b-running{background:#3a2f14;color:var(--warn)}.b-running .dot{background:var(--warn);animation:pulse 1s infinite}
-  .b-done{background:#12331f;color:var(--ok)}.b-done .dot{background:var(--ok)}
-  .b-failed{background:#3a1717;color:var(--err)}.b-failed .dot{background:var(--err)}
+  .b-created,.b-submitted{background:rgba(145,158,171,.16);color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
+  .b-running{background:rgba(255,171,0,.16);color:#FFC53D}.b-running .dot{background:#FFC53D;animation:pulse 1s infinite}
+  .b-done{background:rgba(34,197,94,.16);color:var(--acc-l)}.b-done .dot{background:var(--acc-l)}
+  .b-failed{background:rgba(255,86,48,.16);color:#FFAC82}.b-failed .dot{background:#FFAC82}
   @keyframes pulse{50%{opacity:.35}}
-  .empty{color:var(--mut);font-size:13px;padding:18px 10px;text-align:center}
-  .hint{font-size:12px;color:var(--mut);margin-top:8px}
-  .clk{cursor:pointer}.clk:hover td{background:#1b2140}
-  .grid{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
-  .molcard{width:158px;border:1px solid var(--line);border-radius:10px;padding:9px;background:#141931;cursor:pointer}
-  .molcard:hover{border-color:var(--acc)}
-  .molcard .thumb{background:#f6f8ff;border-radius:7px;height:96px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+
+  .empty{color:var(--mut);font-size:13.5px;padding:26px 10px;text-align:center}
+  .hint{font-size:12.5px;color:var(--mut);margin-top:10px}
+  .grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
+  .molcard{width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
+  .molcard:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
+  .molcard .thumb{background:#fff;border-radius:9px;height:98px;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .molcard .thumb img{max-width:100%;max-height:100%}
-  .chip{font-size:10px;font-weight:700;background:#2a3155;color:#b9c6f5;border-radius:20px;padding:2px 7px}
-  .dl{display:inline-block;padding:11px 16px;border-radius:9px;font-weight:800;text-decoration:none;color:var(--ink);background:#26305a}
-  #molstar-box{width:100%;height:320px;position:relative;background:#0b0e1a;border-radius:11px;overflow:hidden}
+  .chip{font-size:10.5px;font-weight:700;background:var(--hover);color:var(--mut);border-radius:20px;padding:2px 9px}
+  .dl{display:inline-flex;align-items:center;gap:7px;padding:12px 18px;border-radius:var(--rs);font-weight:700;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
+  .dl:hover{background:var(--hover);text-decoration:none}
+  .divide{margin-top:20px;border-top:1px dashed var(--line);padding-top:18px}
+  #molstar-box{width:100%;height:340px;position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
   .msp-plugin .msp-layout-standard{border:0}
-  .tip{position:fixed;pointer-events:none;background:#0b0e1a;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px;color:var(--ink);z-index:50;display:none}
-  a{color:var(--acc)}
+  .tip{position:fixed;pointer-events:none;background:#0b0f14;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:11.5px;color:var(--ink);z-index:50;display:none;box-shadow:var(--shadow)}
 </style>
 </head>
 <body>
@@ -73,6 +169,21 @@ let authToken=localStorage.getItem('aqp_token')||null;
 const api=(p,o={})=>{const h={...(o.headers||{})};if(authToken)h.Authorization='Bearer '+authToken;
   return fetch(p,{...o,headers:h}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});};
 const badge=s=>html`<span className=${'badge b-'+s}><span className="dot"></span>${s}</span>`;
+
+// ---- line icons (Minimals-style) ----
+const I={
+  dashboard:html`<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>`,
+  dataset:html`<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
+  projects:html`<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+  predict:html`<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-5 3 3 5-7"/></svg>`,
+  search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
+  atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#00A76F" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#00A76F"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
+};
+const statIco={
+  mol:html`<svg viewBox="0 0 24 24" stroke="#00A76F"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="17" cy="17" r="2.2"/><path d="M8 16.5L15.5 7.5M8.6 17.4l6.6.2"/></svg>`,
+  calc:html`<svg viewBox="0 0 24 24" stroke="#00B8D9"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>`,
+  done:html`<svg viewBox="0 0 24 24" stroke="#22C55E"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
+};
 
 // ---------- Mol* viewer ----------
 function MolstarView({conformers,index}){
@@ -97,28 +208,34 @@ function MolstarView({conformers,index}){
 
 // ---------- interactive correlation heatmap ----------
 function Heatmap({names,matrix}){
-  const tip=id=>document.getElementById('tip');
+  const tip=()=>document.getElementById('tip');
   if(!matrix||!matrix.length)return null;
   const n=names.length, cell=Math.max(6,Math.min(22,Math.floor(360/n))), W=n*cell;
-  const color=v=>{const t=(v+1)/2; const r=Math.round(248*(1-t)+110*t),g=Math.round(113*(1-t)+168*t),b=Math.round(113*(1-t)+254*t);return `rgb(${r},${g},${b})`;};
+  const color=v=>{const t=(v+1)/2; const r=Math.round(255*(1-t)+0*t),g=Math.round(86*(1-t)+167*t),b=Math.round(48*(1-t)+111*t);return `rgb(${r},${g},${b})`;};
   const show=(e,i,j)=>{const t=tip();t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
     t.textContent=`${names[i]} · ${names[j]} = ${matrix[i][j].toFixed(3)}`;};
   const hide=()=>{tip().style.display='none';};
-  return html`<svg width=${W} height=${W} style=${{marginTop:'8px'}}>
+  return html`<svg width=${W} height=${W} style=${{marginTop:'8px',borderRadius:'8px'}}>
     ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${j*cell} y=${i*cell} width=${cell-1} height=${cell-1}
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
-  </svg><div className="mut" style=${{fontSize:'11px'}}>feature correlation (blue +1 … red −1) — hover a cell</div>`;
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation (green +1 … red −1) — hover a cell</div>`;
 }
 function Scatter({coords,labels}){
   if(!coords||!coords.length)return null;
   const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
-  const W=380,H=210,p=16,pal=['#6ea8fe','#8b7cff','#4ade80','#fbbf24','#f87171','#22d3ee','#98a2c8'];
+  const W=380,H=210,p=16,pal=['#00A76F','#00B8D9','#FFAB00','#8E33FF','#FF5630','#5BE49B','#919EAB'];
   const sx=v=>p+(xmax>xmin?(v-xmin)/(xmax-xmin):.5)*(W-2*p), sy=v=>H-p-(ymax>ymin?(v-ymin)/(ymax-ymin):.5)*(H-2*p);
-  return html`<svg width=${W} height=${H} style=${{marginTop:'10px',background:'#0f1428',borderRadius:'9px'}}>
+  return html`<svg width=${W} height=${H} style=${{marginTop:'8px',background:'var(--surface2)',borderRadius:'10px'}}>
     ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="5"
-       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.85"/>`)}
-  </svg><div className="mut" style=${{fontSize:'11px'}}>molecule diversity map — 2D embedding, colored by cluster</div>`;
+       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.9"/>`)}
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>molecule diversity map — 2D embedding, colored by cluster</div>`;
+}
+// ---------- sparkline (decorative) ----------
+function Spark({series,color}){
+  const W=88,H=40,n=series.length,max=Math.max(...series,1),bw=(W/n);
+  return html`<svg width=${W} height=${H}>${series.map((v,i)=>{const h=Math.max(3,(v/max)*H);
+    return html`<rect key=${i} x=${(i*bw+1).toFixed(1)} y=${(H-h).toFixed(1)} width=${(bw-2).toFixed(1)} height=${h.toFixed(1)} rx="1.5" fill=${color} opacity=${0.35+0.65*(v/max)}/>`;})}</svg>`;
 }
 
 // ---------- descriptor tables ----------
@@ -132,13 +249,14 @@ function DescTable({rows,cols}){
 
 // ---------- app ----------
 function App(){
+  const [view,setView]=useState('dashboard');
   const [engines,setEngines]=useState([]);
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
-  const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null);
+  const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
   const [gap,setGap]=useState(14.6); const [dip,setDip]=useState(1.7); const [pred,setPred]=useState(null);
   const [user,setUser]=useState(null); const [uname,setUname]=useState(''); const [pw,setPw]=useState('');
@@ -188,131 +306,204 @@ function App(){
     try{await api(`/projects/${pid}/share`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){alert('Share failed: '+e.message);}};
 
-  return html`
-  <header><h1>Auto-QChem+</h1><span className="tag">REACT · Mol*</span>
-    <span className="sub">compute on <b>Hoffman2</b> · <a href="/docs">API</a> · <a href="/legacy">classic</a></span>
-    <div style=${{display:'flex',gap:'8px',alignItems:'center',marginLeft:'14px'}}>
-      ${user?html`<span className="mut" style=${{fontSize:'13px'}}>signed in as <b style=${{color:'var(--ink)'}}>${user}</b></span>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${logout}>logout</button>`
-        :html`<input style=${{width:'110px',padding:'6px 9px'}} placeholder="username" value=${uname} onInput=${e=>setUname(e.target.value)}/>
-          <input style=${{width:'110px',padding:'6px 9px'}} type="password" placeholder="password" value=${pw} onInput=${e=>setPw(e.target.value)}/>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>authAction('login')}>login</button>
-          <button style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>authAction('register')}>register</button>`}
-    </div></header>
-  <main>
-    <section className="card">
-      <h2>▸ New calculation</h2>
-      <label>SMILES</label><input value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
-      <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
-      <button onClick=${addMol}>Add / draw molecule</button>
-      <div className="struct">${mol?html`<img src=${`/molecules/${mol.inchikey}/svg?t=${Date.now()}`}/>`:html`<span className="mut">structure preview</span>`}</div>
-      ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
-      <div className="row" style=${{marginTop:'6px'}}>
-        <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
-        <div style=${{display:'flex',alignItems:'flex-end'}}><button onClick=${submit}>Submit → cluster</button></div>
+  const go=v=>{setView(v);window.scrollTo(0,0);};
+  const onSearch=e=>{setQ(e.target.value);if(view!=='dataset')setView('dataset');};
+  const ql=q.trim().toLowerCase();
+  const shown=ql?dataset.filter(m=>[(m.formula||''),(m.canonical_smiles||''),(m.inchikey||''),...(m.tags||[])]
+    .join(' ').toLowerCase().includes(ql)):dataset;
+  const nDone=calcs.filter(c=>c.status==='done').length;
+
+  const NAV=[
+    {group:'Workspace',items:[
+      {id:'dashboard',label:'Dashboard',icon:I.dashboard},
+      {id:'dataset',label:'Dataset',icon:I.dataset,count:dataset.length||null},
+      {id:'projects',label:'Projects',icon:I.projects,count:projects.length||null},
+    ]},
+    {group:'Analysis',items:[
+      {id:'predict',label:'Predict',icon:I.predict},
+    ]},
+  ];
+  const PAGE={dashboard:['Dashboard','Submit calculations and monitor the cluster'],
+    dataset:['Dataset','Browse molecules, export descriptors, run feature analytics'],
+    projects:['Projects','Organize and share molecule collections'],
+    predict:['Predict','Property prediction with uncertainty']};
+
+  // ---- reusable panels ----
+  const calcCard=html`<section className="card">
+    <div className="card-h"><h2>Calculations</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}</div>
+    ${calcs.length?html`<table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
+      <tbody>${calcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+        <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
+        <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td>
+        <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)}</tbody></table>
+      <div className="hint">Click a calculation for its 3D structure + descriptors.</div>`
+      :html`<div className="empty">No calculations yet — add a molecule and submit one.</div>`}
+  </section>`;
+
+  const detailCard=detail&&html`<section className="card">
+    <div className="card-h"><h2>Structure & descriptors</h2><span className="ct">${detail.id}</span>
+      <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ download CSV</a></div>
+    <div style=${{display:'flex',gap:'26px',flexWrap:'wrap',alignItems:'flex-start'}}>
+      <div style=${{flex:'0 0 auto',width:'420px'}}>
+        <${MolstarView} conformers=${detail.confs} index=${confIx}/>
+        ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
+           style=${{width:'100%',marginTop:'12px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
+        <div className="mut mono" style=${{textAlign:'center',marginTop:'6px'}}>
+          ${detail.confs.length?`${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
       </div>
-    </section>
-
-    <section className="card">
-      <h2>▸ Calculations ${calcs.length?`(${calcs.length})`:''}</h2>
-      ${calcs.length?html`<table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
-        <tbody>${calcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
-          <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
-          <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td>
-          <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)}</tbody></table>
-        <div className="hint">Click a calculation for 3D structure + descriptors.</div>`
-        :html`<div className="empty">No calculations yet.</div>`}
-    </section>
-
-    <section className="card full">
-      <h2>▸ Projects / folders ${projects.length?`(${projects.length})`:''}</h2>
-      ${user?html`<div className="row" style=${{alignItems:'flex-end'}}>
-          <div><label>New project</label><input value=${pname} placeholder="project name" onInput=${e=>setPname(e.target.value)}/></div>
-          <div style=${{flex:'0 0 auto'}}><label>&nbsp;</label><label style=${{display:'flex',gap:'6px',alignItems:'center',color:'var(--mut)',fontSize:'13px',cursor:'pointer'}}>
-            <input type="checkbox" style=${{width:'auto'}} checked=${ppub} onChange=${e=>setPpub(e.target.checked)}/> public</label></div>
-          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
-        </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
-      <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'220px',cursor:'default'}}>
-          <div style=${{fontWeight:700}}>${p.name}</div>
-          <div className="mut" style=${{fontSize:'12px',marginTop:'2px'}}>${p.owner}${p.owner===user?' (you)':''} · ${p.n_molecules} mol${p.n_molecules===1?'':'s'}</div>
-          <div style=${{marginTop:'6px',display:'flex',flexWrap:'wrap',gap:'4px'}}>
-            <span className="chip" style=${p.is_public?{background:'#12331f',color:'var(--ok)'}:{}}>${p.is_public?'public':'private'}</span>
-            ${(p.shared_with||[]).length?html`<span className="chip">shared ×${p.shared_with.length}</span>`:''}</div>
-          ${user&&html`<div style=${{marginTop:'8px',display:'flex',gap:'6px'}}>
-            <button className="sec" style=${{width:'auto',margin:0,padding:'5px 10px',fontSize:'12px'}} onClick=${()=>addToProject(p.id)}>+ molecule</button>
-            ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'5px 10px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
-          </div>`}
-        </div>`):html`<div className="empty">No projects yet.</div>`}</div>
-    </section>
-
-    ${detail&&html`<section className="card full">
-      <h2 style=${{display:'flex',alignItems:'center'}}><span>▸ Structure & descriptors · ${detail.id}</span>
-        <a className="mut" style=${{marginLeft:'auto',fontSize:'12px'}} href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ download CSV</a></h2>
-      <div style=${{display:'flex',gap:'24px',flexWrap:'wrap',alignItems:'flex-start'}}>
-        <div style=${{flex:'0 0 auto',width:'420px'}}>
-          <${MolstarView} conformers=${detail.confs} index=${confIx}/>
-          ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
-             style=${{width:'100%',marginTop:'10px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
-          <div className="mut mono" style=${{textAlign:'center',marginTop:'4px'}}>
-            ${detail.confs.length?`${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
-        </div>
-        <div style=${{flex:1,minWidth:'340px'}}>
-          ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'1fr 1.2fr',gap:'20px'}}>
-            <div><div className="mut" style=${{marginBottom:'6px'}}>Global</div><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div>
-            <div><div className="mut" style=${{marginBottom:'6px'}}>Atomic</div><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div>
-          </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
-        </div>
+      <div style=${{flex:1,minWidth:'340px'}}>
+        ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'1fr 1.2fr',gap:'22px'}}>
+          <div><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global</div><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div>
+          <div><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic</div><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div>
+        </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
       </div>
-    </section>`}
+    </div>
+  </section>`;
 
-    <section className="card full">
-      <h2>▸ Dataset browser ${dataset.length?`(${dataset.length})`:''}</h2>
+  // ---- views ----
+  const views={
+    dashboard:html`<div>
+      <div className="hero">
+        <div className="h-txt">
+          <h1>Welcome to Auto-QChem+ 👋</h1>
+          <p>An engine-agnostic DFT + MLIP platform. Draw a molecule, submit it to the cluster (xTB · ORCA · Gaussian · CREST · MLIP), and browse the descriptors it extracts.</p>
+          <button style=${{width:'auto'}} onClick=${()=>document.getElementById('smiles-input').focus()}>New calculation</button>
+        </div>
+        <div className="glyph">${I.atom}</div>
+      </div>
+      <div className="stats">
+        <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span>
+          <span className="s-ico" style=${{background:'var(--acc-soft)'}}>${statIco.mol}</span></div>
+          <div className="s-val">${dataset.length.toLocaleString()}</div><div className="s-foot">in the dataset</div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#00A76F"/></div></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
+          <span className="s-ico" style=${{background:'rgba(0,184,217,.12)'}}>${statIco.calc}</span></div>
+          <div className="s-val">${calcs.length.toLocaleString()}</div><div className="s-foot">submitted this session</div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#00B8D9"/></div></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Completed</span>
+          <span className="s-ico" style=${{background:'rgba(34,197,94,.12)'}}>${statIco.done}</span></div>
+          <div className="s-val">${nDone.toLocaleString()}</div><div className="s-foot">finished with descriptors</div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#22C55E"/></div></div>
+      </div>
+      <div className="grid2">
+        <section className="card">
+          <div className="card-h"><h2>New calculation</h2></div>
+          <label>SMILES</label><input id="smiles-input" value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
+          <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
+          <button onClick=${addMol}>Add / draw molecule</button>
+          <div className="struct">${mol?html`<img src=${`/molecules/${mol.inchikey}/svg?t=${Date.now()}`}/>`:html`<span className="mut">structure preview</span>`}</div>
+          ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
+          <div className="row" style=${{marginTop:'6px'}}>
+            <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
+            <div style=${{display:'flex',alignItems:'flex-end'}}><button onClick=${submit}>Submit → cluster</button></div>
+          </div>
+        </section>
+        <div>${calcCard}${detailCard}</div>
+      </div>
+    </div>`,
+
+    dataset:html`<section className="card">
+      <div className="card-h"><h2>Dataset browser</h2>${dataset.length?html`<span className="ct">${dataset.length}</span>`:''}</div>
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
-      ${dataset.length>60&&html`<div className="hint">Showing 60 of ${dataset.length} molecules — analytics & export use all ${dataset.length}.</div>`}
-      <div className="grid">${dataset.length?dataset.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard" onClick=${()=>drawMol(m)}>
+      ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Search “${q}” — ${shown.length} of ${dataset.length} match.</div>`:''}
+      ${shown.length>60&&html`<div className="hint">Showing 60 of ${shown.length} molecules — analytics & export use all ${dataset.length}.</div>`}
+      <div className="grid">${shown.length?shown.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard" onClick=${()=>drawMol(m)}>
         <div className="thumb"><img src=${`/molecules/${m.inchikey}/svg?t=${Date.now()}`}/></div>
-        <div className="mono" style=${{fontSize:'12px',marginTop:'7px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
-        <div style=${{marginTop:'4px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
-      </div>`):html`<div className="empty">No molecules — add some above.</div>`}</div>
-      <div style=${{marginTop:'16px',borderTop:'1px solid var(--line)',paddingTop:'14px'}}>
-        <div className="mut" style=${{marginBottom:'6px'}}>Export descriptor matrix</div>
+        <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
+        <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
+      </div>`):html`<div className="empty">No molecules — add some from the dashboard.</div>`}</div>
+      <div className="divide">
+        <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptor matrix</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><a className="dl" href=${exportUrl()} download>⬇ Download CSV</a></div>
         </div>
       </div>
-      <div style=${{marginTop:'16px',borderTop:'1px solid var(--line)',paddingTop:'14px'}}>
-        <div style=${{display:'flex',alignItems:'center',gap:'12px'}}><div className="mut">Feature analytics ("the +")</div>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'7px 12px'}} onClick=${analyze}>Analyze dataset</button></div>
-        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'10px'}}>analyzing…</div>`:
+      <div className="divide">
+        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${analyze}>Analyze dataset</button></div>
+        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>analyzing…</div>`:
           analytics&&analytics.note?html`<div className="empty">${analytics.note}</div>`:
-          analytics&&html`<div style=${{marginTop:'10px'}}>
+          analytics&&html`<div style=${{marginTop:'12px'}}>
             <div className="mono" style=${{fontSize:'13px'}}>${analytics.n_molecules} molecules × ${analytics.n_features} features ·
               pruned to <span className="energy">${analytics.pruned.kept.length}</span> (dropped ${analytics.pruned.dropped.length}) ·
               ${analytics.near_constant.length} near-constant · ${analytics.clusters.method}</div>
-            <div style=${{display:'flex',gap:'24px',flexWrap:'wrap',marginTop:'10px'}}>
+            <div style=${{display:'flex',gap:'28px',flexWrap:'wrap',marginTop:'12px'}}>
               <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/>
               <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}/>
             </div></div>`}
       </div>
-    </section>
+    </section>`,
 
-    <section className="card full">
-      <h2>▸ Predict property (with uncertainty)</h2>
+    projects:html`<section className="card">
+      <div className="card-h"><h2>Projects / folders</h2>${projects.length?html`<span className="ct">${projects.length}</span>`:''}</div>
+      ${user?html`<div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>New project</label><input value=${pname} placeholder="project name" onInput=${e=>setPname(e.target.value)}/></div>
+          <div style=${{flex:'0 0 auto'}}><label>&nbsp;</label><label style=${{display:'flex',gap:'7px',alignItems:'center',color:'var(--mut)',fontSize:'13px',cursor:'pointer',margin:0}}>
+            <input type="checkbox" style=${{width:'auto'}} checked=${ppub} onChange=${e=>setPpub(e.target.checked)}/> public</label></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
+        </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
+      <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'236px',cursor:'default'}}>
+          <div style=${{fontWeight:700,fontSize:'15px'}}>${p.name}</div>
+          <div className="mut" style=${{fontSize:'12.5px',marginTop:'3px'}}>${p.owner}${p.owner===user?' (you)':''} · ${p.n_molecules} mol${p.n_molecules===1?'':'s'}</div>
+          <div style=${{marginTop:'8px',display:'flex',flexWrap:'wrap',gap:'5px'}}>
+            <span className="chip" style=${p.is_public?{background:'var(--acc-soft)',color:'var(--acc-l)'}:{}}>${p.is_public?'public':'private'}</span>
+            ${(p.shared_with||[]).length?html`<span className="chip">shared ×${p.shared_with.length}</span>`:''}</div>
+          ${user&&html`<div style=${{marginTop:'10px',display:'flex',gap:'7px'}}>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>addToProject(p.id)}>+ molecule</button>
+            ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
+          </div>`}
+        </div>`):html`<div className="empty">No projects yet.</div>`}</div>
+    </section>`,
+
+    predict:html`<section className="card" style=${{maxWidth:'640px'}}>
+      <div className="card-h"><h2>Predict property</h2><span className="ct">with uncertainty</span></div>
       <div className="row">
         <div><label>HOMO–LUMO gap (eV)</label><input type="number" value=${gap} step="0.1" onInput=${e=>setGap(e.target.value)}/></div>
         <div><label>Dipole (Debye)</label><input type="number" value=${dip} step="0.1" onInput=${e=>setDip(e.target.value)}/></div>
-        <div style=${{display:'flex',alignItems:'flex-end'}}><button className="sec" onClick=${predict}>Predict "reactivity"</button></div>
       </div>
-      ${pred&&html`<div className="mono" style=${{marginTop:'12px',fontSize:'15px'}}>${pred.err?('error: '+pred.err):
-        html`reactivity = <b style=${{color:'var(--acc)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(${pred.feature_source} v${pred.model_version})</span>`}</div>`}
-    </section>
-  </main>`;
+      <button onClick=${predict}>Predict "reactivity"</button>
+      ${pred&&html`<div className="mono" style=${{marginTop:'18px',fontSize:'16px'}}>${pred.err?('error: '+pred.err):
+        html`reactivity = <b style=${{color:'var(--acc-l)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(${pred.feature_source} v${pred.model_version})</span>`}</div>`}
+    </section>`,
+  };
+
+  return html`<div className="app">
+    <aside className="sidebar">
+      <div className="brand"><div className="mark">A</div><div className="name">Auto-QChem+<small>DFT · MLIP platform</small></div></div>
+      ${NAV.map(g=>html`<div key=${g.group}>
+        <div className="navgroup">${g.group}</div>
+        ${g.items.map(it=>html`<div key=${it.id} className=${'navitem'+(view===it.id?' active':'')} onClick=${()=>go(it.id)}>
+          ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</div>`)}
+      </div>`)}
+      <div className="side-foot"><span className="on"><i></i>Hoffman2 online</span>
+        <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a> · <a href="/legacy">classic UI</a></div></div>
+    </aside>
+    <div>
+      <div className="topbar">
+        <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
+        <div className="spacer"></div>
+        <span className="pill"><i></i>compute on <b>Hoffman2</b></span>
+        ${user?html`<span className="pill">signed in as <b>${user}</b></span>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
+            <div className="avatar">${user[0].toUpperCase()}</div>`
+          :html`<input style=${{width:'116px',padding:'8px 11px'}} placeholder="username" value=${uname} onInput=${e=>setUname(e.target.value)}/>
+            <input style=${{width:'116px',padding:'8px 11px'}} type="password" placeholder="password" value=${pw} onInput=${e=>setPw(e.target.value)}/>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('login')}>Login</button>
+            <button style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('register')}>Register</button>`}
+      </div>
+      <main className="content">
+        <h1 className="page-h">${PAGE[view][0]}</h1>
+        <p className="crumb">${PAGE[view][1]}</p>
+        ${views[view]}
+      </main>
+    </div>
+  </div>`;
 }
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
 </script>
