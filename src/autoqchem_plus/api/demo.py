@@ -13,7 +13,7 @@ import os
 
 import numpy as np
 
-from ..engines import GaussianEngine, ORCAEngine, XTBEngine
+from ..engines import CRESTEngine, GaussianEngine, ORCAEngine, XTBEngine
 from ..execute.remote import SGEExecutor, SSHRemote
 from ..model import BootstrapEnsembleRegressor
 from ..model.registry import ModelRecord
@@ -28,15 +28,19 @@ def build_demo_services() -> Services:
     # Hoffman2-specific invocation: ORCA must be called by full path; Gaussian
     # runs via the g16 module. Modules loaded per engine on the cluster.
     orca_bin = os.environ.get("AQP_ORCA_BIN", "/u/local/apps/orca/6.0.0/openmpi-4.1.6/orca")
-    module_map = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0", "gaussian": "gaussian/g16c02_avx"}
+    crest_bin = os.environ.get("AQP_CREST_BIN", "/u/home/m/maertens/bin/crest/crest")
+    # crest loads the xtb module (its backend); others load their own module
+    module_map = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0",
+                  "gaussian": "gaussian/g16c02_avx", "crest": "xtb/6.4.1"}
     executor = SGEExecutor(SSHRemote(host), scratch, module_map=module_map,
                            walltime="00:30:00", mem="8G")
     engines = {
         "xtb": XTBEngine(),
         "orca": ORCAEngine(binary=orca_bin),
         "gaussian": GaussianEngine(),          # PBE1PBE/6-31G(d) single point
+        "crest": CRESTEngine(binary=crest_bin),  # GFN2-xTB conformer search
     }
-    services = Services(known_engines=("xtb", "orca", "gaussian"),
+    services = Services(known_engines=("xtb", "orca", "gaussian", "crest"),
                         executor=executor, engines=engines)
 
     # a toy property model so the /predict panel is live (mean + uncertainty)

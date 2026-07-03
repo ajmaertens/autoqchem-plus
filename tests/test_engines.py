@@ -51,10 +51,14 @@ def test_orca_parse_energy():
     assert orca_energy("nothing") is None
 
 
-def test_crest_parse_energies_from_file(tmp_path):
-    (tmp_path / "crest.energies").write_text("-5.0701 0.00\n-5.0698 0.19\n-5.0690 0.71\n")
+def test_crest_parse_energies_from_ensemble(tmp_path):
+    # CREST ensemble: absolute Hartree energies on each conformer's comment line
+    # (matches real CREST 3.0.2 output). natoms / energy / coords per block.
+    (tmp_path / "crest_conformers.xyz").write_text(
+        "1\n      -11.39433939\nH 0 0 0\n"
+        "1\n      -11.39186743\nH 0 0 0\n")
     energies = parse_crest_energies(str(tmp_path))
-    assert energies == pytest.approx([-5.0701, -5.0698, -5.0690])
+    assert energies == pytest.approx([-11.39433939, -11.39186743])
 
 
 def test_crest_parse_energies_fallback_to_crest_out(tmp_path):
@@ -87,9 +91,11 @@ def test_write_orca_input_composite_method_no_basis(tmp_path):
 
 
 def test_crest_build_jobspec(water_xyz, tmp_path):
-    spec = CRESTEngine().build_jobspec(water_xyz, str(tmp_path), gfn=2)
+    spec = CRESTEngine().build_jobspec(water_xyz, str(tmp_path), gfn=2, threads=4)
     assert spec.command[0] == "crest"
-    assert spec.command[-2:] == ["--gfn", "2"]
+    assert "--gfn2" in spec.command                 # CREST 3.x one-token method flag
+    assert spec.command[-2:] == ["-T", "4"]         # threads
+    assert spec.resources["pe_shared"] == 4         # -> SGE `-pe shared 4`
     assert CRESTEngine().kind == "xtb"   # GFN-xTB sampling
 
 

@@ -120,20 +120,25 @@ class SGEExecutor(Executor):
         module = self.module_map.get(engine)
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
+        pe_shared = spec.resources.get("pe_shared")     # multi-core (e.g. CREST)
 
+        pe_line = f"#$ -pe shared {pe_shared}\n" if pe_shared else ""
         job_sh = (
             "#!/bin/bash\n"
             f"#$ -N {spec.name}\n"
             f"#$ -l h_rt={walltime},h_data={mem}\n"
+            f"{pe_line}"
             "#$ -cwd\n#$ -j y\n#$ -o job.sge.out\n"
             f"bash -l {rundir}/run_inner.sh\n"
         )
         # run_inner runs as a login shell so `module load` resolves modulefiles;
         # $? is captured literally here (no nested-quote expansion problems).
         load = f"module load {module}\n" if module else ""
+        omp = f"export OMP_NUM_THREADS={pe_shared}\n" if pe_shared else ""
         inner = (
             f"source {self.module_init}\n"
             f"{load}"
+            f"{omp}"
             f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
             f"cd {rundir}\n"
             f"{self._remote_command(spec)} > engine_stdout.txt 2>&1\n"
