@@ -75,6 +75,12 @@
     <div id="dash"><div class="empty">No calculations yet — add a molecule and submit one.</div></div>
   </section>
 
+  <section class="card full" id="detailCard" style="display:none">
+    <h2 style="display:flex;align-items:center"><span>▸ Descriptors <span id="detailId" class="mut"></span></span>
+      <a id="dlCsv" href="#" style="margin-left:auto;font-size:12px" download>⬇ download CSV</a></h2>
+    <div id="detail"></div>
+  </section>
+
   <section class="card full">
     <h2>▸ Predict property (with uncertainty)</h2>
     <div class="row">
@@ -127,14 +133,37 @@ async function pollDash(){
   if(!calcs.length){dash.innerHTML='<div class="empty">No calculations yet — add a molecule and submit one.</div>';}
   else{
     dash.innerHTML=`<table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE job</th></tr></thead>
-      <tbody>${calcs.map(c=>`<tr>
+      <tbody>${calcs.map(c=>`<tr onclick="showDetail('${c.id}')" style="cursor:pointer" title="view descriptors">
         <td class="mono">${c.id}</td>
         <td><span class="eng">${c.engine}</span></td>
         <td>${badge(c.status)}</td>
         <td class="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):'<span class="mut">—</span>'}</td>
-        <td class="mono mut">${c.remote_job_id||'—'}</td></tr>`).join('')}</tbody></table>`;
+        <td class="mono mut">${c.remote_job_id||'—'}</td></tr>`).join('')}</tbody></table>
+      <div class="hint">Click a calculation to view its extracted descriptors.</div>`;
   }
   setTimeout(pollDash, active?2500:6000);
+}
+function descTable(rows,cols){
+  if(!rows.length) return '<div class="empty">none</div>';
+  return `<table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>`+
+    rows.map(r=>`<tr>${cols.map(c=>`<td class="${c==='value'?'mono energy':(c==='name'?'mono':'mut')}">${r[c]!=null?(c==='value'?(+r[c]).toFixed(4):r[c]):'—'}</td>`).join('')}</tr>`).join('')+
+    '</tbody></table>';
+}
+async function showDetail(id){
+  const card=document.getElementById('detailCard');
+  document.getElementById('detailId').textContent='· '+id;
+  document.getElementById('dlCsv').href=`/calculations/${id}/descriptors.csv`;
+  card.style.display='';
+  let d={global:[],atomic:[]};
+  try{d=await api(`/calculations/${id}/descriptors`);}catch(e){}
+  const g=d.global,a=d.atomic;
+  document.getElementById('detail').innerHTML= (g.length||a.length)?
+    `<div style="display:grid;grid-template-columns:1fr 1.2fr;gap:20px">
+       <div><div class="mut" style="margin-bottom:6px">Global (molecule-level)</div>${descTable(g,['name','value','units'])}</div>
+       <div><div class="mut" style="margin-bottom:6px">Atomic</div>${descTable(a,['name','atom_index','atom_label','value'])}</div>
+     </div>`
+    : '<div class="empty">No descriptors for this calculation yet (still running, or this engine/output isn\'t descriptor-parseable — e.g. CREST, or ORCA 6 with the current cclib).</div>';
+  card.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 async function predict(){
   try{

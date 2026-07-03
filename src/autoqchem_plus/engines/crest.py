@@ -72,6 +72,7 @@ def parse_crest_energies(workdir: str) -> List[float]:
 class CRESTEngine(Engine):
     name = "crest"
     kind = "xtb"   # CREST samples with GFN-xTB; DB method.kind = 'xtb'
+    descriptor_log = None          # conformer search -> no molecular descriptors
 
     def __init__(self, binary: str = "crest"):
         self.binary = binary

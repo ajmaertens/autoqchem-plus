@@ -56,6 +56,7 @@ class Services:
         self._registry = InMemoryModelRegistry()
         self._models: Dict[str, _FittedModel] = {}   # target -> fitted predictor
         self._energy: Dict[str, Optional[float]] = {}
+        self._descriptors: Dict[str, list] = {}      # calc_id -> [descriptor row dicts]
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
@@ -150,8 +151,10 @@ class Services:
             # reports 'done' before the energy is populated (the status would
             # otherwise race ahead of the result the client is waiting for).
             result = self.executor.result(handle, local_dir=os.path.join(workdir, "out"))
-            out = engine_obj.parse(result, os.path.join(workdir, "out"))
+            out_dir = result.output_dir or os.path.join(workdir, "out")
+            out = engine_obj.parse(result, out_dir)
             self._energy[calc_id] = out.energy_h
+            self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
             record.failure_kind = result.failure_kind
             record.status = result.status         # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
@@ -160,6 +163,48 @@ class Services:
 
     def calculation_energy(self, calc_id: str) -> Optional[float]:
         return self._energy.get(calc_id)
+
+    @staticmethod
+    def _extract_descriptors(engine, out_dir: str) -> list:
+        """cclib-featurize a finished calc's output into descriptor row dicts.
+
+        Best-effort: engines without a descriptor log (e.g. CREST) or outputs
+        cclib can't parse (e.g. ORCA 6.0 vs cclib 1.8) yield an empty list.
+        """
+        import logging
+        import os
+
+        log_name = getattr(engine, "descriptor_log", None)
+        if not log_name:
+            return []
+        path = os.path.join(out_dir, log_name)
+        if not os.path.isfile(path):
+            return []
+        logging.getLogger("cclib").setLevel(logging.CRITICAL)   # silence parse noise
+        try:
+            from ..featurize import extract
+            res = extract(path)
+            return [{**d.to_row(), "units": d.units} for d in res.descriptors]
+        except Exception:
+            return []
+
+    def get_descriptors(self, calc_id: str) -> list:
+        if self._jobs.get(calc_id) is None:
+            raise KeyError(calc_id)
+        return self._descriptors.get(calc_id, [])
+
+    def descriptors_csv(self, calc_id: str) -> str:
+        import csv
+        import io
+
+        rows = self.get_descriptors(calc_id)
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=["name", "scope", "atom_index",
+                                                 "atom_label", "value", "units"])
+        writer.writeheader()
+        for r in rows:
+            writer.writerow(r)
+        return buf.getvalue()
 
     def get_calculation(self, calc_id: str) -> JobRecord:
         record = self._jobs.get(calc_id)

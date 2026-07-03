@@ -157,3 +157,58 @@ def test_list_calculations_and_molecule_svg():
     listed = client.get("/calculations").json()
     assert len(listed) == 1 and listed[0]["id"] == cid and listed[0]["engine"] == "xtb"
     assert client.get("/molecules/NOPE/svg").status_code == 404
+
+
+# --- Phase A: descriptor extraction + endpoints (real Gaussian log fixture) ---
+
+def test_descriptor_pipeline_end_to_end(tmp_path):
+    """submit -> run (stub 'gaussian' that emits a real .log) -> descriptors served."""
+    import os, shutil, sys, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
+
+    class StubGaussian(Engine):
+        name = "gaussian"
+        descriptor_log = "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            # "running" copies the real Gaussian log into the workdir as mol.log
+            code = f"import shutil; shutil.copy({fixture!r}, {os.path.join(workdir,'mol.log')!r})"
+            return JobSpec(name="g", workdir=workdir, metadata={"engine": "gaussian"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="gaussian")
+
+    services = Services(known_engines=("gaussian",), executor=LocalExecutor(),
+                        engines={"gaussian": StubGaussian()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "O"})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "gaussian"}).json()["id"]
+
+    for _ in range(100):
+        if client.get(f"/calculations/{cid}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+
+    d = client.get(f"/calculations/{cid}/descriptors").json()
+    names = {r["name"] for r in d["global"]}
+    assert {"scf_energy", "homo_energy", "lumo_energy", "dipole"} <= names
+    assert d["atomic"] and d["atomic"][0]["name"] == "mulliken_charge"
+    # CSV download
+    csv = client.get(f"/calculations/{cid}/descriptors.csv")
+    assert csv.status_code == 200 and "mulliken_charge" in csv.text
+    assert csv.headers["content-disposition"].endswith('.csv"')
+
+
+def test_descriptors_404_for_unknown_calc():
+    client = TestClient(create_app(Services()))
+    assert client.get("/calculations/nope/descriptors").status_code == 404
+
+
+def test_extract_descriptors_graceful_without_log():
+    # CREST-like engine (descriptor_log=None) and missing files -> empty, no crash
+    class NoDescEngine:
+        descriptor_log = None
+    assert Services._extract_descriptors(NoDescEngine(), "/tmp") == []

@@ -122,6 +122,27 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             remote_job_id=record.remote_job_id,
         )
 
+    @app.get("/calculations/{calc_id}/descriptors", include_in_schema=True)
+    def get_descriptors(calc_id: str):
+        try:
+            rows = services.get_descriptors(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return {
+            "calculation": calc_id,
+            "global": [r for r in rows if r["scope"] == "global"],
+            "atomic": [r for r in rows if r["scope"] == "atomic"],
+        }
+
+    @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
+    def get_descriptors_csv(calc_id: str):
+        try:
+            csv_text = services.descriptors_csv(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return Response(content=csv_text, media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
+
     # --- property prediction: read (inference) ---
     @app.post("/predict", response_model=PredictOut)
     def predict(req: PredictIn):

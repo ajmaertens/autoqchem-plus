@@ -42,18 +42,59 @@ def build_demo_services() -> Services:
     }
     services = Services(known_engines=("xtb", "orca", "gaussian", "crest"),
                         executor=executor, engines=engines)
+    _register_toy_model(services)
+    return services
 
-    # a toy property model so the /predict panel is live (mean + uncertainty)
+
+def build_offline_services() -> Services:
+    """Cluster-free demo: LocalExecutor + stub engines that emit a bundled real
+    Gaussian log, so the full UI (incl. descriptor extraction) works with no SSH.
+    Set AQP_DEMO_OFFLINE=1. Values are illustrative, not molecule-specific."""
+    import sys
+
+    from ..engines.base import Engine, EngineOutput
+    from ..engines.gaussian import parse_energy as g16_energy
+    from ..engines.xtb import parse_energy as xtb_energy
+    from ..execute import JobSpec, LocalExecutor
+
+    sample = os.path.join(os.path.dirname(__file__), "samples", "g16_water.log")
+
+    class OfflineGaussian(Engine):
+        name, kind, descriptor_log = "gaussian", "dft", "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            code = (f"import shutil,time; time.sleep(1); "
+                    f"shutil.copy({sample!r}, {os.path.join(workdir, 'mol.log')!r})")
+            return JobSpec(name="g", workdir=workdir, metadata={"engine": "gaussian"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            p = os.path.join(workdir, "mol.log")
+            t = open(p, errors="ignore").read() if os.path.isfile(p) else ""
+            return EngineOutput(engine="gaussian", energy_h=g16_energy(t))
+
+    class OfflineXTB(Engine):
+        name, kind, descriptor_log = "xtb", "xtb", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="x", workdir=workdir, metadata={"engine": "xtb"},
+                           command=[sys.executable, "-c",
+                                    "import time; time.sleep(1); print('TOTAL ENERGY  -11.3909 Eh')"])
+        def parse(self, result, workdir):
+            t = open(result.stdout_path).read() if result.stdout_path and os.path.isfile(result.stdout_path) else ""
+            return EngineOutput(engine="xtb", energy_h=xtb_energy(t))
+
+    services = Services(known_engines=("xtb", "gaussian"), executor=LocalExecutor(),
+                        engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian()})
+    _register_toy_model(services)
+    return services
+
+
+def _register_toy_model(services: Services) -> None:
     rng = np.random.default_rng(0)
     X = rng.normal(size=(80, 2))
     y = X @ np.array([1.3, -0.7]) + 0.05 * rng.normal(size=80)
     model = BootstrapEnsembleRegressor(n_estimators=30, alpha=0.1, seed=0).fit(X, y)
     fnames = ["homo_lumo_gap_eV", "dipole"]
-    services.register_model(
-        "reactivity", model, fnames,
-        ModelRecord("reactivity:demo", 1, "reactivity", "dft", fnames, "demo"),
-    )
-    return services
+    services.register_model("reactivity", model, fnames,
+                            ModelRecord("reactivity:demo", 1, "reactivity", "dft", fnames, "demo"))
 
 
-app = create_app(build_demo_services())
+app = create_app(build_offline_services() if os.environ.get("AQP_DEMO_OFFLINE") else build_demo_services())

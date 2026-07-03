@@ -39,6 +39,7 @@ def write_gaussian_input(path: str, atoms, method: str, basis: str,
 class GaussianEngine(Engine):
     name = "gaussian"
     kind = "dft"
+    descriptor_log = "mol.log"      # g16 writes the parseable log here
 
     def __init__(self, binary: str = "g16", method: str = "PBE1PBE",
                  basis: str = "6-31G(d)", mem: str = "2GB", nproc: int = 1):
