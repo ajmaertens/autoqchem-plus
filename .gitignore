@@ -5,3 +5,13 @@
 /dist/
 /.ipynb_checkpoints/
 /test/
+
+# --- Auto-QChem+ modernization additions ---
+__pycache__/
+*.pyc
+.venv/
+.env
+*.log
+mongo_profile.json
+aq_sample/
+.DS_Store
