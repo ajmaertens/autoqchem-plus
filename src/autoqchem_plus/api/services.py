@@ -47,6 +47,7 @@ class Services:
     executor: Optional[object] = None
     engines: Optional[Dict[str, object]] = None      # engine name -> Engine instance
     run_root: Optional[str] = None                   # local dir for job workdirs
+    store: Optional[object] = None                   # optional SqlStore for durability
 
     def __post_init__(self) -> None:
         import tempfile
@@ -81,6 +82,11 @@ class Services:
         if existing:  # merge tags on re-add rather than clobber
             payload["tags"] = sorted(set(existing.get("tags", [])) | set(payload["tags"]))
         self._molecules[payload["inchikey"]] = payload
+        if self.store is not None:                     # durable mirror (optional)
+            self.store.upsert_molecule(
+                payload["inchikey"], payload["canonical_smiles"],
+                inchi=payload.get("inchi"), formula=payload.get("formula"),
+                tags=payload.get("tags"))
         return payload
 
     # --- dataset browsing / query (Phase C) ---
@@ -202,6 +208,16 @@ class Services:
             self._energy[calc_id] = out.energy_h
             self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
             self._conformers[calc_id] = self._collect_conformers(out, out_dir)
+            if self.store is not None:            # durable record of the finished calc
+                try:
+                    self.store.record_calculation(
+                        inchikey, engine, kind=getattr(engine_obj, "kind", "dft"),
+                        status="done", energy_h=out.energy_h, executor=record.executor,
+                        remote_job_id=record.remote_job_id,
+                        descriptors=self._descriptors[calc_id],
+                        conformers=self._conformers[calc_id])
+                except Exception as exc:
+                    record.detail = f"persist warning: {exc}"
             record.failure_kind = result.failure_kind
             record.status = result.status         # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
