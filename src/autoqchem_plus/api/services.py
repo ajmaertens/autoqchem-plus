@@ -548,10 +548,9 @@ class Services:
                     "molecules": mol_ids,
                     "note": "need >= 2 molecules with descriptors for analytics"}
 
+        # pass the RAW matrix (with any NaN/inf) so analyze_matrix can report why
+        # each feature is dropped; it imputes internally for correlation/clustering.
         X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
-        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
-        nan = np.isnan(X)
-        X[nan] = np.take(col_mean, np.where(nan)[1])
         result = analyze_matrix(X, columns, corr_threshold=corr_threshold)
         result["molecules"] = mol_ids
         return result
@@ -664,21 +663,38 @@ class Services:
                         "metrics": dict(fitted.record.metrics)})
         return sorted(out, key=lambda m: m["target"])
 
+    # topological/count descriptors that aren't meaningful regression *targets*
+    # (they can still be model inputs) -- roadmap item: predict physical properties
+    _NON_TARGET = {"num_h_donors", "num_h_acceptors", "num_rot_bonds", "aromatic_rings",
+                   "fraction_csp3", "n_imaginary_freq"}
+
+    @classmethod
+    def _is_modelable_target(cls, name: str) -> bool:
+        base = name
+        for suf in ("_min", "_max", "_mean", "_std"):
+            if base.endswith(suf):
+                base = base[: -len(suf)]
+                break
+        return name not in cls._NON_TARGET and base not in cls._NON_TARGET
+
     def dataset_feature_columns(self, molecules: list, preset: str = "all",
-                                aggregation: str = "mean") -> list:
+                                aggregation: str = "mean") -> dict:
         columns, _ = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
-        return columns
+        return {"columns": columns,
+                "targets": [c for c in columns if self._is_modelable_target(c)]}
 
     def train_dataset_model(self, molecules: list, *, target: str, preset: str = "all",
                             aggregation: str = "mean", split: str = "scaffold",
                             test_frac: float = 0.25, cv_folds: int = 5, alpha: float = 1.0,
-                            n_estimators: int = 25, seed: int = 0) -> dict:
+                            n_estimators: int = 25, seed: int = 0,
+                            target_values: Optional[dict] = None) -> dict:
         """Train a property model on the dataset descriptor matrix.
 
-        The target is one descriptor column; the model learns it from the others.
-        Produces a scaffold/random held-out split, k-fold out-of-fold predictions,
-        parity points, feature importance, and registers the fitted model so the
-        single-point ``/predict`` uses this exact feature set."""
+        Target is either a descriptor column (learned from the other columns) or a
+        user-supplied value per molecule (``target_values`` keyed by inchikey, e.g.
+        experimental yield) learned from *all* descriptor columns. Produces a
+        scaffold/random held-out split, k-fold out-of-fold predictions, parity
+        points, and feature importance, and registers the fitted model."""
         import numpy as np
         from sklearn.model_selection import KFold
 
@@ -689,17 +705,26 @@ class Services:
         from ..model.train import dataset_hash
 
         columns, rows = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
-        if target not in columns:
-            raise ValueError(f"target {target!r} is not a descriptor column in this dataset")
-        feat_cols = [c for c in columns if c != target]
+        if target_values:
+            # supervised on external values (yield etc.): all columns are features
+            feat_cols = list(columns)
+            data = [r for r in rows if r["molecule"] in target_values
+                    and target_values[r["molecule"]] is not None]
+            if len(data) < 6:
+                raise ValueError("need >= 6 molecules with a target value to train")
+            y = np.array([float(target_values[r["molecule"]]) for r in data], dtype=float)
+        else:
+            if target not in columns:
+                raise ValueError(f"target {target!r} is not a descriptor column in this dataset")
+            feat_cols = [c for c in columns if c != target]
+            data = [r for r in rows if r.get(target) is not None]
+            if len(data) < 6:
+                raise ValueError("need >= 6 molecules with the target descriptor to train")
+            y = np.array([r.get(target) for r in data], dtype=float)
         if not feat_cols:
-            raise ValueError("need at least one feature column besides the target")
-        data = [r for r in rows if r.get(target) is not None]
-        if len(data) < 6:
-            raise ValueError("need >= 6 molecules with the target descriptor to train")
+            raise ValueError("need at least one feature column")
 
         X = np.array([[r.get(c) for c in feat_cols] for r in data], dtype=float)
-        y = np.array([r.get(target) for r in data], dtype=float)
         col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
         nan = np.isnan(X)
         X[nan] = np.take(col_mean, np.where(nan)[1])

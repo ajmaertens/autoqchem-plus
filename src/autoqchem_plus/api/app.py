@@ -239,7 +239,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        return {"columns": services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)}
+        return services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)
 
     @app.get("/export/descriptors.csv", include_in_schema=False)
     def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
@@ -336,7 +336,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             mols = services.browse_molecules(tag=req.tag, substructure=req.substructure,
                                              smiles=req.smiles)
             return services.train_dataset_model(
-                mols, target=req.target, preset=req.preset, aggregation=req.aggregation,
+                mols, target=req.target, target_values=req.target_values,
+                preset=req.preset, aggregation=req.aggregation,
                 split=req.split, test_frac=req.test_frac, cv_folds=req.cv_folds, alpha=req.alpha)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))

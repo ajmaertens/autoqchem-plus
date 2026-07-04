@@ -97,7 +97,9 @@ class GeometryMeasureIn(BaseModel):
 
 
 class TrainIn(BaseModel):
-    target: str = Field(description="descriptor column to predict from the others")
+    target: str = Field(description="descriptor column to predict, or a label for target_values")
+    target_values: Optional[Dict[str, float]] = Field(
+        default=None, description="optional inchikey -> value (e.g. yield); learned from all descriptors")
     tag: Optional[str] = None
     substructure: Optional[str] = None
     smiles: Optional[str] = None

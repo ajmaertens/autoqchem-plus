@@ -223,6 +223,10 @@ function MolstarView({conformers,index}){
             outline:{name:'on',params:{scale:1,threshold:0.35,color:0x0b0f14,includeTransparent:true}},
             shadow:{name:'off',params:{}}
           }}); }catch(e){}
+        try{ const p=v.plugin, structs=(p.managers.structure.hierarchy.current.structures)||[];
+          const comps=structs.flatMap(s=>s.components);
+          await p.managers.structure.component.updateRepresentationsTheme(comps,
+            {color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:0x9aa0a6}}}}); }catch(e){}
       }
     })();
     return()=>{dead=true};
@@ -348,7 +352,8 @@ function App(){
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
   const [mcs,setMcs]=useState(null);
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
-  const [mlCols,setMlCols]=useState([]); const [mlTarget,setMlTarget]=useState('');
+  const [mlCols,setMlCols]=useState([]); const [mlTargets,setMlTargets]=useState([]); const [mlTarget,setMlTarget]=useState('');
+  const [predMode,setPredMode]=useState('column'); const [targetLabel,setTargetLabel]=useState('yield'); const [targetVals,setTargetVals]=useState({});
   const [mlSplit,setMlSplit]=useState('scaffold'); const [mlTestFrac,setMlTestFrac]=useState(0.25); const [mlCv,setMlCv]=useState(5);
   const [training,setTraining]=useState(false); const [trained,setTrained]=useState(null);
   const [pfeat,setPfeat]=useState({}); const [pred,setPred]=useState(null);
@@ -388,11 +393,17 @@ function App(){
     try{setAnalytics(await api('/analytics/dataset?'+query().toString()));}catch(e){setAnalytics({note:e.message});}};
   const findMcs=()=>{setMcs('loading');const p=dsTag?('?tag='+encodeURIComponent(dsTag)):'';
     api('/analytics/substructure'+p).then(setMcs).catch(e=>setMcs({note:e.message}));};
-  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);
-    setMlTarget(t=>t||((r.columns||[]).includes('logp')?'logp':(r.columns||[])[0]||''));}).catch(()=>{});
-  const trainModel=async()=>{if(!mlTarget)return;setTraining(true);setTrained(null);setPred(null);
-    try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv})});
+  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);setMlTargets(r.targets||[]);
+    setMlTarget(t=>t||((r.targets||[]).find(x=>['homo_lumo_gap','logp','dipole'].includes(x))||(r.targets||[])[0]||''));}).catch(()=>{});
+  const trainModel=async()=>{
+    let body;
+    if(predMode==='custom'){
+      const vals=Object.fromEntries(Object.entries(targetVals).filter(([k,v])=>v!=null&&v!==''&&!isNaN(v)).map(([k,v])=>[k,+v]));
+      if(Object.keys(vals).length<6)return alert('Enter a target value for at least 6 molecules');
+      body={target:targetLabel.trim()||'target',target_values:vals,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv};
+    }else{ if(!mlTarget)return; body={target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv}; }
+    setTraining(true);setTrained(null);setPred(null);
+    try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       setTrained(r);setPfeat(r.feature_means||{});}catch(e){alert('Train failed: '+e.message);}finally{setTraining(false);}};
   const predictOne=async()=>{if(!trained)return;
     try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -588,9 +599,14 @@ function App(){
                 <${Silhouette} curve=${analytics.clusters.silhouette_curve} chosen=${analytics.clusters.n_clusters}/></div>
             </div>
             <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:'18px',marginTop:'16px',borderTop:'1px dashed var(--line)',paddingTop:'14px'}}>
-              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Feature pruning</div>
-                <div className="mono" style=${{fontSize:'12.5px'}}>kept <span className="energy">${analytics.pruned.kept.length}</span> · dropped ${analytics.pruned.dropped.length} (|r| > 0.95) · ${analytics.near_constant.length} near-constant</div>
-                ${analytics.pruned.dropped.length?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>dropped: ${analytics.pruned.dropped.slice(0,12).join(', ')}${analytics.pruned.dropped.length>12?` +${analytics.pruned.dropped.length-12} more`:''}</div>`:''}</div>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Feature pruning — why each was dropped</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>kept <span className="energy">${analytics.pruned.kept.length}</span> of ${analytics.n_features} · dropped ${(analytics.dropped_reasons||[]).length}</div>
+                ${(analytics.dropped_reasons||[]).length?html`<div style=${{marginTop:'6px'}}>
+                  ${[['missing','missing (NaN)'],['non_finite','non-finite (inf)'],['zero_variance','zero variance'],['correlated','correlated (|r|>0.95)']].map(([reason,label])=>{
+                    const items=(analytics.dropped_reasons||[]).filter(d=>d.reason===reason);
+                    return items.length?html`<div key=${reason} className="mut" style=${{fontSize:'11.5px',marginTop:'5px',lineHeight:1.5}}>
+                      <b style=${{color:'var(--ink)'}}>${label}</b> ×${items.length}: ${items.slice(0,10).flatMap((d,i)=>[i?', ':'',html`<span key=${i} title=${d.detail} style=${{cursor:'help'}}>${d.name}</span>`])}${items.length>10?` +${items.length-10}`:''}</div>`:'';})}
+                </div>`:html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>no features dropped</div>`}</div>
               <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Dimensionality reduction</div>
                 <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()} → 2D${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
                 <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>KMeans k = ${analytics.clusters.n_clusters}, chosen at the silhouette peak${analytics.clusters.silhouette!=null?` (score ${analytics.clusters.silhouette})`:''} over k = 2…${(analytics.clusters.silhouette_curve&&analytics.clusters.silhouette_curve.length)?analytics.clusters.silhouette_curve[analytics.clusters.silhouette_curve.length-1].k:'?'}</div></div>
@@ -644,14 +660,36 @@ function App(){
     predict:html`<div>
       <section className="card">
         <div className="card-h"><h2>Train a property model</h2>${mlCols.length?html`<span className="ct">${mlCols.length} descriptors</span>`:''}</div>
-        <div className="row" style=${{alignItems:'flex-end'}}>
-          <div><label>Target property</label><select value=${mlTarget} onChange=${e=>setMlTarget(e.target.value)}>${mlCols.map(c=>html`<option key=${c}>${c}</option>`)}</select></div>
+        <div className="fchips" style=${{marginBottom:'14px'}}>
+          <button className=${'fchip'+(predMode==='column'?' on':'')} onClick=${()=>setPredMode('column')}>Predict a descriptor</button>
+          <button className=${'fchip'+(predMode==='custom'?' on':'')} onClick=${()=>setPredMode('custom')}>Model my values (e.g. yield)</button>
+        </div>
+        ${predMode==='column'?html`<div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Target property</label><select value=${mlTarget} onChange=${e=>setMlTarget(e.target.value)}>${mlTargets.map(c=>html`<option key=${c}>${c}</option>`)}</select></div>
           <div style=${{flex:'0 0 150px'}}><label>Split</label><select value=${mlSplit} onChange=${e=>setMlSplit(e.target.value)}><option value="scaffold">scaffold</option><option value="random">random</option></select></div>
           <div style=${{flex:'0 0 120px'}}><label>Test fraction</label><input type="number" step="0.05" min="0.1" max="0.5" value=${mlTestFrac} onInput=${e=>setMlTestFrac(e.target.value)}/></div>
           <div style=${{flex:'0 0 110px'}}><label>CV folds</label><input type="number" step="1" min="2" max="10" value=${mlCv} onInput=${e=>setMlCv(e.target.value)}/></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} disabled=${training} onClick=${trainModel}>${training?'Training…':'Train model'}</button></div>
         </div>
-        <div className="hint">Learns the target descriptor from the other ${Math.max(0,mlCols.length-1)} features. A held-out <b>${mlSplit}</b> split scores generalization; <b>${mlCv}-fold</b> CV scores stability.</div>
+        <div className="hint">Predicts a physical property from the other descriptors (structural counts are excluded as targets). A held-out <b>${mlSplit}</b> split scores generalization; <b>${mlCv}-fold</b> CV scores stability.</div>`
+        :html`<div>
+          <div className="row" style=${{alignItems:'flex-end'}}>
+            <div style=${{flex:'0 0 180px'}}><label>Target name</label><input value=${targetLabel} placeholder="yield" onInput=${e=>setTargetLabel(e.target.value)}/></div>
+            <div style=${{flex:'0 0 150px'}}><label>Split</label><select value=${mlSplit} onChange=${e=>setMlSplit(e.target.value)}><option value="scaffold">scaffold</option><option value="random">random</option></select></div>
+            <div style=${{flex:'0 0 110px'}}><label>CV folds</label><input type="number" step="1" min="2" max="10" value=${mlCv} onInput=${e=>setMlCv(e.target.value)}/></div>
+            <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} disabled=${training} onClick=${trainModel}>${training?'Training…':`Train on ${Object.values(targetVals).filter(v=>v!=null&&v!==''&&!isNaN(v)).length} values`}</button></div>
+          </div>
+          <div className="hint" style=${{marginBottom:'8px'}}>Enter a measured value (e.g. yield) for each molecule — at least 6 — and the model learns it from all ${mlCols.length} descriptors.</div>
+          <div style=${{maxHeight:'300px',overflow:'auto',border:'1px solid var(--line)',borderRadius:'10px'}}>
+            <table><thead><tr><th>molecule</th><th>SMILES</th><th style=${{width:'140px'}}>${targetLabel||'value'}</th></tr></thead>
+              <tbody>${dataset.slice(0,120).map(m=>html`<tr key=${m.inchikey}>
+                <td className="mono">${m.formula||m.inchikey.slice(0,10)}</td>
+                <td className="mono mut" style=${{fontSize:'12px'}}>${m.canonical_smiles}</td>
+                <td><input type="number" step="0.1" style=${{padding:'6px 9px'}} value=${targetVals[m.inchikey]!=null?targetVals[m.inchikey]:''}
+                  onInput=${e=>setTargetVals(v=>({...v,[m.inchikey]:e.target.value}))}/></td></tr>`)}</tbody></table>
+          </div>
+          ${dataset.length>120?html`<div className="hint">Showing 120 of ${dataset.length} — filter by tag in the dataset browser to narrow.</div>`:''}
+        </div>`}
       </section>
       ${trained&&html`
         <section className="card">

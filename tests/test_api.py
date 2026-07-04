@@ -136,6 +136,47 @@ def test_train_dataset_model_endpoint():
     assert client.post("/model/train", json={"target": "nope"}).status_code == 400
 
 
+def test_modelable_target_filter_excludes_counts():
+    assert not Services._is_modelable_target("num_h_donors")
+    assert not Services._is_modelable_target("aromatic_rings")
+    assert not Services._is_modelable_target("num_rot_bonds_mean")   # suffix-stripped
+    assert Services._is_modelable_target("homo_lumo_gap")
+    assert Services._is_modelable_target("dipole")
+
+
+def test_train_with_custom_target_values():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    rng = np.random.default_rng(0)
+    smis = ["CCO", "CCCO", "CCCCO", "CCN", "CCCN", "CCCCN", "c1ccccc1O", "c1ccccc1N",
+            "CC(C)O", "CC(C)N", "CCCCCO", "CCCCCN"]
+    yields = {}
+    for i, smi in enumerate(smis):
+        ik = f"IK{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": []}
+        a, b = float(rng.normal()), float(rng.normal())
+        cid = f"c{i}"
+        services._jobs.put(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = [
+            {"name": "f_a", "scope": "global", "atom_index": None, "atom_label": None, "value": a, "units": ""},
+            {"name": "f_b", "scope": "global", "atom_index": None, "atom_label": None, "value": b, "units": ""},
+        ]
+        yields[ik] = 3 * a - 2 * b            # external target linear in the features
+    client = TestClient(create_app(services))
+    r = client.post("/model/train", json={"target": "yield", "target_values": yields,
+                                          "split": "random", "cv_folds": 4})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["target"] == "yield" and d["n_features"] == 2
+    assert d["metrics"]["cv"]["r2"] > 0.8            # recoverable linear relationship
+    # the model is now registered under 'yield' for single-point predict
+    p = client.post("/predict", json={"target": "yield", "features": {"f_a": 1.0, "f_b": 0.0}}).json()
+    assert p["mean"] > 1.0 and p["std"] >= 0.0        # f_a has a strong positive effect
+
+
 def test_common_substructure_features():
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
 

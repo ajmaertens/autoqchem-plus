@@ -72,6 +72,31 @@ def test_analyze_matrix_full():
     assert len(res["correlation"]) == 4
 
 
+def test_feature_diagnostics_categorizes_drops():
+    from autoqchem_plus.analytics import feature_diagnostics
+    n = 20
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=n)
+    X = np.column_stack([a, 2 * a, np.full(n, 3.0), a.copy(), a.copy()])
+    X[:, 3] = np.nan            # all missing
+    X[0, 4] = np.inf            # non-finite
+    names = ["a", "a2", "const", "allnan", "hasinf"]
+    diag = feature_diagnostics(X, names, corr_threshold=0.95)
+    reasons = {d["name"]: d["reason"] for d in diag["dropped"]}
+    assert reasons["a2"] == "correlated" and "with a" in next(d["detail"] for d in diag["dropped"] if d["name"] == "a2")
+    assert reasons["const"] == "zero_variance"
+    assert reasons["allnan"] == "missing"
+    assert reasons["hasinf"] == "non_finite"
+    assert "a" in diag["kept"]
+
+
+def test_analyze_matrix_reports_dropped_reasons():
+    X, names = _matrix()
+    res = analyze_matrix(X, names, corr_threshold=0.95)
+    reasons = {d["name"]: d["reason"] for d in res["dropped_reasons"]}
+    assert reasons["f1"] == "correlated" and reasons["f3"] == "zero_variance"
+
+
 def test_analyze_matrix_with_target_adds_importance():
     X, names = _matrix()
     y = X[:, 2] * 3.0
