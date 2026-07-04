@@ -128,19 +128,33 @@ DB (feature store) → training pipeline → model registry (versioned) → host
 | **0. Secure** | public-readiness | creds → env; SG locked; (rotation deferred: retire-don't-rotate) | ✅ done (rotation deferred by decision) |
 | **1. Storage tiering** | scale to 1M | Postgres/SQLite schema + content-addressed blobs (FS/S3); migration + read-only Mongo importer | ✅ built (app durable-optional; live import validated) |
 | **2. Executors** | hybrid compute | Executor interface; **Local + SGE (Hoffman2, live)**; durable job state + failure-taxonomy restarts | ✅ done (GPU/AWS-Batch backends still open) |
-| **3. Featurization** | engine-agnostic + MLIP track | cclib extractor; **xTB/ORCA/Gaussian/CREST** (live) + **MLIP UMA/eSEN/MACE**; morféus geometric | ✅ done (learned embeddings, Hirshfeld/CM5 still open) |
+| **3. Featurization** | engine-agnostic + MLIP track | cclib + `gaussian_log`/`orca_log` extractors; **xTB/ORCA/Gaussian/CREST** (live, chained opt→freq→SP→TD-DFT→NMR) + **MLIP UMA/eSEN/MACE**; morféus geometric | ✅ done — **full descriptor parity** with auto-qchem + Get_Properties (see `descriptor_coverage.md`); learned embeddings still open |
 | **4. Benchmark** | de-risk MLIP | DFT-vs-MLIP parity harness; **feature-analytics module** | ✅ done |
 | **5. Property model** | answer #6 | training pipeline, uncertainty, model registry, DFT-vs-MLIP downstream test | ✅ done (HF inference endpoint still open) |
 | **6. Web** | public UX | **FastAPI + React/Mol\***; browser submission; **auth + projects/folders**; deploy path (Docker/HF Space) | ✅ done (HF dataset publish still open) |
 
 > **Delivery (2026-07):** all seven phases are built as a tested vertical slice
-> (~130 tests) across PRs #17–#29, plus four pre-D hardening items (MLIP engine,
-> feature-analytics, durable persistence, packaging/CI/morféus). Real cluster
-> (Hoffman2 xTB/ORCA/Gaussian/CREST), real MLIP (UMA/eSEN/MACE), and a read-only
-> import of the live 58k-molecule legacy Mongo were all validated end-to-end.
-> **Remaining (optional / at-scale):** GPU/AWS-Batch executors, learned embeddings +
-> Hirshfeld/CM5, HuggingFace dataset/model hosting, wiring the running app onto
-> Postgres by default, and multi-user quotas.
+> (158 tests). Beyond the initial slice: chained DFT featurization (opt→freq→SP→
+> TD-DFT→NMR) on Gaussian **and** ORCA with dedicated log parsers, full descriptor
+> parity (`descriptor_coverage.md`), clustering depth (UMAP 2–10D silhouette sweep,
+> dendrogram, medoids), MCS common-substructure feature folding, robust property
+> prediction + custom targets, a hardened SGE executor (SSH multiplexing / batched
+> polling / retries), and a standing **50-amine** rich-descriptor dataset. Real
+> cluster (Hoffman2), real MLIP (UMA/eSEN/MACE), and a read-only legacy-Mongo import
+> were validated end-to-end.
+>
+> **Next (parity + production), in priority order:**
+> 1. **Conformer ensembles** — generate multiple conformers (RDKit/CREST), run QM
+>    per conformer, and Boltzmann-average the descriptors (the one core auto-qchem
+>    behaviour still missing; aggregation code exists, the wiring does not).
+> 2. **Persist the running app on Postgres by default** (today it's in-memory with an
+>    optional durable mirror) — the prerequisite for the "scale to 1M" goal + multi-user.
+> 3. **Finish the SlurmExecutor** job-I/O staging (currently a stub; only SGE is live)
+>    so non-SGE clusters work.
+> 4. **Public deploy** (HuggingFace Space / Docker) + HF dataset/model hosting.
+>
+> **Explicitly out of scope:** transition-state and multi-molecule/reaction workflows.
+> **Optional / at-scale:** GPU/AWS-Batch executors, learned embeddings, NMR J-couplings.
 
 ---
 

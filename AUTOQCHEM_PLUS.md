@@ -18,18 +18,19 @@ The design rationale lives in [`docs/modernization/`](docs/modernization/).
 
 | Layer | Module | Highlights |
 |---|---|---|
-| **Storage** | `db/schema`, `persistence/` | Versioned-`method` Postgres schema; SQLAlchemy store (SQLite dev → Postgres prod) + content-addressed blobs (FS → S3) |
-| **Compute** | `execute/` | One `Executor` interface (`submit`→`poll`→`result`); **Local**, **SGE** (UCLA Hoffman2, validated live), durable job state, failure-taxonomy restarts |
-| **Engines** | `engines/` | Strategy plug-ins: **xTB, ORCA, Gaussian, CREST** (all validated live on Hoffman2) + **MLIP** (UMA / eSEN / MACE via an isolated venv) |
-| **Featurization** | `featurize/` | Engine-agnostic **cclib** descriptor extraction + **morféus** geometric descriptors (Sterimol, %V_bur) |
+| **Storage** | `db/schema`, `persistence/` | Versioned-`method` schema; SQLAlchemy store (SQLite → Postgres) + content-addressed blobs (FS → S3); read-only legacy-Mongo importer + a standing-dataset **bundle loader** |
+| **Compute** | `execute/` | One `Executor` interface (`submit`→`poll`→`result`); **Local** + **SGE** (Hoffman2, live), **hardened for flaky clusters** (SSH connection multiplexing, batched `poll_many`, retries); durable job state + failure-taxonomy restarts |
+| **Engines** | `engines/` | **xTB, ORCA, Gaussian, CREST** (live) + **MLIP** (UMA / eSEN / MACE). Gaussian & ORCA run a **chained `opt→freq→SP→TD-DFT→NMR`** job for the maximum descriptor set; per-calc functional / basis / solvation / MLIP-model options |
+| **Featurization** | `featurize/` | **Full descriptor coverage** ([`docs/descriptor_coverage.md`](docs/descriptor_coverage.md)) — electronic, thermochemistry, TD-DFT, NMR shielding + anisotropy, Mulliken/Löwdin/APT/NBO(+decomposition)/Hirshfeld/CM5/CHelpG charges, polarizability (via **cclib** + `gaussian_log`/`orca_log` parsers) + **morféus** geometric (Sterimol/buried Sterimol, %V_bur + scan, SASA, pyramidalization) + on-demand distance/angle/dihedral/plane-angle |
 | **Benchmark** | `benchmark/` | DFT-vs-MLIP parity harness (geometry / energy / descriptor agreement + a promotion gate) |
-| **Property model** | `model/` | Scaffold-split training, **uncertainty** (bootstrap ensemble), versioned registry, DFT-vs-MLIP downstream test |
-| **Analytics** | `analytics/` | Correlation, pruning, mutual-info importance, molecule clustering + 2D diversity embedding |
-| **API + Web** | `api/` | **FastAPI** + a **React + Mol\*** SPA: submit/monitor calcs, 2D/3D structures, descriptor tables + CSV export, dataset browser, feature-analytics views, property prediction, **auth + projects/folders** |
+| **Property model** | `model/` | Scaffold/random split + **k-fold CV**, parity, bootstrap-ensemble **uncertainty** (robust to p≫n via feature pruning + clipping), **custom target values** (e.g. yield), versioned registry |
+| **Analytics** | `analytics/` | Correlation, **pruning with reasons**, **MCS common-substructure → aligned per-core-atom features**, **UMAP clustering** (2–10D silhouette sweep) + dendrogram + medoids |
+| **API + Web** | `api/` | **FastAPI** + a **React + Mol\*** SPA (HoukMol render): submit/monitor calcs, 2D/3D structures, descriptor tables + CSV export, dataset browser, feature-analytics, property prediction, **auth + projects/folders** |
 | **Ops** | `pyproject.toml`, `Dockerfile`, `.github/`, `deploy/` | pip-installable, CI, container + HuggingFace-Space deploy path |
 
-**~130 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
-runs were validated separately and documented).
+**158 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
+runs were validated separately and documented). A precomputed **50 non-aromatic
+amine** dataset (full Gaussian descriptors) ships as `samples/amines50.json`.
 
 ---
 
@@ -37,15 +38,18 @@ runs were validated separately and documented).
 
 ```bash
 pip install -e ".[web,geom,db,export,test]"     # core + FastAPI + morféus + persistence
-pytest -q                                        # ~130 tests
+pytest -q                                        # 158 tests
 
-# self-contained demo (no cluster) — web UI on http://127.0.0.1:8000
-AQP_DEMO_OFFLINE=1 python -m uvicorn autoqchem_plus.api.demo:app --port 8000
+# self-contained demo (no cluster) on the 50-amine rich-descriptor dataset:
+AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/amines50.json \
+  python -m uvicorn autoqchem_plus.api.demo:app --port 8000    # web UI on :8000
 ```
 
-The demo has three modes (see `.claude/launch.json`):
-- **`aqp-demo`** — real compute on Hoffman2 (needs SSH + the MLIP venv; see below)
+The demo has four modes (see `.claude/launch.json`):
+- **`aqp-demo-amines`** — self-contained, serves the **50 non-aromatic amines** with full
+  DFT descriptors (recommended — real data for clustering/prediction/substructure)
 - **`aqp-demo-offline`** — self-contained, seeds 20 molecules with RDKit descriptors
+- **`aqp-demo`** — real compute on Hoffman2 (needs SSH + the MLIP venv; see below)
 - **`aqp-demo-legacy`** — imports a tag from the legacy autoqchem.org Mongo (read-only)
 
 ### Real QM/MLIP compute
