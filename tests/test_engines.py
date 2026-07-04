@@ -155,6 +155,27 @@ def test_gaussian_build_jobspec_writes_gjf(tmp_path):
     assert "%mem=" in gjf and "0 1" in gjf
 
 
+def test_gaussian_route_builder():
+    from autoqchem_plus.engines.gaussian import build_route
+    assert build_route("m", "b") == "#p m/b SP"
+    r = build_route("PBE1PBE", "6-31G(d)", opt=True, freq=True, nmr=True,
+                    pop="nbo, chelpg, hirshfeld")
+    assert r.startswith("#p PBE1PBE/6-31G(d) Opt Freq")
+    assert "NMR=GIAO" in r and "pop=(nbo,chelpg,hirshfeld)" in r
+
+
+def test_gaussian_properties_jobspec(tmp_path):
+    from autoqchem_plus.engines import GaussianEngine
+    xyz = tmp_path / "m.xyz"
+    xyz.write_text("2\n\nH 0 0 0\nH 0 0 0.74\n")
+    eng = GaussianEngine(properties=True)
+    assert eng.opt and eng.freq and eng.pop == "nbo,chelpg,hirshfeld"
+    spec = eng.build_jobspec(str(xyz), str(tmp_path))
+    assert spec.name == "g16_props"
+    gjf = (tmp_path / "mol.gjf").read_text()
+    assert "Opt Freq" in gjf and "pop=(nbo,chelpg,hirshfeld)" in gjf
+
+
 def test_parse_xyz_conformers_multi():
     from autoqchem_plus.engines.inputs import parse_xyz_conformers
     import tempfile, os

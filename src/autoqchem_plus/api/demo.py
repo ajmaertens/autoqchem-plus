@@ -37,7 +37,8 @@ def build_demo_services() -> Services:
     engines = {
         "xtb": XTBEngine(),
         "orca": ORCAEngine(binary=orca_bin),
-        "gaussian": GaussianEngine(),          # PBE1PBE/6-31G(d) single point
+        # descriptor-rich DFT: Opt + Freq + NBO/CHelpG/Hirshfeld charges (roadmap 4b)
+        "gaussian": GaussianEngine(properties=True),
         "crest": CRESTEngine(binary=crest_bin),  # GFN2-xTB conformer search
     }
     services = Services(known_engines=("xtb", "orca", "gaussian", "crest"),

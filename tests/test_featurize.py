@@ -156,6 +156,50 @@ def test_to_rows_shape_matches_db_columns():
         assert set(row) == {"name", "scope", "atom_index", "atom_label", "value"}
 
 
+def test_descriptors_electronic_spectroscopic_thermo():
+    """4b: NBO/CHelpG/Hirshfeld charges, thermochemistry, vibrational, NMR shielding."""
+    from cclib.parser.data import ccData
+
+    data = ccData({
+        "scfenergies": np.array([-100.5]),
+        "moenergies": [np.array([-10.0, -8.0, -5.0, 1.0])],
+        "homos": np.array([1]),
+        "atomnos": np.array([6, 1, 1, 1, 1]),
+        "charge": 0, "mult": 1,
+        "moments": [np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.5])],
+        "atomcharges": {
+            "mulliken": np.array([-0.4, 0.1, 0.1, 0.1, 0.1]),
+            "natural": np.array([-0.8, 0.2, 0.2, 0.2, 0.2]),
+            "chelpg": np.array([-0.5, 0.125, 0.125, 0.125, 0.125]),
+            "hirshfeld": np.array([-0.2, 0.05, 0.05, 0.05, 0.05]),
+        },
+        "polarizabilities": [np.diag([10.0, 12.0, 14.0])],       # isotropic = 12
+        "zpve": 0.05, "enthalpy": -100.4, "freeenergy": -100.45, "entropy": 1e-4,
+        "vibfreqs": np.array([-15.0, 1200.0, 3000.0]),           # one imaginary mode
+        "nmrtensors": {0: {"total": np.diag([100.0, 110.0, 120.0])},   # iso 110
+                       1: {"total": np.diag([30.0, 31.0, 32.0])}},      # iso 31
+        "metadata": {"package": "Gaussian"},
+    })
+    res = descriptors_from_ccdata(data)
+    g = {d.name: d.value for d in res.global_descriptors()}
+    assert g["polarizability"] == pytest.approx(12.0)
+    assert g["zero_point_energy"] == pytest.approx(0.05)
+    assert g["enthalpy"] == pytest.approx(-100.4)
+    assert g["free_energy"] == pytest.approx(-100.45)
+    assert g["entropy"] == pytest.approx(1e-4)
+    assert g["n_imaginary_freq"] == 1.0
+    assert g["lowest_frequency"] == pytest.approx(-15.0)
+    assert g["highest_frequency"] == pytest.approx(3000.0)
+
+    names = {d.name for d in res.atomic_descriptors()}
+    assert {"mulliken_charge", "npa_charge", "chelpg_charge",
+            "hirshfeld_charge", "nmr_shielding"} <= names
+    nmr = {d.atom_index: d.value for d in res.atomic_descriptors() if d.name == "nmr_shielding"}
+    assert nmr[0] == pytest.approx(110.0) and nmr[1] == pytest.approx(31.0)
+    units = {d.name: d.units for d in res.descriptors}
+    assert units["enthalpy"] == "Hartree" and units["nmr_shielding"] == "ppm"
+
+
 # --- geometric descriptors via morféus (Phase pre-D) ---
 
 def test_geometric_descriptors_vbur():
