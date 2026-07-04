@@ -30,6 +30,7 @@ class DatasetMolecule(BaseModel):
     formula: Optional[str] = None
     tags: List[str] = []
     n_calcs: int = 0
+    calc_id: Optional[str] = None       # representative calc for the detail view
     has_descriptors: bool = False
 
 
@@ -49,6 +50,63 @@ class CalculationOut(BaseModel):
     failure_kind: Optional[str] = None
     energy_h: Optional[float] = None
     remote_job_id: Optional[str] = None
+
+
+class Credentials(BaseModel):
+    username: str
+    password: str
+
+
+class TokenOut(BaseModel):
+    token: str
+    username: str
+
+
+class ProjectIn(BaseModel):
+    name: str
+    is_public: bool = False
+
+
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    owner: str
+    is_public: bool
+    shared_with: List[str] = []
+    molecules: List[str] = []
+    n_molecules: int = 0
+
+
+class ShareIn(BaseModel):
+    username: str
+
+
+class ProjectMoleculeIn(BaseModel):
+    inchikey: str
+
+
+class Measurement(BaseModel):
+    kind: str = Field(description="distance | angle | dihedral | buried_volume | sterimol")
+    atoms: List[int] = Field(description="0-based atom indices (2=distance, 3=angle, 4=dihedral)")
+    radius: Optional[float] = None  # buried_volume: single radius instead of a scan
+
+
+class GeometryMeasureIn(BaseModel):
+    conformer: int = 0
+    measurements: List[Measurement]
+
+
+class TrainIn(BaseModel):
+    target: str = Field(description="descriptor column to predict from the others")
+    tag: Optional[str] = None
+    substructure: Optional[str] = None
+    smiles: Optional[str] = None
+    preset: str = "all"
+    aggregation: str = "mean"
+    split: str = Field(default="scaffold", description="scaffold | random")
+    test_frac: float = 0.25
+    cv_folds: int = 5
+    alpha: float = 1.0
 
 
 class PredictIn(BaseModel):

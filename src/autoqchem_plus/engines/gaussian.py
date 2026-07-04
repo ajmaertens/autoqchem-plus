@@ -25,15 +25,74 @@ def parse_energy(log_text: str) -> Optional[float]:
     return float(matches[-1].group(1)) if matches else None
 
 
+def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = False,
+                nmr: bool = False, pop: Optional[str] = None) -> str:
+    """Gaussian route line. ``pop`` is a comma-list, e.g. 'nbo,chelpg,hirshfeld'.
+
+    A property job is typically ``Opt Freq pop=(nbo,chelpg,hirshfeld)`` (optimized
+    geometry + thermochemistry + IR + all charge schemes); NMR=GIAO adds shielding.
+    """
+    parts = [f"#p {method}/{basis}", "Opt" if opt else "SP"]
+    if freq:
+        parts.append("Freq")
+    if nmr:
+        parts.append("NMR=GIAO")
+    if pop:
+        schemes = ",".join(s.strip() for s in pop.split(",") if s.strip())
+        parts.append(f"pop=({schemes})")
+    return " ".join(parts)
+
+
 def write_gaussian_input(path: str, atoms, method: str, basis: str,
-                         charge: int = 0, mult: int = 1,
-                         mem: str = "2GB", nproc: int = 1) -> None:
-    lines = [f"%mem={mem}", f"%nprocshared={nproc}", f"#p {method}/{basis} SP",
+                         charge: int = 0, mult: int = 1, mem: str = "2GB", nproc: int = 1,
+                         *, opt: bool = False, freq: bool = False, nmr: bool = False,
+                         pop: Optional[str] = None) -> None:
+    route = build_route(method, basis, opt=opt, freq=freq, nmr=nmr, pop=pop)
+    lines = [f"%mem={mem}", f"%nprocshared={nproc}", route,
              "", "auto-qchem+ job", "", f"{charge} {mult}"]
     lines += [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}" for sym, x, y, z in atoms]
     lines.append("")            # Gaussian requires a trailing blank line
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
+                                opt_basis: str = "6-31G(d)", sp_basis: str = "6-311+G(d,p)",
+                                charge: int = 0, mult: int = 1, mem: str = "4GB", nproc: int = 4,
+                                pop: str = "nbo,chelpg,hirshfeld", tddft: bool = True,
+                                nmr: bool = True, nstates: int = 10) -> None:
+    """A chained (``--Link1--``) Gaussian job, like the original auto-qchem workflow:
+
+    1. **Opt + Freq** at ``opt_basis`` -> optimized geometry, thermochemistry, IR;
+    2. **SP** at ``sp_basis`` (reads the geometry via ``geom=allcheck``) with
+       NBO / CHelpG / Hirshfeld population analysis -> electronic + charges;
+    3. **TD-DFT** ``TD(NStates=N)`` at ``sp_basis`` -> excited states (reads WF);
+    4. **NMR=GIAO** at ``sp_basis`` -> isotropic shieldings (reads WF).
+
+    One submission yields the maximum descriptor set; cclib parses the combined
+    log. Steps 2-4 pull geometry/charge/spin from the checkpoint, so no geometry
+    is repeated; TD/NMR ``guess=read`` reuse the SP wavefunction (same basis)."""
+    def hdr():
+        return [f"%chk=mol.chk", f"%mem={mem}", f"%nprocshared={nproc}"]
+
+    blocks = []
+    step1 = hdr() + [f"#p {method}/{opt_basis} Opt Freq pop=({pop})",
+                     "", "auto-qchem+ linked job", "", f"{charge} {mult}"]
+    step1 += [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}" for sym, x, y, z in atoms]
+    step1.append("")                              # blank line terminates the section
+    blocks.append("\n".join(step1))
+
+    # SP at the larger basis: fresh SCF (basis changed) using the optimized geometry
+    blocks.append("\n".join(["--Link1--"] + hdr() +
+                            [f"#p {method}/{sp_basis} SP geom=allcheck pop=({pop})", ""]))
+    if tddft:
+        blocks.append("\n".join(["--Link1--"] + hdr() +
+                                [f"#p {method}/{sp_basis} TD(NStates={nstates}) geom=allcheck guess=read", ""]))
+    if nmr:
+        blocks.append("\n".join(["--Link1--"] + hdr() +
+                                [f"#p {method}/{sp_basis} NMR=GIAO geom=allcheck guess=read", ""]))
+    with open(path, "w") as f:
+        f.write("\n".join(blocks) + "\n")
 
 
 class GaussianEngine(Engine):
@@ -42,22 +101,59 @@ class GaussianEngine(Engine):
     descriptor_log = "mol.log"      # g16 writes the parseable log here
 
     def __init__(self, binary: str = "g16", method: str = "PBE1PBE",
-                 basis: str = "6-31G(d)", mem: str = "2GB", nproc: int = 1):
+                 basis: str = "6-31G(d)", mem: str = "2GB", nproc: int = 1,
+                 opt: bool = False, freq: bool = False, nmr: bool = False,
+                 pop: Optional[str] = None, properties: bool = False,
+                 linked: bool = False, sp_basis: str = "6-311+G(d,p)",
+                 tddft: bool = True, slot_mem: str = "6G", walltime: str = "02:00:00"):
         self.binary = binary
         self.method = method
         self.basis = basis
         self.mem = mem
         self.nproc = nproc
+        # `properties`/`linked` => the chained opt+freq -> SP -> TD-DFT -> NMR job
+        # (max descriptors in one submission, like the original auto-qchem workflow).
+        self.linked = linked or properties
+        if self.linked:                          # heavier defaults for the chain
+            self.mem = "4GB" if mem == "2GB" else mem
+            self.nproc = 4 if nproc == 1 else nproc
+        self.sp_basis = sp_basis
+        self.tddft = tddft
+        self.slot_mem = slot_mem
+        self.walltime = walltime
+        # single-step (non-linked) knobs
+        self.opt = opt
+        self.freq = freq
+        self.nmr = nmr
+        self.pop = pop
 
     def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
                       basis: Optional[str] = None, charge: int = 0, mult: int = 1,
-                      **_) -> JobSpec:
+                      opt: Optional[bool] = None, freq: Optional[bool] = None,
+                      nmr: Optional[bool] = None, pop: Optional[str] = None, **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
         gjf = os.path.join(workdir, "mol.gjf")
+        if self.linked:
+            write_linked_gaussian_input(
+                gjf, read_xyz(input_xyz), method=method or self.method,
+                opt_basis=basis or self.basis, sp_basis=self.sp_basis,
+                charge=charge, mult=mult, mem=self.mem, nproc=self.nproc,
+                pop="nbo,chelpg,hirshfeld", tddft=self.tddft, nmr=True)
+            # multi-core shared-memory job: give SGE enough slots x per-slot memory
+            return JobSpec(name="g16_linked", command=[self.binary, "mol.gjf"], workdir=workdir,
+                           metadata={"engine": self.name, "method": method or self.method,
+                                     "workflow": "linked"},
+                           resources={"pe_shared": self.nproc, "mem": self.slot_mem,
+                                      "walltime": self.walltime})
+        opt = self.opt if opt is None else opt
+        freq = self.freq if freq is None else freq
+        nmr = self.nmr if nmr is None else nmr
+        pop = self.pop if pop is None else pop
         write_gaussian_input(gjf, read_xyz(input_xyz), method or self.method,
-                             basis or self.basis, charge, mult, self.mem, self.nproc)
-        # g16 in file mode writes mol.log next to the input (parsed below)
-        return JobSpec(name="g16_sp", command=[self.binary, "mol.gjf"], workdir=workdir,
+                             basis or self.basis, charge, mult, self.mem, self.nproc,
+                             opt=opt, freq=freq, nmr=nmr, pop=pop)
+        name = "g16_props" if (opt or freq or nmr or pop) else "g16_sp"
+        return JobSpec(name=name, command=[self.binary, "mol.gjf"], workdir=workdir,
                        metadata={"engine": self.name, "method": method or self.method})
 
     def parse(self, result: JobResult, workdir: str) -> EngineOutput:

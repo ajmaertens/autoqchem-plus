@@ -33,8 +33,36 @@ _CHARGE_SCHEMES = {
     "lowdin": "lowdin_charge",
     "hirshfeld": "hirshfeld_charge",
     "cm5": "cm5_charge",
-    "natural": "npa_charge",
+    "natural": "npa_charge",       # NBO Natural Population Analysis
+    "chelpg": "chelpg_charge",     # ESP-fit (CHelpG)
+    "esp": "esp_charge",
+    "resp": "esp_charge",
 }
+
+
+def _scalar(data, attr) -> Optional[float]:
+    """A float ccData attribute (thermo etc.), or None if absent/non-numeric."""
+    v = getattr(data, attr, None)
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _isotropic_shielding(entry) -> Optional[float]:
+    """Isotropic NMR shielding (ppm) from a cclib nmrtensors entry.
+
+    Accepts either an object exposing ``.isotropic`` or a 3x3 tensor (isotropic
+    = trace/3), and unwraps the ``{'total': ...}`` dict cclib nests per atom."""
+    if isinstance(entry, dict):
+        entry = entry.get("total", next(iter(entry.values()), None))
+    iso = getattr(entry, "isotropic", None)
+    if iso is not None:
+        return float(iso)
+    try:
+        return float(np.trace(np.asarray(entry, dtype=float)) / 3.0)
+    except (TypeError, ValueError):
+        return None
 
 
 @dataclass
@@ -139,6 +167,48 @@ def descriptors_from_ccdata(data) -> ExtractionResult:
     if not atomcharges:
         result.warnings.append("no atomic charges in output")
 
+    # --- isotropic polarizability (a.u.) = trace/3 of the tensor ---
+    pol = getattr(data, "polarizabilities", None)
+    if pol is not None and len(pol):
+        try:
+            add_global("polarizability", float(np.trace(np.asarray(pol[-1], dtype=float)) / 3.0))
+        except (TypeError, ValueError):
+            pass
+
+    # --- thermochemistry (freq job): ZPVE / H / G / S, in Hartree ---
+    add_global("zero_point_energy", _scalar(data, "zpve"))
+    add_global("enthalpy", _scalar(data, "enthalpy"))
+    add_global("free_energy", _scalar(data, "freeenergy"))
+    add_global("entropy", _scalar(data, "entropy"))
+
+    # --- vibrational summary (freq job): imaginary count + range (cm^-1) ---
+    vibfreqs = getattr(data, "vibfreqs", None)
+    if vibfreqs is not None and len(vibfreqs):
+        v = np.asarray(vibfreqs, dtype=float)
+        add_global("n_imaginary_freq", float(int((v < 0).sum())))
+        add_global("lowest_frequency", float(v.min()))
+        add_global("highest_frequency", float(v.max()))
+
+    # --- TD-DFT lowest excited state (etenergies in cm^-1 -> eV) ---
+    etenergies = getattr(data, "etenergies", None)
+    if etenergies is not None and len(etenergies):
+        add_global("first_excitation_energy", float(etenergies[0]) / 8065.544)
+        etoscs = getattr(data, "etoscs", None)
+        if etoscs is not None and len(etoscs):
+            add_global("first_oscillator_strength", float(etoscs[0]))
+
+    # --- NMR isotropic shielding (GIAO job), per atom (ppm) ---
+    nmrtensors = getattr(data, "nmrtensors", None) or {}
+    for idx, entry in nmrtensors.items():
+        iso = _isotropic_shielding(entry)
+        if iso is None:
+            continue
+        i = int(idx)
+        result.descriptors.append(
+            Descriptor(name="nmr_shielding", scope="atomic", value=iso, units="ppm",
+                       atom_index=i, atom_label=labels[i] if i < len(labels) else None)
+        )
+
     # --- geometric descriptors (morféus %V_bur), best-effort ---
     atomcoords = getattr(data, "atomcoords", None)
     if labels and atomcoords is not None and len(atomcoords):
@@ -173,4 +243,11 @@ def extract(path: str) -> ExtractionResult:
         raise ValueError(
             f"cclib could not parse {path!r} -- unsupported format or truncated output"
         )
-    return descriptors_from_ccdata(data)
+    result = descriptors_from_ccdata(data)
+    # recover Gaussian sections cclib drops from chained logs (CHelpG, NMR)
+    try:
+        from .gaussian_log import supplement_from_gaussian_log
+        supplement_from_gaussian_log(path, result)
+    except Exception:
+        pass
+    return result

@@ -3,59 +3,170 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auto-QChem+ · React</title>
+<title>Auto-QChem+</title>
 <link rel="stylesheet" href="/static/molstar.css">
 <style>
-  :root{--bg:#0d1020;--panel:#161b30;--ink:#eaeefb;--mut:#98a2c8;--line:#2b3358;
-        --acc:#6ea8fe;--acc2:#8b7cff;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/public-sans-400.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:500;font-display:swap;src:url('/static/fonts/public-sans-500.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:600;font-display:swap;src:url('/static/fonts/public-sans-600.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/public-sans-700.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-style:normal;font-weight:800;font-display:swap;src:url('/static/fonts/public-sans-800.woff2') format('woff2')}
+  :root{
+    --bg:#161C24;         /* body */
+    --surface:#212B36;    /* cards */
+    --surface2:#1A222C;   /* insets / thumbs bg */
+    --hover:rgba(145,158,171,.08);
+    --line:rgba(145,158,171,.20);
+    --ink:#FFFFFF; --mut:#919EAB; --dim:#637381;
+    --acc:#5983BC; --acc-d:#47699B; --acc-l:#93B1DB; --acc-soft:rgba(89,131,188,.12);
+    --gray:#A8A8A8; --gray-soft:rgba(168,168,168,.14);
+    --purple:#8C8DB7; --purple-l:#AEAFD2; --purple-soft:rgba(140,141,183,.16);
+    --info:#00B8D9; --warn:#FFAB00; --err:#FF5630; --ok:#22C55E;
+    --r:16px; --rs:8px;
+    --shadow:0 0 2px 0 rgba(0,0,0,.24),0 12px 24px -4px rgba(0,0,0,.24);
+    --shadow-acc:0 8px 16px 0 rgba(89,131,188,.24);
+    --font:'Public Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  }
   *{box-sizing:border-box}
-  body{margin:0;font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);
-       min-height:100vh;background:radial-gradient(1200px 500px at 80% -10%,#1a2247 0%,var(--bg) 55%)}
-  header{padding:18px 26px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap;
-         background:rgba(13,16,32,.6);backdrop-filter:blur(6px);position:sticky;top:0;z-index:20}
-  header h1{margin:0;font-size:19px;letter-spacing:.3px;background:linear-gradient(90deg,#fff,#a9c1ff);
-            -webkit-background-clip:text;-webkit-text-fill-color:transparent}
-  .tag{background:linear-gradient(90deg,var(--acc),var(--acc2));color:#0b0e1a;font-size:11px;padding:3px 9px;border-radius:20px;font-weight:800}
-  .sub{color:var(--mut);font-size:13px;margin-left:auto}.sub b{color:var(--ink)}
-  main{max-width:1180px;margin:0 auto;padding:22px;display:grid;grid-template-columns:360px 1fr;gap:18px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
-  .card h2{margin:0 0 14px;font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:var(--mut)}
-  .full{grid-column:1/-1}
-  label{display:block;font-size:12px;color:var(--mut);margin:12px 0 5px}
-  input,select{width:100%;padding:10px 12px;background:#0f1428;border:1px solid var(--line);border-radius:9px;color:var(--ink);font-size:14px}
+  body{margin:0;font-family:var(--font);font-size:14px;line-height:1.55;color:var(--ink);background:var(--bg);
+       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  ::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#2f3b48;border-radius:9px}
+  a{color:var(--acc-l);text-decoration:none}a:hover{text-decoration:underline}
+
+  /* ---- app shell ---- */
+  .app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
+  .sidebar{background:var(--bg);border-right:1px dashed var(--line);padding:22px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}
+  .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}
+  .brand .mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc-l),var(--acc));
+    display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:17px;flex:0 0 auto;box-shadow:var(--shadow-acc)}
+  .brand .name{font-weight:800;font-size:16px;letter-spacing:.2px}
+  .brand .name small{display:block;font-weight:600;font-size:11px;color:var(--dim);letter-spacing:.3px}
+  .navgroup{margin:14px 0 6px;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--dim)}
+  .navitem{display:flex;align-items:center;gap:14px;padding:11px 12px;margin:2px 0;border-radius:10px;color:var(--mut);
+    font-weight:600;cursor:pointer;transition:background .15s,color .15s;user-select:none}
+  .navitem:hover{background:var(--hover);color:var(--ink)}
+  .navitem.active{background:var(--acc-soft);color:var(--acc-l);font-weight:700}
+  .navitem svg{width:22px;height:22px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .navitem .count{margin-left:auto;font-size:11px;font-weight:700;background:var(--acc-soft);color:var(--acc-l);border-radius:20px;padding:1px 8px}
+  .side-foot{margin-top:22px;padding:14px;border-radius:12px;background:var(--surface);font-size:12px;color:var(--mut)}
+  .side-foot .on{display:inline-flex;align-items:center;gap:7px;font-weight:700;color:var(--acc-l)}
+  .side-foot .on i{width:8px;height:8px;border-radius:50%;background:var(--acc-l);box-shadow:0 0 0 3px var(--acc-soft)}
+
+  /* ---- topbar ---- */
+  .topbar{height:72px;display:flex;align-items:center;gap:16px;padding:0 28px;position:sticky;top:0;z-index:20;
+    background:rgba(22,28,36,.72);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .search{display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid transparent;border-radius:10px;
+    padding:9px 13px;width:320px;max-width:38vw;transition:border-color .15s}
+  .search:focus-within{border-color:var(--acc)}
+  .search svg{width:18px;height:18px;stroke:var(--mut);fill:none;stroke-width:2;flex:0 0 auto}
+  .search input{border:0;background:transparent;color:var(--ink);font:inherit;width:100%;outline:none}
+  .search kbd{font-family:var(--mono);font-size:11px;color:var(--mut);background:var(--surface2);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+  .spacer{margin-left:auto}
+  .pill{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--mut);
+    background:var(--surface);border-radius:20px;padding:7px 14px}
+  .pill i{width:8px;height:8px;border-radius:50%;background:var(--acc-l);box-shadow:0 0 0 3px var(--acc-soft)}
+  .pill b{color:var(--ink)}
+  .avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--acc-l),var(--acc));
+    display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:15px}
+
+  /* ---- content ---- */
+  .content{padding:28px 32px 60px;max-width:1360px}
+  .page-h{font-size:22px;font-weight:800;margin:0 0 3px}
+  .crumb{color:var(--mut);font-size:13.5px;margin:0 0 22px}
+  .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
+  .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
+  @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
+
+  .card{background:var(--surface);border-radius:var(--r);padding:24px;box-shadow:var(--shadow)}
+  .card+.card{margin-top:22px}
+  .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
+  .card-h h2{margin:0;font-size:17px;font-weight:700;letter-spacing:.1px}
+  .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
+  .card-h .link{margin-left:auto;font-size:12.5px;font-weight:600}
+
+  /* hero */
+  .hero{display:flex;align-items:center;gap:20px;background:
+      radial-gradient(120% 140% at 100% 0%,rgba(0,167,111,.20),transparent 60%),var(--surface);
+    border:1px solid var(--acc-soft);border-radius:var(--r);padding:28px 30px;margin-bottom:22px;box-shadow:var(--shadow)}
+  .hero .h-txt{flex:1;min-width:0}
+  .hero h1{margin:0 0 8px;font-size:24px;font-weight:800}
+  .hero p{margin:0 0 18px;color:var(--mut);font-size:14.5px;max-width:560px}
+  .hero .glyph{flex:0 0 auto;width:130px;height:130px;border-radius:20px;background:var(--surface2);
+    display:flex;align-items:center;justify-content:center}
+  .hero .glyph svg{width:88px;height:88px}
+
+  /* stat card */
+  .stat .s-top{display:flex;align-items:center;justify-content:space-between}
+  .stat .s-label{color:var(--mut);font-weight:600;font-size:13.5px}
+  .stat .s-ico{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center}
+  .stat .s-ico svg{width:24px;height:24px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .stat .s-val{font-size:30px;font-weight:800;margin:12px 0 2px;letter-spacing:.3px}
+  .stat .s-foot{color:var(--mut);font-size:12.5px}
+
+  /* forms */
+  label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:14px 0 6px}
+  input,select{width:100%;padding:12px 13px;background:transparent;border:1px solid var(--line);border-radius:var(--rs);
+    color:var(--ink);font:inherit;transition:border-color .15s}
+  input::placeholder{color:var(--dim)}
   input:focus,select:focus{outline:none;border-color:var(--acc)}
-  .row{display:flex;gap:10px}.row>*{flex:1}
-  button{margin-top:14px;padding:11px 16px;background:linear-gradient(90deg,var(--acc),var(--acc2));color:#0b0e1a;border:0;border-radius:9px;font-weight:800;cursor:pointer;font-size:14px;width:100%}
-  button:hover{filter:brightness(1.08)}button.sec{background:#26305a;color:var(--ink)}
-  .struct{margin-top:14px;background:#f6f8ff;border-radius:11px;height:190px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  select{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23919EAB' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6l4 4 4-4'/></svg>");background-repeat:no-repeat;background-position:right 12px center}
+  .row{display:flex;gap:12px}.row>*{flex:1}
+  button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
+    font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
+  button:hover{background:var(--acc-d)}
+  button.sec{background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none}
+  button.sec:hover{background:var(--hover);border-color:var(--mut)}
+  .struct{margin-top:16px;background:#fff;border-radius:12px;height:190px;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .struct img{max-width:100%;max-height:100%}
-  .ident{margin-top:10px;font-size:12px;color:var(--mut)}.ident code{color:var(--acc);font-family:ui-monospace,Menlo,monospace}
-  table{width:100%;border-collapse:collapse;margin-top:4px}
-  th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);padding:8px 10px;border-bottom:1px solid var(--line)}
-  td{padding:10px;border-bottom:1px solid #222a49;font-size:13.5px}tr:last-child td{border-bottom:0}
-  .mono{font-family:ui-monospace,Menlo,monospace}.mut{color:var(--mut)}.energy{color:var(--ok)}
-  .eng{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:#26305a;color:#b9c6f5}
-  .badge{font-size:11px;font-weight:800;padding:3px 9px;border-radius:20px;display:inline-flex;gap:6px;align-items:center}
+  .ident{margin-top:12px;font-size:12.5px;color:var(--mut)}.ident code{color:var(--acc-l);font-family:var(--mono)}
+
+  /* tables */
+  table{width:100%;border-collapse:collapse;margin-top:2px}
+  th{text-align:left;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--dim);
+    padding:10px 12px;background:var(--surface2);border:0}
+  th:first-child{border-radius:8px 0 0 8px}th:last-child{border-radius:0 8px 8px 0}
+  td{padding:13px 12px;border-bottom:1px solid var(--line);font-size:13.5px}tr:last-child td{border-bottom:0}
+  .mono{font-family:var(--mono);font-size:12.5px}.mut{color:var(--mut)}.energy{color:var(--acc-l);font-family:var(--mono)}
+  .eng{font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;background:var(--surface2);color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
+  .clk{cursor:pointer}.clk:hover td{background:var(--hover)}
+  /* batch calculations controls */
+  .card-h .calc-search{margin-left:auto;width:210px;padding:8px 11px;font-size:13px}
+  .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  .fchip{margin:0;width:auto;background:var(--surface2);color:var(--mut);border:1px solid transparent;border-radius:20px;
+    padding:6px 13px;font-size:12.5px;font-weight:600;box-shadow:none;display:inline-flex;align-items:center;gap:7px}
+  .fchip:hover{background:var(--hover)}.fchip.on{border-color:var(--acc);color:var(--ink)}.fchip b{font-weight:800;color:var(--ink)}
+  .fchip .dot{width:7px;height:7px;border-radius:50%;background:var(--mut)}
+  .fchip.b-running .dot{background:#FFC53D}.fchip.b-done .dot{background:var(--acc-l)}.fchip.b-failed .dot{background:#FFAC82}
+  .calc-scroll{max-height:460px;overflow:auto;border-radius:10px;border:1px solid var(--line)}
+  .calc-scroll table{margin:0}.calc-scroll thead th{position:sticky;top:0;z-index:1}
+  .calc-scroll td:first-child,.calc-scroll th:first-child{padding-left:14px}
+  .desc-scroll{max-height:360px;overflow:auto;border-radius:8px;border:1px solid var(--line)}
+  .desc-scroll thead th{position:sticky;top:0;z-index:1}
+
+  /* labels / badges */
+  .badge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:7px;display:inline-flex;gap:7px;align-items:center;text-transform:capitalize}
   .dot{width:7px;height:7px;border-radius:50%}
-  .b-created,.b-submitted{background:#26305a;color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
-  .b-running{background:#3a2f14;color:var(--warn)}.b-running .dot{background:var(--warn);animation:pulse 1s infinite}
-  .b-done{background:#12331f;color:var(--ok)}.b-done .dot{background:var(--ok)}
-  .b-failed{background:#3a1717;color:var(--err)}.b-failed .dot{background:var(--err)}
+  .b-created,.b-submitted{background:rgba(145,158,171,.16);color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
+  .b-running{background:rgba(255,171,0,.16);color:#FFC53D}.b-running .dot{background:#FFC53D;animation:pulse 1s infinite}
+  .b-done{background:rgba(89,131,188,.18);color:var(--acc-l)}.b-done .dot{background:var(--acc-l)}
+  .b-failed{background:rgba(255,86,48,.16);color:#FFAC82}.b-failed .dot{background:#FFAC82}
   @keyframes pulse{50%{opacity:.35}}
-  .empty{color:var(--mut);font-size:13px;padding:18px 10px;text-align:center}
-  .hint{font-size:12px;color:var(--mut);margin-top:8px}
-  .clk{cursor:pointer}.clk:hover td{background:#1b2140}
-  .grid{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
-  .molcard{width:158px;border:1px solid var(--line);border-radius:10px;padding:9px;background:#141931;cursor:pointer}
-  .molcard:hover{border-color:var(--acc)}
-  .molcard .thumb{background:#f6f8ff;border-radius:7px;height:96px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+
+  .empty{color:var(--mut);font-size:13.5px;padding:26px 10px;text-align:center}
+  .hint{font-size:12.5px;color:var(--mut);margin-top:10px}
+  .grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
+  .molcard{width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
+  .molcard:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
+  .molcard .thumb{background:#fff;border-radius:9px;height:98px;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .molcard .thumb img{max-width:100%;max-height:100%}
-  .chip{font-size:10px;font-weight:700;background:#2a3155;color:#b9c6f5;border-radius:20px;padding:2px 7px}
-  .dl{display:inline-block;padding:11px 16px;border-radius:9px;font-weight:800;text-decoration:none;color:var(--ink);background:#26305a}
-  #molstar-box{width:100%;height:320px;position:relative;background:#0b0e1a;border-radius:11px;overflow:hidden}
+  .chip{font-size:10.5px;font-weight:700;background:var(--hover);color:var(--mut);border-radius:20px;padding:2px 9px}
+  .dl{display:inline-flex;align-items:center;gap:7px;padding:12px 18px;border-radius:var(--rs);font-weight:700;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
+  .dl:hover{background:var(--hover);text-decoration:none}
+  .divide{margin-top:20px;border-top:1px dashed var(--line);padding-top:18px}
+  #molstar-box{width:100%;height:340px;position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
   .msp-plugin .msp-layout-standard{border:0}
-  .tip{position:fixed;pointer-events:none;background:#0b0e1a;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px;color:var(--ink);z-index:50;display:none}
-  a{color:var(--acc)}
+  .tip{position:fixed;pointer-events:none;background:#0b0f14;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:11.5px;color:var(--ink);z-index:50;display:none;box-shadow:var(--shadow)}
 </style>
 </head>
 <body>
@@ -69,8 +180,25 @@
 <script>
 const {useState,useEffect,useRef,useCallback}=React;
 const html=htm.bind(React.createElement);
-const api=(p,o)=>fetch(p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});
+let authToken=localStorage.getItem('aqp_token')||null;
+const api=(p,o={})=>{const h={...(o.headers||{})};if(authToken)h.Authorization='Bearer '+authToken;
+  return fetch(p,{...o,headers:h}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});};
 const badge=s=>html`<span className=${'badge b-'+s}><span className="dot"></span>${s}</span>`;
+
+// ---- line icons (Minimals-style) ----
+const I={
+  dashboard:html`<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>`,
+  dataset:html`<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
+  projects:html`<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+  predict:html`<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-5 3 3 5-7"/></svg>`,
+  search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
+  atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
+};
+const statIco={
+  mol:html`<svg viewBox="0 0 24 24" stroke="#5983BC"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="17" cy="17" r="2.2"/><path d="M8 16.5L15.5 7.5M8.6 17.4l6.6.2"/></svg>`,
+  calc:html`<svg viewBox="0 0 24 24" stroke="#A8A8A8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>`,
+  done:html`<svg viewBox="0 0 24 24" stroke="#8C8DB7"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
+};
 
 // ---------- Mol* viewer ----------
 function MolstarView({conformers,index}){
@@ -86,7 +214,16 @@ function MolstarView({conformers,index}){
       }
       if(dead)return;
       const v=viewerRef.current, c=conformers&&conformers[index];
-      if(c){ await v.plugin.clear(); await v.loadStructureFromData(c.xyz,'xyz'); }
+      if(c){ await v.plugin.clear(); await v.loadStructureFromData(c.xyz,'xyz');
+        // Houk/Rowan-style: soft ambient occlusion + subtle outline on a clean backdrop
+        try{ v.plugin.canvas3d&&v.plugin.canvas3d.setProps({
+          renderer:{backgroundColor:0x1A222C},
+          postprocessing:{
+            occlusion:{name:'on',params:{samples:32,multiScale:{name:'off',params:{}},radius:6,bias:1.0,blurKernelSize:15,resolutionScale:1,color:0x000000}},
+            outline:{name:'on',params:{scale:1,threshold:0.35,color:0x0b0f14,includeTransparent:true}},
+            shadow:{name:'off',params:{}}
+          }}); }catch(e){}
+      }
     })();
     return()=>{dead=true};
   },[conformers,index]);
@@ -95,28 +232,97 @@ function MolstarView({conformers,index}){
 
 // ---------- interactive correlation heatmap ----------
 function Heatmap({names,matrix}){
-  const tip=id=>document.getElementById('tip');
+  const tip=()=>document.getElementById('tip');
   if(!matrix||!matrix.length)return null;
-  const n=names.length, cell=Math.max(6,Math.min(22,Math.floor(360/n))), W=n*cell;
-  const color=v=>{const t=(v+1)/2; const r=Math.round(248*(1-t)+110*t),g=Math.round(113*(1-t)+168*t),b=Math.round(113*(1-t)+254*t);return `rgb(${r},${g},${b})`;};
-  const show=(e,i,j)=>{const t=tip();t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
+  const n=names.length, cell=Math.max(15,Math.min(30,Math.floor(420/n))), M=124;
+  const W=M+n*cell+10, H=M+n*cell+10;
+  // cool diverging: violet (−1) · light (0) · teal (+1) — light midpoint reads strength clearly
+  const N=[94,79,162],Z=[236,240,245],T=[14,124,123],mx=(a,b,t)=>Math.round(a+(b-a)*t);
+  const color=v=>{const c=v<0?[mx(Z[0],N[0],-v),mx(Z[1],N[1],-v),mx(Z[2],N[2],-v)]
+    :[mx(Z[0],T[0],v),mx(Z[1],T[1],v),mx(Z[2],T[2],v)];return `rgb(${c[0]},${c[1]},${c[2]})`;};
+  const short=s=>s.length>16?s.slice(0,15)+'…':s;
+  const show=(e,i,j)=>{const t=tip();t.innerHTML='';t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
     t.textContent=`${names[i]} · ${names[j]} = ${matrix[i][j].toFixed(3)}`;};
   const hide=()=>{tip().style.display='none';};
-  return html`<svg width=${W} height=${W} style=${{marginTop:'8px'}}>
-    ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${j*cell} y=${i*cell} width=${cell-1} height=${cell-1}
+  return html`<div style=${{overflow:'auto',maxWidth:'100%'}}><svg width=${W} height=${H} style=${{marginTop:'8px'}}>
+    ${names.map((nm,i)=>html`<text key=${'r'+i} x=${M-7} y=${M+i*cell+cell/2+3.5} textAnchor="end" fontSize="10.5" fill="var(--mut)">${short(nm)}</text>`)}
+    ${names.map((nm,i)=>html`<text key=${'c'+i} x=${M+i*cell+cell/2} y=${M-7} fontSize="10.5" fill="var(--mut)"
+       transform=${`rotate(-55 ${M+i*cell+cell/2} ${M-7})`} textAnchor="start">${short(nm)}</text>`)}
+    ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${M+j*cell} y=${M+i*cell} width=${cell-1} height=${cell-1} rx="1"
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
-  </svg><div className="mut" style=${{fontSize:'11px'}}>feature correlation (blue +1 … red −1) — hover a cell</div>`;
+  </svg></div><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation — teal +1 · light 0 · violet −1 (hover a cell)</div>`;
 }
-function Scatter({coords,labels}){
+function Scatter({coords,labels,mols,embedding}){
   if(!coords||!coords.length)return null;
   const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
-  const W=380,H=210,p=16,pal=['#6ea8fe','#8b7cff','#4ade80','#fbbf24','#f87171','#22d3ee','#98a2c8'];
+  const W=400,H=300,p=20,pal=['#5983BC','#0E7C7B','#8C8DB7','#93B1DB','#6C6EA0','#4FB0AC','#A8A8A8','#3f5f8f'];
   const sx=v=>p+(xmax>xmin?(v-xmin)/(xmax-xmin):.5)*(W-2*p), sy=v=>H-p-(ymax>ymin?(v-ymin)/(ymax-ymin):.5)*(H-2*p);
-  return html`<svg width=${W} height=${H} style=${{marginTop:'10px',background:'#0f1428',borderRadius:'9px'}}>
-    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="5"
-       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.85"/>`)}
-  </svg><div className="mut" style=${{fontSize:'11px'}}>molecule diversity map — 2D embedding, colored by cluster</div>`;
+  const show=(e,i)=>{const t=document.getElementById('tip');const ik=mols&&mols[i];
+    t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
+    t.innerHTML=ik?`<div style="text-align:center"><img src="/molecules/${ik}/svg" style="width:120px;height:88px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:4px;opacity:.7">cluster ${labels[i]}</div></div>`
+      :`cluster ${labels[i]}`;};
+  const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
+  return html`<svg width=${W} height=${H} style=${{marginTop:'8px',background:'var(--surface2)',borderRadius:'10px'}}>
+    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="6" style=${{cursor:'pointer'}}
+       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.9"
+       onMouseMove=${e=>show(e,i)} onMouseLeave=${hide}/>`)}
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>chemical-space map — ${(embedding||'2D').toUpperCase()} embedding, KMeans clusters · hover a point for its structure</div>`;
+}
+// ---------- parity plot (predicted vs measured) ----------
+function Parity({test,cv,target}){
+  const pts=[...(cv||[]).map(p=>({...p,set:'cv'})),...(test||[]).map(p=>({...p,set:'test'}))]
+    .filter(p=>p.y_pred!=null&&!Number.isNaN(p.y_pred));
+  if(!pts.length)return null;
+  const ys=pts.flatMap(p=>[p.y_true,p.y_pred]); let lo=Math.min(...ys),hi=Math.max(...ys);
+  const pad=((hi-lo)||1)*0.08; lo-=pad; hi+=pad; const W=360,H=360,m=46;
+  const sx=v=>m+(v-lo)/(hi-lo)*(W-m-14), sy=v=>H-m-(v-lo)/(hi-lo)*(H-m-14);
+  const show=(e,p)=>{const t=document.getElementById('tip');t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
+    t.innerHTML=`<div style="text-align:center"><img src="/molecules/${p.molecule}/svg" style="width:110px;height:80px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:3px;opacity:.75">meas ${p.y_true.toFixed(2)} · pred ${p.y_pred.toFixed(2)}</div></div>`;};
+  const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
+  return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
+    <line x1=${sx(lo).toFixed(1)} y1=${sy(lo).toFixed(1)} x2=${sx(hi).toFixed(1)} y2=${sy(hi).toFixed(1)} stroke="var(--mut)" strokeDasharray="5 4" opacity="0.5"/>
+    <line x1=${m} y1=${H-m} x2=${W-8} y2=${H-m} stroke="var(--line)"/><line x1=${m} y1=8 x2=${m} y2=${H-m} stroke="var(--line)"/>
+    ${pts.map((p,i)=>html`<circle key=${i} cx=${sx(p.y_true).toFixed(1)} cy=${sy(p.y_pred).toFixed(1)} r=${p.set==='test'?5:4}
+       fill=${p.set==='test'?'#5983BC':'#8C8DB7'} opacity=${p.set==='test'?0.95:0.5} style=${{cursor:'pointer'}}
+       onMouseMove=${e=>show(e,p)} onMouseLeave=${hide}/>`)}
+    <text x=${W/2} y=${H-10} textAnchor="middle" fontSize="11.5" fill="var(--mut)">measured ${target}</text>
+    <text x=15 y=${H/2} textAnchor="middle" fontSize="11.5" fill="var(--mut)" transform=${`rotate(-90 15 ${H/2})`}>predicted ${target}</text>
+  </svg>`;
+}
+function Importance({items}){
+  if(!items||!items.length)return null;
+  const top=items.slice(0,12), bh=20, gp=7, lblW=150, W=380, H=top.length*(bh+gp)+4;
+  return html`<svg width=${W} height=${H}>${top.map((it,i)=>{const y=i*(bh+gp)+2, w=Math.max(2,it.score*(W-lblW-34));
+    return html`<g key=${i}><text x=${lblW-8} y=${y+bh/2+4} textAnchor="end" fontSize="10.5" fill="var(--mut)">${it.name.length>19?it.name.slice(0,18)+'…':it.name}</text>
+      <rect x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#5983BC" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
+      <text x=${(lblW+w+6).toFixed(1)} y=${y+bh/2+4} fontSize="10" fill="var(--mut)">${it.score.toFixed(2)}</text></g>`;})}
+  </svg>`;
+}
+
+// ---------- silhouette sweep (k selection) ----------
+function Silhouette({curve,chosen}){
+  if(!curve||!curve.length)return null;
+  const W=300,H=190,p=34; const ks=curve.map(c=>c.k),ss=curve.map(c=>c.score);
+  const kmin=Math.min(...ks),kmax=Math.max(...ks),smin=Math.min(0,...ss),smax=Math.max(...ss);
+  const sx=k=>p+(kmax>kmin?(k-kmin)/(kmax-kmin):.5)*(W-p-12);
+  const sy=s=>H-p-(smax>smin?(s-smin)/(smax-smin):.5)*(H-p-12);
+  const line=curve.map(c=>`${sx(c.k).toFixed(1)},${sy(c.score).toFixed(1)}`).join(' ');
+  return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
+    <line x1=${p} y1=${H-p} x2=${W-8} y2=${H-p} stroke="var(--line)"/><line x1=${p} y1=8 x2=${p} y2=${H-p} stroke="var(--line)"/>
+    <polyline points=${line} fill="none" stroke="#5983BC" strokeWidth="2"/>
+    ${curve.map((c,i)=>html`<g key=${i}><circle cx=${sx(c.k).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.k===chosen?5.5:3.5}
+       fill=${c.k===chosen?'#0E7C7B':'#5983BC'}/><text x=${sx(c.k).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.k}</text></g>`)}
+    <text x=${(p+(W-8))/2} y=${H-6} textAnchor="middle" fontSize="10" fill="var(--mut)">k clusters</text>
+    <text x=12 y=${(H-p)/2+4} textAnchor="middle" fontSize="10" fill="var(--mut)" transform=${`rotate(-90 12 ${(H-p)/2+4})`}>silhouette</text>
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>silhouette vs k — peak (teal) is the chosen cluster count</div>`;
+}
+
+// ---------- sparkline (decorative) ----------
+function Spark({series,color}){
+  const W=88,H=40,n=series.length,max=Math.max(...series,1),bw=(W/n);
+  return html`<svg width=${W} height=${H}>${series.map((v,i)=>{const h=Math.max(3,(v/max)*H);
+    return html`<rect key=${i} x=${(i*bw+1).toFixed(1)} y=${(H-h).toFixed(1)} width=${(bw-2).toFixed(1)} height=${h.toFixed(1)} rx="1.5" fill=${color} opacity=${0.35+0.65*(v/max)}/>`;})}</svg>`;
 }
 
 // ---------- descriptor tables ----------
@@ -130,18 +336,29 @@ function DescTable({rows,cols}){
 
 // ---------- app ----------
 function App(){
+  const [view,setView]=useState('dashboard');
   const [engines,setEngines]=useState([]);
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
+  const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
+  const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
-  const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null);
+  const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
+  const [mcs,setMcs]=useState(null);
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
-  const [gap,setGap]=useState(14.6); const [dip,setDip]=useState(1.7); const [pred,setPred]=useState(null);
+  const [mlCols,setMlCols]=useState([]); const [mlTarget,setMlTarget]=useState('');
+  const [mlSplit,setMlSplit]=useState('scaffold'); const [mlTestFrac,setMlTestFrac]=useState(0.25); const [mlCv,setMlCv]=useState(5);
+  const [training,setTraining]=useState(false); const [trained,setTrained]=useState(null);
+  const [pfeat,setPfeat]=useState({}); const [pred,setPred]=useState(null);
+  const [user,setUser]=useState(null); const [uname,setUname]=useState(''); const [pw,setPw]=useState('');
+  const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
-    refreshMols(); loadTags(); browse(); },[]);
+    refreshMols(); loadTags(); browse(); loadCols();
+    if(authToken)api('/auth/me').then(m=>setUser(m.username)).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
+    loadProjects(); },[]);
   useEffect(()=>{ const t=setInterval(pollCalcs,3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
   const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
@@ -157,111 +374,347 @@ function App(){
   const submit=async()=>{if(!mol)return alert('Add a molecule first');
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine})});pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
-  const openDetail=async id=>{setSel(id);setConfIx(0);
+  const openDetail=async id=>{setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
     const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
     setDetail({id,desc:d,confs:c.conformers});};
+  const runMeasure=async()=>{if(!detail)return;
+    const atoms=measAtoms.split(/[ ,]+/).map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
+    if(!atoms.length)return alert('Enter atom indices (from the Atomic table), e.g. 0, 1');
+    try{const r=await api(`/calculations/${detail.id}/geometry`,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({conformer:confIx,measurements:[{kind:measKind,atoms}]})});
+      setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){alert('Measure failed: '+e.message);}};
   const analyze=async()=>{setAnalytics('loading');
     try{setAnalytics(await api('/analytics/dataset?'+query().toString()));}catch(e){setAnalytics({note:e.message});}};
-  const predict=async()=>{try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({target:'reactivity',features:{homo_lumo_gap_eV:+gap,dipole:+dip}})}));}catch(e){setPred({err:e.message});}};
+  const findMcs=()=>{setMcs('loading');const p=dsTag?('?tag='+encodeURIComponent(dsTag)):'';
+    api('/analytics/substructure'+p).then(setMcs).catch(e=>setMcs({note:e.message}));};
+  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);
+    setMlTarget(t=>t||((r.columns||[]).includes('logp')?'logp':(r.columns||[])[0]||''));}).catch(()=>{});
+  const trainModel=async()=>{if(!mlTarget)return;setTraining(true);setTrained(null);setPred(null);
+    try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv})});
+      setTrained(r);setPfeat(r.feature_means||{});}catch(e){alert('Train failed: '+e.message);}finally{setTraining(false);}};
+  const predictOne=async()=>{if(!trained)return;
+    try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:trained.target,features:pfeat})}));}catch(e){setPred({err:e.message});}};
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);return '/export/descriptors.csv?'+p.toString();};
 
-  return html`
-  <header><h1>Auto-QChem+</h1><span className="tag">REACT · Mol*</span>
-    <span className="sub">local API · compute on <b>Hoffman2</b> · <a href="/docs">API</a> · <a href="/legacy">classic UI</a></span></header>
-  <main>
-    <section className="card">
-      <h2>▸ New calculation</h2>
-      <label>SMILES</label><input value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
-      <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
-      <button onClick=${addMol}>Add / draw molecule</button>
-      <div className="struct">${mol?html`<img src=${`/molecules/${mol.inchikey}/svg?t=${Date.now()}`}/>`:html`<span className="mut">structure preview</span>`}</div>
-      ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
-      <div className="row" style=${{marginTop:'6px'}}>
-        <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
-        <div style=${{display:'flex',alignItems:'flex-end'}}><button onClick=${submit}>Submit → cluster</button></div>
-      </div>
-    </section>
+  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();};
+  const authAction=async(kind)=>{try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:uname.trim(),password:pw})});setToken(r.token,r.username);setUname('');setPw('');}
+    catch(e){alert(kind+' failed: '+e.message);}};
+  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);loadProjects();};
+  const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
+  const createProject=async()=>{if(!pname.trim())return;try{await api('/projects',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:pname.trim(),is_public:ppub})});setPname('');setPpub(false);loadProjects();}catch(e){alert('Create failed: '+e.message);}};
+  const addToProject=async(pid)=>{if(!mol)return alert('Add/select a molecule first');
+    try{await api(`/projects/${pid}/molecules`,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({inchikey:mol.inchikey})});loadProjects();}catch(e){alert('Add failed: '+e.message);}};
+  const shareProject=async(pid)=>{const u=prompt('Share with username:');if(!u)return;
+    try{await api(`/projects/${pid}/share`,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){alert('Share failed: '+e.message);}};
 
-    <section className="card">
-      <h2>▸ Calculations ${calcs.length?`(${calcs.length})`:''}</h2>
-      ${calcs.length?html`<table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
-        <tbody>${calcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+  const go=v=>{setView(v);window.scrollTo(0,0);};
+  const onSearch=e=>{setQ(e.target.value);if(view!=='dataset')setView('dataset');};
+  const ql=q.trim().toLowerCase();
+  const shown=ql?dataset.filter(m=>[(m.formula||''),(m.canonical_smiles||''),(m.inchikey||''),...(m.tags||[])]
+    .join(' ').toLowerCase().includes(ql)):dataset;
+  const nDone=calcs.filter(c=>c.status==='done').length;
+
+  const NAV=[
+    {group:'Workspace',items:[
+      {id:'dashboard',label:'Dashboard',icon:I.dashboard},
+      {id:'dataset',label:'Dataset',icon:I.dataset,count:dataset.length||null},
+      {id:'projects',label:'Projects',icon:I.projects,count:projects.length||null},
+    ]},
+    {group:'Analysis',items:[
+      {id:'predict',label:'Predict',icon:I.predict},
+    ]},
+  ];
+  const PAGE={dashboard:['Dashboard','Submit calculations and monitor the cluster'],
+    dataset:['Dataset','Browse molecules, export descriptors, run feature analytics'],
+    projects:['Projects','Organize and share molecule collections'],
+    predict:['Predict','Property prediction with uncertainty']};
+
+  // ---- reusable panels ----
+  const counts=calcs.reduce((a,c)=>{a[c.status]=(a[c.status]||0)+1;return a;},{});
+  const cq=calcQ.trim().toLowerCase();
+  const fcalcs=calcs.filter(c=>(calcFilter==='all'||c.status===calcFilter)
+    &&(!cq||(c.id+' '+c.engine+' '+(c.inchikey||'')+' '+(c.remote_job_id||'')).toLowerCase().includes(cq)));
+  const calcCard=html`<section className="card">
+    <div className="card-h"><h2>Calculations</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}
+      ${calcs.length?html`<input className="calc-search" placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
+    ${calcs.length?html`
+      <div className="fchips">
+        <button className=${'fchip'+(calcFilter==='all'?' on':'')} onClick=${()=>setCalcFilter('all')}>All <b>${calcs.length}</b></button>
+        ${['running','submitted','created','done','failed'].filter(s=>counts[s]).map(s=>html`
+          <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
+            <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
+      </div>
+      <div className="calc-scroll"><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
+        <tbody>${fcalcs.length?fcalcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
           <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
           <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td>
-          <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)}</tbody></table>
-        <div className="hint">Click a calculation for 3D structure + descriptors.</div>`
-        :html`<div className="empty">No calculations yet.</div>`}
-    </section>
+          <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)
+          :html`<tr><td colSpan="5" className="empty">no calculations match this filter</td></tr>`}</tbody></table></div>
+      <div className="hint">${fcalcs.length} of ${calcs.length} shown · click a row for its 3D structure + descriptors.</div>`
+      :html`<div className="empty">No calculations yet — add a molecule and submit one.</div>`}
+  </section>`;
 
-    ${detail&&html`<section className="card full">
-      <h2 style=${{display:'flex',alignItems:'center'}}><span>▸ Structure & descriptors · ${detail.id}</span>
-        <a className="mut" style=${{marginLeft:'auto',fontSize:'12px'}} href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ download CSV</a></h2>
-      <div style=${{display:'flex',gap:'24px',flexWrap:'wrap',alignItems:'flex-start'}}>
-        <div style=${{flex:'0 0 auto',width:'420px'}}>
-          <${MolstarView} conformers=${detail.confs} index=${confIx}/>
-          ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
-             style=${{width:'100%',marginTop:'10px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
-          <div className="mut mono" style=${{textAlign:'center',marginTop:'4px'}}>
-            ${detail.confs.length?`${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
-        </div>
-        <div style=${{flex:1,minWidth:'340px'}}>
-          ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'1fr 1.2fr',gap:'20px'}}>
-            <div><div className="mut" style=${{marginBottom:'6px'}}>Global</div><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div>
-            <div><div className="mut" style=${{marginBottom:'6px'}}>Atomic</div><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div>
-          </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
-        </div>
+  const detailCard=detail&&html`<section className="card">
+    <div className="card-h"><h2>Structure & descriptors</h2><span className="ct">${detail.id}</span>
+      <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ download CSV</a></div>
+    <div style=${{display:'flex',gap:'26px',flexWrap:'wrap',alignItems:'flex-start'}}>
+      <div style=${{flex:'0 0 auto',width:'420px'}}>
+        <${MolstarView} conformers=${detail.confs} index=${confIx}/>
+        ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
+           style=${{width:'100%',marginTop:'12px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
+        <div className="mut mono" style=${{textAlign:'center',marginTop:'6px'}}>
+          ${detail.confs.length?`${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
       </div>
-    </section>`}
+      <div style=${{flex:1,minWidth:'340px'}}>
+        ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'22px'}}>
+          <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global · ${detail.desc.global.length}</div>
+            <div className="desc-scroll"><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div></div>
+          <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic · ${detail.desc.atomic.length}</div>
+            <div className="desc-scroll"><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div></div>
+        </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
+      </div>
+    </div>
+    <div className="divide">
+      <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Geometry measurements <span style=${{fontWeight:400}}>· atom indices from the Atomic table (0-based)</span></div>
+      <div className="row" style=${{alignItems:'flex-end'}}>
+        <div style=${{flex:'0 0 170px'}}><label>Type</label><select value=${measKind} onChange=${e=>setMeasKind(e.target.value)}>
+          <option value="distance">distance (2 atoms)</option><option value="angle">angle (3 atoms)</option>
+          <option value="dihedral">dihedral (4 atoms)</option><option value="buried_volume">buried-volume scan (1 atom)</option>
+          <option value="sterimol">Sterimol (2: dummy, attached)</option></select></div>
+        <div><label>Atom indices</label><input value=${measAtoms} placeholder="e.g. 0, 1" onInput=${e=>setMeasAtoms(e.target.value)}/></div>
+        <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${runMeasure}>Measure</button></div>
+      </div>
+      ${measRes.length?html`<div style=${{marginTop:'12px'}}>${measRes.map((m,i)=>html`<div key=${i} className="mono" style=${{fontSize:'13px',padding:'6px 0',borderBottom:'1px solid var(--line)'}}>
+        <span className="mut">${m.kind} [${(m.atoms||[]).join(', ')}]</span> = ${
+          m.value!=null?html`<span className="energy">${m.value.toFixed(3)} ${m.units||''}</span>`
+          :m.scan?html`<span className="energy">${Object.entries(m.scan).map(([r,v])=>`${r}Å ${v.toFixed(1)}%`).join('   ')}</span>`
+          :m.sterimol_L!=null?html`<span className="energy">L ${m.sterimol_L.toFixed(2)} · B1 ${m.sterimol_B1.toFixed(2)} · B5 ${m.sterimol_B5.toFixed(2)} Å</span>`
+          :'—'}</div>`)}</div>`:''}
+    </div>
+  </section>`;
 
-    <section className="card full">
-      <h2>▸ Dataset browser ${dataset.length?`(${dataset.length})`:''}</h2>
+  const metricCard=(label,val,suffix,foot)=>html`<div className="card stat">
+    <div className="s-label">${label}</div>
+    <div className="s-val" style=${{fontSize:'26px'}}>${val==null?'—':(+val).toFixed(3)}${suffix?html`<span style=${{fontSize:'13px',color:'var(--mut)',fontWeight:600}}> ${suffix}</span>`:''}</div>
+    <div className="s-foot">${foot}</div></div>`;
+
+  // ---- views ----
+  const views={
+    dashboard:html`<div>
+      <div className="hero">
+        <div className="h-txt">
+          <h1>Welcome to Auto-QChem+ 👋</h1>
+          <p>An engine-agnostic DFT + MLIP platform. Draw a molecule, submit it to the cluster (xTB · ORCA · Gaussian · CREST · MLIP), and browse the descriptors it extracts.</p>
+          <button style=${{width:'auto'}} onClick=${()=>document.getElementById('smiles-input').focus()}>New calculation</button>
+        </div>
+        <div className="glyph">${I.atom}</div>
+      </div>
+      <div className="stats">
+        <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span>
+          <span className="s-ico" style=${{background:'var(--acc-soft)'}}>${statIco.mol}</span></div>
+          <div className="s-val">${dataset.length.toLocaleString()}</div><div className="s-foot">in the dataset</div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#5983BC"/></div></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
+          <span className="s-ico" style=${{background:'var(--gray-soft)'}}>${statIco.calc}</span></div>
+          <div className="s-val">${calcs.length.toLocaleString()}</div><div className="s-foot">submitted this session</div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#A8A8A8"/></div></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Completed</span>
+          <span className="s-ico" style=${{background:'var(--purple-soft)'}}>${statIco.done}</span></div>
+          <div className="s-val">${nDone.toLocaleString()}</div><div className="s-foot">finished with descriptors</div>
+          <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#8C8DB7"/></div></div>
+      </div>
+      <div className="grid2">
+        <section className="card">
+          <div className="card-h"><h2>New calculation</h2></div>
+          <label>SMILES</label><input id="smiles-input" value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
+          <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
+          <button onClick=${addMol}>Add / draw molecule</button>
+          <div className="struct">${mol?html`<img src=${`/molecules/${mol.inchikey}/svg?t=${Date.now()}`}/>`:html`<span className="mut">structure preview</span>`}</div>
+          ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
+          <div className="row" style=${{marginTop:'6px'}}>
+            <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
+            <div style=${{display:'flex',alignItems:'flex-end'}}><button onClick=${submit}>Submit → cluster</button></div>
+          </div>
+        </section>
+        <div>${calcCard}${detailCard}</div>
+      </div>
+    </div>`,
+
+    dataset:html`<div><section className="card">
+      <div className="card-h"><h2>Dataset browser</h2>${dataset.length?html`<span className="ct">${dataset.length}</span>`:''}</div>
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
-      <div className="grid">${dataset.length?dataset.map(m=>html`<div key=${m.inchikey} className="molcard" onClick=${()=>drawMol(m)}>
+      ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Search “${q}” — ${shown.length} of ${dataset.length} match.</div>`:''}
+      ${shown.length>60&&html`<div className="hint">Showing 60 of ${shown.length} molecules — analytics & export use all ${dataset.length}.</div>`}
+      <div className="grid">${shown.length?shown.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard"
+        onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
         <div className="thumb"><img src=${`/molecules/${m.inchikey}/svg?t=${Date.now()}`}/></div>
-        <div className="mono" style=${{fontSize:'12px',marginTop:'7px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
-        <div style=${{marginTop:'4px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
-      </div>`):html`<div className="empty">No molecules — add some above.</div>`}</div>
-      <div style=${{marginTop:'16px',borderTop:'1px solid var(--line)',paddingTop:'14px'}}>
-        <div className="mut" style=${{marginBottom:'6px'}}>Export descriptor matrix</div>
+        <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
+        <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
+      </div>`):html`<div className="empty">No molecules — add some from the dashboard.</div>`}</div>
+      <div className="divide">
+        <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptor matrix</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><a className="dl" href=${exportUrl()} download>⬇ Download CSV</a></div>
         </div>
       </div>
-      <div style=${{marginTop:'16px',borderTop:'1px solid var(--line)',paddingTop:'14px'}}>
-        <div style=${{display:'flex',alignItems:'center',gap:'12px'}}><div className="mut">Feature analytics ("the +")</div>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'7px 12px'}} onClick=${analyze}>Analyze dataset</button></div>
-        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'10px'}}>analyzing…</div>`:
+      <div className="divide">
+        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${analyze}>Analyze dataset</button></div>
+        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>analyzing…</div>`:
           analytics&&analytics.note?html`<div className="empty">${analytics.note}</div>`:
-          analytics&&html`<div style=${{marginTop:'10px'}}>
+          analytics&&html`<div style=${{marginTop:'12px'}}>
             <div className="mono" style=${{fontSize:'13px'}}>${analytics.n_molecules} molecules × ${analytics.n_features} features ·
               pruned to <span className="energy">${analytics.pruned.kept.length}</span> (dropped ${analytics.pruned.dropped.length}) ·
-              ${analytics.near_constant.length} near-constant · ${analytics.clusters.method}</div>
-            <div style=${{display:'flex',gap:'24px',flexWrap:'wrap',marginTop:'10px'}}>
+              ${analytics.near_constant.length} near-constant · <span className="energy">${analytics.clusters.n_clusters}</span> clusters
+              via silhouette${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''} · ${(analytics.clusters.embedding||'').toUpperCase()}</div>
+            <div style=${{display:'flex',gap:'28px',flexWrap:'wrap',marginTop:'12px'}}>
               <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/>
-              <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}/>
+              <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}
+                mols=${analytics.molecules} embedding=${analytics.clusters.embedding}/>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Cluster-count selection</div>
+                <${Silhouette} curve=${analytics.clusters.silhouette_curve} chosen=${analytics.clusters.n_clusters}/></div>
+            </div>
+            <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:'18px',marginTop:'16px',borderTop:'1px dashed var(--line)',paddingTop:'14px'}}>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Feature pruning</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>kept <span className="energy">${analytics.pruned.kept.length}</span> · dropped ${analytics.pruned.dropped.length} (|r| > 0.95) · ${analytics.near_constant.length} near-constant</div>
+                ${analytics.pruned.dropped.length?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>dropped: ${analytics.pruned.dropped.slice(0,12).join(', ')}${analytics.pruned.dropped.length>12?` +${analytics.pruned.dropped.length-12} more`:''}</div>`:''}</div>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Dimensionality reduction</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()} → 2D${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
+                <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>KMeans k = ${analytics.clusters.n_clusters}, chosen at the silhouette peak${analytics.clusters.silhouette!=null?` (score ${analytics.clusters.silhouette})`:''} over k = 2…${(analytics.clusters.silhouette_curve&&analytics.clusters.silhouette_curve.length)?analytics.clusters.silhouette_curve[analytics.clusters.silhouette_curve.length-1].k:'?'}</div></div>
             </div></div>`}
       </div>
-    </section>
-
-    <section className="card full">
-      <h2>▸ Predict property (with uncertainty)</h2>
-      <div className="row">
-        <div><label>HOMO–LUMO gap (eV)</label><input type="number" value=${gap} step="0.1" onInput=${e=>setGap(e.target.value)}/></div>
-        <div><label>Dipole (Debye)</label><input type="number" value=${dip} step="0.1" onInput=${e=>setDip(e.target.value)}/></div>
-        <div style=${{display:'flex',alignItems:'flex-end'}}><button className="sec" onClick=${predict}>Predict "reactivity"</button></div>
+      <div className="divide">
+        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
+          ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
+        ${mcs==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>finding maximum common substructure…</div>`:
+          mcs&&mcs.note?html`<div className="empty">${mcs.note}</div>`:
+          mcs&&html`<div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
+            <div style=${{flex:'0 0 auto'}}>
+              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
+              <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${mcs.smarts}</div>
+              <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${mcs.source==='mcs'?'MCS':'query'} · ${mcs.n_atoms} core atoms · matched <span className="energy">${mcs.n_matched}</span>/${mcs.n_molecules}</div>
+            </div>
+            <div style=${{flex:1,minWidth:'320px',overflow:'auto'}}>
+              ${(()=>{const names=[...new Set(mcs.positions.flatMap(p=>Object.keys(p.features)))];
+                return names.length?html`<table><thead><tr><th>core atom</th>${names.map(n=>html`<th key=${n}>${n}</th>`)}</tr></thead><tbody>
+                  ${mcs.positions.map(p=>html`<tr key=${p.position}><td className="mono">${p.element} <span className="mut">#${p.position}</span></td>
+                    ${names.map(n=>html`<td key=${n} className="mono">${p.features[n]?html`<span className="energy">${p.features[n].mean.toFixed(3)}</span> <span className="mut">±${p.features[n].std.toFixed(3)}</span>`:html`<span className="mut">—</span>`}</td>`)}</tr>`)}
+                </tbody></table><div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>mean ± std of each atomic descriptor at every core atom, across the ${mcs.n_matched} matched molecules</div>`
+                :html`<div className="empty">core found, but these molecules carry no atomic descriptors to aggregate</div>`;})()}
+            </div>
+          </div>`}
       </div>
-      ${pred&&html`<div className="mono" style=${{marginTop:'12px',fontSize:'15px'}}>${pred.err?('error: '+pred.err):
-        html`reactivity = <b style=${{color:'var(--acc)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(${pred.feature_source} v${pred.model_version})</span>`}</div>`}
-    </section>
-  </main>`;
+    </section>${detail&&detailCard}</div>`,
+
+    projects:html`<section className="card">
+      <div className="card-h"><h2>Projects / folders</h2>${projects.length?html`<span className="ct">${projects.length}</span>`:''}</div>
+      ${user?html`<div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>New project</label><input value=${pname} placeholder="project name" onInput=${e=>setPname(e.target.value)}/></div>
+          <div style=${{flex:'0 0 auto'}}><label>&nbsp;</label><label style=${{display:'flex',gap:'7px',alignItems:'center',color:'var(--mut)',fontSize:'13px',cursor:'pointer',margin:0}}>
+            <input type="checkbox" style=${{width:'auto'}} checked=${ppub} onChange=${e=>setPpub(e.target.checked)}/> public</label></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
+        </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
+      <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'236px',cursor:'default'}}>
+          <div style=${{fontWeight:700,fontSize:'15px'}}>${p.name}</div>
+          <div className="mut" style=${{fontSize:'12.5px',marginTop:'3px'}}>${p.owner}${p.owner===user?' (you)':''} · ${p.n_molecules} mol${p.n_molecules===1?'':'s'}</div>
+          <div style=${{marginTop:'8px',display:'flex',flexWrap:'wrap',gap:'5px'}}>
+            <span className="chip" style=${p.is_public?{background:'var(--acc-soft)',color:'var(--acc-l)'}:{}}>${p.is_public?'public':'private'}</span>
+            ${(p.shared_with||[]).length?html`<span className="chip">shared ×${p.shared_with.length}</span>`:''}</div>
+          ${user&&html`<div style=${{marginTop:'10px',display:'flex',gap:'7px'}}>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>addToProject(p.id)}>+ molecule</button>
+            ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
+          </div>`}
+        </div>`):html`<div className="empty">No projects yet.</div>`}</div>
+    </section>`,
+
+    predict:html`<div>
+      <section className="card">
+        <div className="card-h"><h2>Train a property model</h2>${mlCols.length?html`<span className="ct">${mlCols.length} descriptors</span>`:''}</div>
+        <div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Target property</label><select value=${mlTarget} onChange=${e=>setMlTarget(e.target.value)}>${mlCols.map(c=>html`<option key=${c}>${c}</option>`)}</select></div>
+          <div style=${{flex:'0 0 150px'}}><label>Split</label><select value=${mlSplit} onChange=${e=>setMlSplit(e.target.value)}><option value="scaffold">scaffold</option><option value="random">random</option></select></div>
+          <div style=${{flex:'0 0 120px'}}><label>Test fraction</label><input type="number" step="0.05" min="0.1" max="0.5" value=${mlTestFrac} onInput=${e=>setMlTestFrac(e.target.value)}/></div>
+          <div style=${{flex:'0 0 110px'}}><label>CV folds</label><input type="number" step="1" min="2" max="10" value=${mlCv} onInput=${e=>setMlCv(e.target.value)}/></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} disabled=${training} onClick=${trainModel}>${training?'Training…':'Train model'}</button></div>
+        </div>
+        <div className="hint">Learns the target descriptor from the other ${Math.max(0,mlCols.length-1)} features. A held-out <b>${mlSplit}</b> split scores generalization; <b>${mlCv}-fold</b> CV scores stability.</div>
+      </section>
+      ${trained&&html`
+        <section className="card">
+          <div className="card-h"><h2>Model performance · ${trained.target}</h2><span className="ct">v${trained.model_version}</span></div>
+          <div className="stats" style=${{gridTemplateColumns:'repeat(4,minmax(0,1fr))',marginBottom:'6px'}}>
+            ${metricCard('Test R²',trained.metrics.test.r2,'',trained.split.n_test+' held-out · '+trained.split.method)}
+            ${metricCard('Test RMSE',trained.metrics.test.rmse,'',trained.target+' units')}
+            ${metricCard('CV R²',trained.metrics.cv.r2,trained.metrics.cv.r2_std!=null?'±'+trained.metrics.cv.r2_std.toFixed(2):'',trained.metrics.cv.folds+'-fold out-of-fold')}
+            ${metricCard('CV RMSE',trained.metrics.cv.rmse,'',trained.n_molecules+' molecules')}
+          </div>
+          <div style=${{display:'flex',gap:'34px',flexWrap:'wrap',marginTop:'10px'}}>
+            <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Parity — predicted vs measured</div>
+              <${Parity} test=${trained.parity.test} cv=${trained.parity.cv} target=${trained.target}/>
+              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}><span style=${{color:'#5983BC'}}>●</span> held-out test&nbsp;&nbsp;<span style=${{color:'#8C8DB7'}}>●</span> CV out-of-fold · hover a point for its structure</div></div>
+            <div style=${{flex:1,minWidth:'340px'}}><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Feature importance</div>
+              <${Importance} items=${trained.importance}/></div>
+          </div>
+        </section>
+        <section className="card">
+          <div className="card-h"><h2>Predict a single molecule</h2><span className="ct">${trained.feature_names.length} features</span></div>
+          <div className="hint" style=${{marginTop:0,marginBottom:'12px'}}>Prefilled with dataset means — tweak any feature, then predict <b>${trained.target}</b> with uncertainty.</div>
+          <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(190px,1fr))',gap:'12px'}}>
+            ${trained.feature_names.map(f=>html`<div key=${f}><label style=${{margin:'0 0 5px'}}>${f}</label>
+              <input type="number" step="0.1" value=${pfeat[f]!=null?pfeat[f]:''} onInput=${e=>setPfeat(p=>({...p,[f]:parseFloat(e.target.value)}))}/></div>`)}
+          </div>
+          <button style=${{width:'auto'}} onClick=${predictOne}>Predict ${trained.target}</button>
+          ${pred&&html`<div className="mono" style=${{marginTop:'16px',fontSize:'16px'}}>${pred.err?('error: '+pred.err):
+            html`${trained.target} = <b style=${{color:'var(--acc-l)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(v${pred.model_version})</span>`}</div>`}
+        </section>`}
+    </div>`,
+  };
+
+  return html`<div className="app">
+    <aside className="sidebar">
+      <div className="brand"><div className="mark">A</div><div className="name">Auto-QChem+<small>DFT · MLIP platform</small></div></div>
+      ${NAV.map(g=>html`<div key=${g.group}>
+        <div className="navgroup">${g.group}</div>
+        ${g.items.map(it=>html`<div key=${it.id} className=${'navitem'+(view===it.id?' active':'')} onClick=${()=>go(it.id)}>
+          ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</div>`)}
+      </div>`)}
+      <div className="side-foot"><span className="on"><i></i>Hoffman2 online</span>
+        <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a></div></div>
+    </aside>
+    <div>
+      <div className="topbar">
+        <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
+        <div className="spacer"></div>
+        <span className="pill"><i></i>compute on <b>Hoffman2</b></span>
+        ${user?html`<span className="pill">signed in as <b>${user}</b></span>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
+            <div className="avatar">${user[0].toUpperCase()}</div>`
+          :html`<input style=${{width:'116px',padding:'8px 11px'}} placeholder="username" value=${uname} onInput=${e=>setUname(e.target.value)}/>
+            <input style=${{width:'116px',padding:'8px 11px'}} type="password" placeholder="password" value=${pw} onInput=${e=>setPw(e.target.value)}/>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('login')}>Login</button>
+            <button style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('register')}>Register</button>`}
+      </div>
+      <main className="content">
+        <h1 className="page-h">${PAGE[view][0]}</h1>
+        <p className="crumb">${PAGE[view][1]}</p>
+        ${views[view]}
+      </main>
+    </div>
+  </div>`;
 }
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
 </script>

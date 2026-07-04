@@ -15,3 +15,5 @@ __pycache__/
 mongo_profile.json
 aq_sample/
 .DS_Store
+.env.legacy
+.env.*

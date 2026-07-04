@@ -1,66 +1,79 @@
 # Auto-QChem+
 
 A ground-up modernization of [Auto-QChem](https://github.com/doyle-lab-ucla/auto-qchem)
-(Auto-QChem source paper: *React. Chem. Eng.*, vol. 7, issue 6, p. 1276 —
-[pubs.rsc.org/re/article/7/6/1276](https://pubs.rsc.org/re/article/7/6/1276);
-lead author A. Żurański per the repository metadata. Full citation details to be
-confirmed against the publisher record).
+(Żurański et al., *React. Chem. Eng.* **2022**, 7, 1276) — from a Gaussian-only,
+single-MongoDB, Dash-1.x descriptor factory into an **engine-agnostic DFT + MLIP
+platform** with a modern web app.
 
-Goals: scale to ~1M molecules, DFT-ground-truth with a benchmarkable MLIP-primary
-track, learned representations + a full property-prediction model, hybrid compute
-(HPC / local / GPU / cloud), and a public open-access API + web app.
+**Goals (all now implemented as a tested vertical slice):** scale toward ~1M
+molecules, DFT ground-truth with a benchmarkable **MLIP-primary** track, built-in
+feature analytics + a property-prediction model with uncertainty, hybrid compute
+(HPC / local / GPU), and a public, API-first web app.
 
-The design rationale lives in [`docs/`](docs/).
+The design rationale lives in [`docs/modernization/`](docs/modernization/).
 
-## We are starting from the database layer
+---
 
-Per project decision, the **most fundamental change is where the data lives** — that
-comes before any compute, UI, or analytics work. This repo currently contains that
-foundation only.
+## What's built
 
-### Decision record: the storage fork
-
-**Chosen (default): tiered Postgres + S3.**
-
-| | Postgres + S3 *(chosen)* | Managed document DB *(fallback)* |
+| Layer | Module | Highlights |
 |---|---|---|
-| Hot/queryable | Postgres (RDS) w/ RDKit cartridge | MongoDB Atlas / DocumentDB |
-| Blobs (logs, .xyz) | S3, content-addressed | S3, content-addressed |
-| Joins for feature matrices / property-model training | native, fast | app-side, slower |
-| Provenance & method versioning | first-class relational | JSON convention |
-| Migration risk | schema change, but stageable | lower (API-compatible-ish) |
+| **Storage** | `db/schema`, `persistence/` | Versioned-`method` Postgres schema; SQLAlchemy store (SQLite dev → Postgres prod) + content-addressed blobs (FS → S3) |
+| **Compute** | `execute/` | One `Executor` interface (`submit`→`poll`→`result`); **Local**, **SGE** (UCLA Hoffman2, validated live), durable job state, failure-taxonomy restarts |
+| **Engines** | `engines/` | Strategy plug-ins: **xTB, ORCA, Gaussian, CREST** (all validated live on Hoffman2) + **MLIP** (UMA / eSEN / MACE via an isolated venv) |
+| **Featurization** | `featurize/` | Engine-agnostic **cclib** descriptor extraction + **morféus** geometric descriptors (Sterimol, %V_bur) |
+| **Benchmark** | `benchmark/` | DFT-vs-MLIP parity harness (geometry / energy / descriptor agreement + a promotion gate) |
+| **Property model** | `model/` | Scaffold-split training, **uncertainty** (bootstrap ensemble), versioned registry, DFT-vs-MLIP downstream test |
+| **Analytics** | `analytics/` | Correlation, pruning, mutual-info importance, molecule clustering + 2D diversity embedding |
+| **API + Web** | `api/` | **FastAPI** + a **React + Mol\*** SPA: submit/monitor calcs, 2D/3D structures, descriptor tables + CSV export, dataset browser, feature-analytics views, property prediction, **auth + projects/folders** |
+| **Ops** | `pyproject.toml`, `Dockerfile`, `.github/`, `deploy/` | pip-installable, CI, container + HuggingFace-Space deploy path |
 
-Rationale: the workload is analytical (assemble feature matrices across tags, join
-descriptors to a *versioned* method, build training sets for the property model), which
-relational + columnar export serves better than document scans. **This is a reversible
-default** — the schema is documented so it can be re-pointed at a managed document DB if
-you'd rather. Say the word and I'll produce the Atlas/DocumentDB variant instead.
+**~130 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
+runs were validated separately and documented).
 
-### Why the current setup doesn't scale as-is
-- Single MongoDB on an EC2 volume → single point of failure for a public service.
-- Gaussian logs routinely exceed Mongo's **16 MB per-document limit**; the legacy
-  `db_upload_conformation` catches `DocumentTooLarge` and only warns — so **some logs
-  are silently not stored today**. Blob-offload to S3 fixes this on day one.
-- DB **write credentials are committed in the public repo** (`config.yml`,
-  `helper_classes.py`). Rotate before going public; see schema roles.
+---
 
-## Layout
-```
-db/schema/       001_core_schema.sql      target Postgres schema (versioned `method` at its core)
-                 002_benchmark_views.sql  DFT-vs-MLIP benchmark joins
-db/profiling/    profile_mongo.py         read-only profiler (live or mongodump) -> mongo_profile.json
-db/migrations/   migrate_mongo_to_postgres.py   staged Mongo->PG+S3 migration (dry-run default)
-docs/            design reports + architecture diagram
-src/autoqchem_plus/   (empty for now — engines/executors/featurizer land after the DB)
+## Quick start
+
+```bash
+pip install -e ".[web,geom,db,export,test]"     # core + FastAPI + morféus + persistence
+pytest -q                                        # ~130 tests
+
+# self-contained demo (no cluster) — web UI on http://127.0.0.1:8000
+AQP_DEMO_OFFLINE=1 python -m uvicorn autoqchem_plus.api.demo:app --port 8000
 ```
 
-## Next steps (blocked on inputs)
-1. **Schema sample** — run `db/profiling/profile_mongo.py` against a read-only connection
-   or a `mongodump` of ~100 molecules, commit the resulting `mongo_profile.json`. The
-   fields marked `# VERIFY` in the migration script get confirmed against it.
-2. Confirm the storage fork (Postgres+S3 vs managed Mongo).
-3. Then: finalize DDL → run migration Phase A (blob offload) → Phase B (backfill).
+The demo has three modes (see `.claude/launch.json`):
+- **`aqp-demo`** — real compute on Hoffman2 (needs SSH + the MLIP venv; see below)
+- **`aqp-demo-offline`** — self-contained, seeds 20 molecules with RDKit descriptors
+- **`aqp-demo-legacy`** — imports a tag from the legacy autoqchem.org Mongo (read-only)
 
-> **Status:** schema DDL validates (syntax-checked with sqlglot); migration + profiler
-> are runnable skeletons. Field mappings are inferred from `db_functions.py` and await a
-> real schema sample. Nothing here has been run against a live database.
+### Real QM/MLIP compute
+- **DFT / semiempirical** (xTB, ORCA, Gaussian, CREST) run on a SLURM/**SGE** cluster
+  via `SGEExecutor` over SSH. Validated on Hoffman2; per-engine setup notes live in
+  `engines/README.md` (ORCA full-path, Gaussian `GAUSS_EXEDIR`, CREST personal build).
+- **MLIP** (UMA / eSEN / MACE) run locally/GPU. fairchem needs numpy≥2 which conflicts
+  with the base env, so they run in a **dedicated venv** the engine invokes as a
+  subprocess — see `engines/README.md`:
+  ```bash
+  python -m venv ~/mlipenv && ~/mlipenv/bin/pip install fairchem-core mace-torch ase
+  export AQP_MLIP_PYTHON=~/mlipenv/bin/python  AQP_NNP_DIR=/path/to/checkpoints
+  ```
+
+### Legacy dataset import (read-only)
+`persistence/LegacyMongoImporter` reads the live autoqchem.org Mongo (58k molecules,
+131 tags) and loads a tag into the app so the real corpus is browsable in the new UI.
+Credentials go in a **gitignored** `.env.legacy`; the importer never writes to Mongo.
+
+---
+
+## Security note
+The legacy MongoDB write credentials are still public in the upstream repo. They are
+**not** committed here (moved to env vars), the DB's security group is locked to a
+single IP, and the plan is **retire-don't-rotate**: stand up the new stack with fresh
+secrets and decommission the old Mongo at cutover. See
+[`docs/modernization/autoqchem_plus_architecture.md`](docs/modernization/autoqchem_plus_architecture.md) §1.
+
+## Deploy
+`Dockerfile` builds the app running the offline demo on :7860 (a public HuggingFace
+Docker Space works out of the box). See [`deploy/DEPLOY.md`](deploy/DEPLOY.md).

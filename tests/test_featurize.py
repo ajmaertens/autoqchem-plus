@@ -156,6 +156,79 @@ def test_to_rows_shape_matches_db_columns():
         assert set(row) == {"name", "scope", "atom_index", "atom_label", "value"}
 
 
+def test_descriptors_electronic_spectroscopic_thermo():
+    """4b: NBO/CHelpG/Hirshfeld charges, thermochemistry, vibrational, NMR shielding."""
+    from cclib.parser.data import ccData
+
+    data = ccData({
+        "scfenergies": np.array([-100.5]),
+        "moenergies": [np.array([-10.0, -8.0, -5.0, 1.0])],
+        "homos": np.array([1]),
+        "atomnos": np.array([6, 1, 1, 1, 1]),
+        "charge": 0, "mult": 1,
+        "moments": [np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.5])],
+        "atomcharges": {
+            "mulliken": np.array([-0.4, 0.1, 0.1, 0.1, 0.1]),
+            "natural": np.array([-0.8, 0.2, 0.2, 0.2, 0.2]),
+            "chelpg": np.array([-0.5, 0.125, 0.125, 0.125, 0.125]),
+            "hirshfeld": np.array([-0.2, 0.05, 0.05, 0.05, 0.05]),
+        },
+        "polarizabilities": [np.diag([10.0, 12.0, 14.0])],       # isotropic = 12
+        "zpve": 0.05, "enthalpy": -100.4, "freeenergy": -100.45, "entropy": 1e-4,
+        "vibfreqs": np.array([-15.0, 1200.0, 3000.0]),           # one imaginary mode
+        "etenergies": np.array([40000.0, 55000.0]),              # TD-DFT, cm^-1
+        "etoscs": np.array([0.02, 0.5]),
+        "nmrtensors": {0: {"total": np.diag([100.0, 110.0, 120.0])},   # iso 110
+                       1: {"total": np.diag([30.0, 31.0, 32.0])}},      # iso 31
+        "metadata": {"package": "Gaussian"},
+    })
+    res = descriptors_from_ccdata(data)
+    g = {d.name: d.value for d in res.global_descriptors()}
+    assert g["polarizability"] == pytest.approx(12.0)
+    assert g["zero_point_energy"] == pytest.approx(0.05)
+    assert g["enthalpy"] == pytest.approx(-100.4)
+    assert g["free_energy"] == pytest.approx(-100.45)
+    assert g["entropy"] == pytest.approx(1e-4)
+    assert g["n_imaginary_freq"] == 1.0
+    assert g["lowest_frequency"] == pytest.approx(-15.0)
+    assert g["highest_frequency"] == pytest.approx(3000.0)
+    assert g["first_excitation_energy"] == pytest.approx(40000.0 / 8065.544)
+    assert g["first_oscillator_strength"] == pytest.approx(0.02)
+
+    names = {d.name for d in res.atomic_descriptors()}
+    assert {"mulliken_charge", "npa_charge", "chelpg_charge",
+            "hirshfeld_charge", "nmr_shielding"} <= names
+    nmr = {d.atom_index: d.value for d in res.atomic_descriptors() if d.name == "nmr_shielding"}
+    assert nmr[0] == pytest.approx(110.0) and nmr[1] == pytest.approx(31.0)
+    units = {d.name: d.units for d in res.descriptors}
+    assert units["enthalpy"] == "Hartree" and units["nmr_shielding"] == "ppm"
+
+
+def test_gaussian_log_chelpg_nmr_fallback():
+    """CHelpG + GIAO NMR recovered by regex when cclib drops them (chained logs)."""
+    from autoqchem_plus.featurize.gaussian_log import (
+        parse_chelpg_charges, parse_nmr_isotropic)
+    text = (
+        " Charges from ESP fit, RMS=   0.00236 RRMS=   0.15394:\n"
+        " ESP charges:\n"
+        "               1\n"
+        "     1  C    0.184304\n"
+        "     2  O   -0.599836\n"
+        "     3  H    0.053873\n"
+        " Sum of ESP charges =   0.00000\n"
+        " SCF GIAO Magnetic shielding tensor (ppm):\n"
+        "      1  C    Isotropic =   136.1719   Anisotropy =    75.6375\n"
+        "      2  O    Isotropic =   324.9696   Anisotropy =   104.2734\n"
+        "      3  H    Isotropic =    28.3246   Anisotropy =     7.3584\n"
+    )
+    chelpg = parse_chelpg_charges(text)
+    assert chelpg[0] == ("C", pytest.approx(0.184304))
+    assert chelpg[1][1] == pytest.approx(-0.599836)
+    nmr = parse_nmr_isotropic(text)
+    assert nmr[0] == ("C", pytest.approx(136.1719))
+    assert nmr[2][1] == pytest.approx(28.3246)
+
+
 # --- geometric descriptors via morféus (Phase pre-D) ---
 
 def test_geometric_descriptors_vbur():
@@ -173,7 +246,29 @@ def test_geometric_descriptors_vbur():
     s = sterimol(sym, coord, 0, 1)
     assert set(s) == {"sterimol_L", "sterimol_B1", "sterimol_B5"}
     assert s["sterimol_L"] > 0
-    assert geometric_descriptors(sym, coord) == bv
+    # geometric_descriptors now bundles %V_bur + molecular SASA (area/volume/sphericity)
+    gd = geometric_descriptors(sym, coord)
+    names = {d.name for d in gd}
+    assert sum(1 for d in gd if d.name == "percent_buried_volume") == 5
+    assert {"sasa_area", "sasa_volume", "sasa_sphericity"} <= names
+    sph = next(d.value for d in gd if d.name == "sasa_sphericity")
+    assert 0.0 < sph <= 1.05   # methane is near-spherical
+
+
+def test_internal_coordinates_and_measure():
+    import numpy as np
+    import pytest as _pytest
+    from autoqchem_plus.featurize.geometry import (
+        bond_angle, bond_distance, dihedral, measure)
+    coords = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]], dtype=float)
+    assert abs(bond_distance(coords, 0, 1) - 1.0) < 1e-9
+    assert abs(bond_angle(coords, 0, 1, 2) - 90.0) < 1e-6
+    assert abs(abs(dihedral(coords, 0, 1, 2, 3)) - 90.0) < 1e-6
+    syms = ["C", "C", "C", "C"]
+    assert measure(syms, coords, "distance", [0, 1])["value"] == pytest.approx(1.0)
+    assert measure(syms, coords, "angle", [0, 1, 2])["value"] == pytest.approx(90.0)
+    with _pytest.raises(ValueError):
+        measure(syms, coords, "nonsense", [0])
 
 
 def test_extractor_includes_geometry_when_available():

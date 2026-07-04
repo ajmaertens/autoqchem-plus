@@ -7,6 +7,8 @@
 Requires the 'db' extra: pip install "autoqchem-plus[db]".
 """
 from .blobs import FilesystemBlobStore, S3BlobStore, sha256_hex
+from .legacy_mongo import LegacyMongoImporter
 from .store import SqlStore, method_hash
 
-__all__ = ["SqlStore", "method_hash", "FilesystemBlobStore", "S3BlobStore", "sha256_hex"]
+__all__ = ["SqlStore", "method_hash", "FilesystemBlobStore", "S3BlobStore", "sha256_hex",
+           "LegacyMongoImporter"]

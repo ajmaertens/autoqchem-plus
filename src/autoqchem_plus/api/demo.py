@@ -37,7 +37,8 @@ def build_demo_services() -> Services:
     engines = {
         "xtb": XTBEngine(),
         "orca": ORCAEngine(binary=orca_bin),
-        "gaussian": GaussianEngine(),          # PBE1PBE/6-31G(d) single point
+        # descriptor-rich DFT: Opt + Freq + NBO/CHelpG/Hirshfeld charges (roadmap 4b)
+        "gaussian": GaussianEngine(properties=True),
         "crest": CRESTEngine(binary=crest_bin),  # GFN2-xTB conformer search
     }
     services = Services(known_engines=("xtb", "orca", "gaussian", "crest"),
@@ -107,7 +108,70 @@ def build_offline_services() -> Services:
                         engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian(),
                                  "crest": OfflineCREST(), "mlip": MLIPEngine(model=mlip_model)})
     _register_toy_model(services)
+    if int(os.environ.get("AQP_DEMO_SEED", "20")):
+        _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))
     return services
+
+
+# 24 diverse molecules with tags -> a realistic dataset to inspect the UI + analytics
+_SEED = [
+    ("CCO", "alcohols"), ("CCCO", "alcohols"), ("CCCCO", "alcohols"), ("CC(C)O", "alcohols"),
+    ("CC(C)(C)O", "alcohols"), ("OCCO", "alcohols"),
+    ("c1ccccc1O", "phenols"), ("Cc1ccccc1O", "phenols"), ("Oc1ccc(Cl)cc1", "phenols"),
+    ("CC(=O)O", "acids"), ("CCC(=O)O", "acids"), ("OC(=O)c1ccccc1", "acids"),
+    ("CCN", "amines"), ("CCCN", "amines"), ("Nc1ccccc1", "amines"), ("CN(C)C", "amines"),
+    ("c1ccccc1", "aromatics"), ("Cc1ccccc1", "aromatics"), ("c1ccncc1", "aromatics"), ("c1ccc2ccccc2c1", "aromatics"),
+    ("CC(=O)C", "carbonyls"), ("CCC(=O)C", "carbonyls"),
+    ("COC", "ethers"), ("CCOCC", "ethers"),
+]
+
+
+def _seed_dataset(services: Services, n: int) -> None:
+    """Populate the demo with diverse molecules + varied, real RDKit descriptors
+    (global physchem + Gasteiger atomic charges) and 3D geometry -- so the dataset
+    browser, analytics, and 3D viewer show meaningful data with no cluster."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem, Descriptors, rdMolDescriptors
+
+    from ..engines import smiles_to_xyz
+    from ..engines.inputs import parse_xyz_conformers
+    from ..execute import JobRecord, JobSpec, JobStatus
+
+    def globals_of(m):
+        return {"mol_weight": Descriptors.MolWt(m), "logp": Descriptors.MolLogP(m),
+                "tpsa": rdMolDescriptors.CalcTPSA(m), "num_h_donors": Descriptors.NumHDonors(m),
+                "num_h_acceptors": Descriptors.NumHAcceptors(m),
+                "num_rot_bonds": Descriptors.NumRotatableBonds(m),
+                "fraction_csp3": Descriptors.FractionCSP3(m),
+                "aromatic_rings": rdMolDescriptors.CalcNumAromaticRings(m)}
+
+    for smi, tag in _SEED[:n]:
+        mol_row = services.add_molecule({"canonical_smiles": smi, "tags": [tag]})
+        ik = mol_row["inchikey"]
+        m = Chem.MolFromSmiles(smi)
+        AllChem.ComputeGasteigerCharges(m)
+        rows = [{"name": k, "scope": "global", "atom_index": None, "atom_label": None,
+                 "value": float(v), "units": ""} for k, v in globals_of(m).items()]
+        for a in m.GetAtoms():
+            q = a.GetDoubleProp("_GasteigerCharge")
+            if q == q:  # skip NaN
+                rows.append({"name": "gasteiger_charge", "scope": "atomic", "atom_index": a.GetIdx(),
+                             "atom_label": a.GetSymbol(), "value": float(q), "units": "e"})
+        services._counter += 1
+        cid = f"calc-{services._counter}"
+        spec = JobSpec(name=cid, command=["rdkit"],
+                       metadata={"inchikey": ik, "engine": "rdkit", "workflow": "descriptors"})
+        services._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = rows
+        services._energy[cid] = None
+        try:
+            import os as _os
+            import tempfile
+            xyz = _os.path.join(tempfile.mkdtemp(), "m.xyz")
+            smiles_to_xyz(smi, xyz)
+            services._conformers[cid] = parse_xyz_conformers(xyz)
+        except Exception:
+            services._conformers[cid] = []
 
 
 def _register_toy_model(services: Services) -> None:
@@ -120,4 +184,43 @@ def _register_toy_model(services: Services) -> None:
                             ModelRecord("reactivity:demo", 1, "reactivity", "dft", fnames, "demo"))
 
 
-app = create_app(build_offline_services() if os.environ.get("AQP_DEMO_OFFLINE") else build_demo_services())
+def _load_legacy_env() -> None:
+    """Load .env.legacy (project root, gitignored) into os.environ if present, so
+    credentials/tag don't depend on the launcher shell sourcing the file."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    path = os.path.join(root, ".env.legacy")
+    if not os.path.isfile(path):
+        return
+    for line in open(path):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+def build_legacy_services() -> Services:
+    """Import a tag from the legacy autoqchem.org Mongo (read-only) so the real
+    corpus is browsable in the new frontend. Env: AQP_LEGACY_TAG, AQP_LEGACY_LIMIT,
+    AUTOQCHEM_DB_USER/PASSWORD (or .env.legacy at the project root)."""
+    from ..persistence import LegacyMongoImporter
+
+    _load_legacy_env()
+    services = Services(known_engines=("xtb", "gaussian"))
+    _register_toy_model(services)
+    tag = os.environ.get("AQP_LEGACY_TAG")
+    if tag:
+        importer = LegacyMongoImporter()          # creds from env; read-only
+        importer.import_tag(services, tag, limit=int(os.environ.get("AQP_LEGACY_LIMIT", "30")))
+    return services
+
+
+def _select_services() -> Services:
+    mode = os.environ.get("AQP_DEMO_MODE")
+    if mode == "legacy":
+        return build_legacy_services()
+    if os.environ.get("AQP_DEMO_OFFLINE"):
+        return build_offline_services()
+    return build_demo_services()
+
+
+app = create_app(_select_services())

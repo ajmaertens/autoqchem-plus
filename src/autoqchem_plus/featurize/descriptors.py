@@ -29,11 +29,27 @@ DESCRIPTOR_UNITS = {
     "electronegativity": "eV",
     "hardness": "eV",
     "dipole": "Debye",
+    "polarizability": "a.u.",
     "mulliken_charge": "e",
     "lowdin_charge": "e",
     "hirshfeld_charge": "e",
     "cm5_charge": "e",
     "npa_charge": "e",
+    "chelpg_charge": "e",
+    "esp_charge": "e",
+    "nmr_shielding": "ppm",
+    # thermochemistry -- cclib reads Gaussian's summed values directly, in Hartree
+    "zero_point_energy": "Hartree",
+    "enthalpy": "Hartree",
+    "free_energy": "Hartree",
+    "entropy": "Hartree/K",
+    # vibrational
+    "lowest_frequency": "cm^-1",
+    "highest_frequency": "cm^-1",
+    "n_imaginary_freq": "",
+    # TD-DFT excited states
+    "first_excitation_energy": "eV",
+    "first_oscillator_strength": "",
 }
 
 

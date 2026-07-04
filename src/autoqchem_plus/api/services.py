@@ -22,6 +22,14 @@ class MoleculeNotFound(KeyError):
     pass
 
 
+class ProjectNotFound(KeyError):
+    pass
+
+
+class Forbidden(Exception):
+    pass
+
+
 class ModelNotFound(KeyError):
     pass
 
@@ -62,6 +70,11 @@ class Services:
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
+
+        from .auth import UserStore
+        self._users = UserStore()
+        self._projects: Dict[str, dict] = {}         # project id -> project
+        self._project_counter = 0
 
     # --- molecules (read open / write gated) ---
     def list_molecules(self) -> List[dict]:
@@ -112,10 +125,13 @@ class Services:
             if smarts is not None and not self._matches_smarts(m["canonical_smiles"], smarts):
                 continue
             calc_ids = self._calc_ids_for(ik)
+            # representative calc for the detail view: prefer one with descriptors
+            calc_id = next((c for c in calc_ids if self._descriptors.get(c)),
+                           calc_ids[0] if calc_ids else None)
             rows.append({
                 "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
                 "formula": m.get("formula"), "tags": m.get("tags", []),
-                "n_calcs": len(calc_ids),
+                "n_calcs": len(calc_ids), "calc_id": calc_id,
                 "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
             })
         return rows
@@ -208,6 +224,7 @@ class Services:
             self._energy[calc_id] = out.energy_h
             self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
             self._conformers[calc_id] = self._collect_conformers(out, out_dir)
+            self._descriptors[calc_id] += self._geometric_rows(self._conformers[calc_id])
             if self.store is not None:            # durable record of the finished calc
                 try:
                     self.store.record_calculation(
@@ -272,6 +289,35 @@ class Services:
                 if confs:
                     return confs
         return []
+
+    @staticmethod
+    def _geometric_rows(conformers: list) -> list:
+        """Auto geometric descriptors (morféus SASA / %V_bur / pyramidalization)
+        from the representative (first) conformer geometry, as descriptor rows."""
+        if not conformers:
+            return []
+        try:
+            from ..featurize.geometry import geometric_descriptors, xyz_to_symbols_coords
+            sym, coords = xyz_to_symbols_coords(conformers[0]["xyz"])
+            if len(sym) < 2:
+                return []
+            return [{**d.to_row(), "units": d.units} for d in geometric_descriptors(sym, coords)]
+        except Exception:
+            return []
+
+    def measure_geometry(self, calc_id: str, measurements: list, conformer: int = 0) -> list:
+        """Evaluate user-specified geometric measurements on a conformer geometry."""
+        from ..featurize.geometry import measure, xyz_to_symbols_coords
+
+        confs = self.get_conformers(calc_id)          # raises KeyError for unknown calc
+        if not confs:
+            raise ValueError("calculation has no geometry")
+        conf = confs[max(0, min(conformer, len(confs) - 1))]
+        sym, coords = xyz_to_symbols_coords(conf["xyz"])
+        out = []
+        for m in measurements:
+            out.append(measure(sym, coords, m["kind"], m.get("atoms", []), radius=m.get("radius")))
+        return out
 
     def get_conformers(self, calc_id: str) -> list:
         if self._jobs.get(calc_id) is None:
@@ -411,6 +457,81 @@ class Services:
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
 
+    def substructure_features(self, molecules: list, smarts: Optional[str] = None) -> dict:
+        """Common-substructure atomic features (roadmap: MCS core + Get_Properties).
+
+        Finds the dataset's maximum common substructure (or uses an explicit
+        ``smarts``), matches it onto every molecule, and aggregates each molecule's
+        atomic descriptors at the matched core atoms -> mean/std per core position."""
+        from collections import defaultdict
+
+        import numpy as np
+        from rdkit import Chem
+
+        from ..analytics.substructure import find_mcs
+
+        pairs = [(m, self._molecules[m["inchikey"]]["canonical_smiles"])
+                 for m in molecules if m["inchikey"] in self._molecules]
+        if len(pairs) < 2:
+            return {"note": "need >= 2 molecules to find a common substructure"}
+
+        if smarts:
+            query = Chem.MolFromSmarts(smarts)
+            if query is None:
+                raise ValueError(f"invalid SMARTS: {smarts}")
+            source = "user"
+        else:
+            smarts = find_mcs([s for _, s in pairs])
+            if not smarts:
+                return {"note": "no common substructure found across these molecules"}
+            query = Chem.MolFromSmarts(smarts)
+            source = "mcs"
+
+        n_pos = query.GetNumAtoms()
+        per_pos = [defaultdict(list) for _ in range(n_pos)]   # position -> name -> [values]
+        elem_ct = [defaultdict(int) for _ in range(n_pos)]
+        matched = 0
+        for m, smi in pairs:
+            rdmol = Chem.MolFromSmiles(smi)
+            if rdmol is None:
+                continue
+            match = rdmol.GetSubstructMatch(query)
+            if not match:
+                continue
+            matched += 1
+            by_atom: dict = defaultdict(dict)
+            for r in (self._descriptors.get(m.get("calc_id")) or []):
+                if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
+                    by_atom[r["atom_index"]][r["name"]] = r["value"]
+            for pos, atom_idx in enumerate(match):
+                elem_ct[pos][rdmol.GetAtomWithIdx(atom_idx).GetSymbol()] += 1
+                for name, val in by_atom.get(atom_idx, {}).items():
+                    per_pos[pos][name].append(val)
+
+        positions = []
+        for pos in range(n_pos):
+            element = max(elem_ct[pos], key=elem_ct[pos].get) if elem_ct[pos] else "?"
+            feats = {name: {"mean": round(float(np.mean(v)), 5),
+                            "std": round(float(np.std(v)), 5), "n": len(v)}
+                     for name, v in per_pos[pos].items() if v}
+            positions.append({"position": pos, "element": element, "features": feats})
+        return {"smarts": smarts, "source": source, "n_atoms": n_pos,
+                "n_molecules": len(pairs), "n_matched": matched, "positions": positions}
+
+    def substructure_svg(self, smarts: str) -> str:
+        """Render a SMARTS query as an SVG (for the common-substructure panel)."""
+        from rdkit import Chem
+        from rdkit.Chem.Draw import rdMolDraw2D
+
+        query = Chem.MolFromSmarts(smarts)
+        if query is None:
+            raise ValueError(f"invalid SMARTS: {smarts}")
+        d = rdMolDraw2D.MolDraw2DSVG(320, 200)
+        d.drawOptions().clearBackground = False
+        rdMolDraw2D.PrepareAndDrawMolecule(d, query)
+        d.FinishDrawing()
+        return d.GetDrawingText()
+
     def analyze_dataset(self, molecules: list, preset: str = "all",
                         aggregation: str = "mean", corr_threshold: float = 0.95) -> dict:
         """Feature analytics over the queried molecules' descriptor matrix."""
@@ -447,6 +568,74 @@ class Services:
             writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in ["molecule"] + columns})
         return buf.getvalue()
 
+    # --- users / auth ---
+    def register_user(self, username: str, password: str) -> str:
+        return self._users.register(username, password)   # -> token
+
+    def login_user(self, username: str, password: str) -> str:
+        return self._users.authenticate(username, password)
+
+    def user_for_token(self, token: Optional[str]) -> Optional[str]:
+        return self._users.user_for_token(token)
+
+    # --- projects / folders (owner + sharing + public) ---
+    def create_project(self, owner: str, name: str, is_public: bool = False) -> dict:
+        self._project_counter += 1
+        pid = f"proj-{self._project_counter}"
+        proj = {"id": pid, "name": name, "owner": owner, "is_public": bool(is_public),
+                "shared_with": set(), "molecules": set()}
+        self._projects[pid] = proj
+        return self._project_view(proj)
+
+    @staticmethod
+    def _can_access(proj: dict, user: Optional[str]) -> bool:
+        return proj["is_public"] or (user is not None and
+                                     (user == proj["owner"] or user in proj["shared_with"]))
+
+    @staticmethod
+    def _can_write(proj: dict, user: Optional[str]) -> bool:
+        return user is not None and (user == proj["owner"] or user in proj["shared_with"])
+
+    def _project_view(self, proj: dict) -> dict:
+        return {"id": proj["id"], "name": proj["name"], "owner": proj["owner"],
+                "is_public": proj["is_public"], "shared_with": sorted(proj["shared_with"]),
+                "molecules": sorted(proj["molecules"]), "n_molecules": len(proj["molecules"])}
+
+    def list_projects(self, user: Optional[str]) -> list:
+        return [self._project_view(p) for p in self._projects.values()
+                if self._can_access(p, user)]
+
+    def get_project(self, pid: str, user: Optional[str]) -> dict:
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)            # hide existence of inaccessible projects
+        view = self._project_view(proj)
+        view["molecule_details"] = [self._molecules[ik] for ik in proj["molecules"]
+                                    if ik in self._molecules]
+        return view
+
+    def share_project(self, pid: str, user: str, target_username: str) -> dict:
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)            # hide inaccessible projects
+        if user != proj["owner"]:
+            raise Forbidden("only the owner can share a project")
+        if not self._users.exists(target_username):
+            raise ValueError(f"unknown user {target_username!r}")
+        proj["shared_with"].add(target_username)
+        return self._project_view(proj)
+
+    def add_molecule_to_project(self, pid: str, user: str, inchikey: str) -> dict:
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)
+        if not self._can_write(proj, user):
+            raise Forbidden("no write access to this project")
+        if inchikey not in self._molecules:
+            raise MoleculeNotFound(inchikey)
+        proj["molecules"].add(inchikey)
+        return self._project_view(proj)
+
     # --- models / prediction ---
     def register_model(self, target: str, model: BootstrapEnsembleRegressor,
                        feature_names: List[str], record: ModelRecord) -> None:
@@ -463,3 +652,122 @@ class Services:
         x = [[features[n] for n in fitted.feature_names]]
         mean, std = fitted.model.predict(x)
         return float(mean[0]), float(std[0]), fitted.record
+
+    def list_models(self) -> list:
+        """Registered predictors: target, version, feature set, test metrics."""
+        out = []
+        for target, fitted in self._models.items():
+            out.append({"target": target, "version": fitted.record.version,
+                        "feature_source": fitted.record.feature_source,
+                        "n_features": len(fitted.feature_names),
+                        "feature_names": list(fitted.feature_names),
+                        "metrics": dict(fitted.record.metrics)})
+        return sorted(out, key=lambda m: m["target"])
+
+    def dataset_feature_columns(self, molecules: list, preset: str = "all",
+                                aggregation: str = "mean") -> list:
+        columns, _ = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
+        return columns
+
+    def train_dataset_model(self, molecules: list, *, target: str, preset: str = "all",
+                            aggregation: str = "mean", split: str = "scaffold",
+                            test_frac: float = 0.25, cv_folds: int = 5, alpha: float = 1.0,
+                            n_estimators: int = 25, seed: int = 0) -> dict:
+        """Train a property model on the dataset descriptor matrix.
+
+        The target is one descriptor column; the model learns it from the others.
+        Produces a scaffold/random held-out split, k-fold out-of-fold predictions,
+        parity points, feature importance, and registers the fitted model so the
+        single-point ``/predict`` uses this exact feature set."""
+        import numpy as np
+        from sklearn.model_selection import KFold
+
+        from ..model import BootstrapEnsembleRegressor
+        from ..model.evaluate import regression_metrics
+        from ..model.registry import ModelRecord
+        from ..model.split import scaffold_split
+        from ..model.train import dataset_hash
+
+        columns, rows = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
+        if target not in columns:
+            raise ValueError(f"target {target!r} is not a descriptor column in this dataset")
+        feat_cols = [c for c in columns if c != target]
+        if not feat_cols:
+            raise ValueError("need at least one feature column besides the target")
+        data = [r for r in rows if r.get(target) is not None]
+        if len(data) < 6:
+            raise ValueError("need >= 6 molecules with the target descriptor to train")
+
+        X = np.array([[r.get(c) for c in feat_cols] for r in data], dtype=float)
+        y = np.array([r.get(target) for r in data], dtype=float)
+        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
+        nan = np.isnan(X)
+        X[nan] = np.take(col_mean, np.where(nan)[1])
+        mols = [r["molecule"] for r in data]
+        smiles = [self._molecules.get(ik, {}).get("canonical_smiles", "C") for ik in mols]
+        n = len(data)
+
+        # held-out split (scaffold by default; fall back to random if scaffolds fail)
+        train_idx: list = []
+        test_idx: list = []
+        if split == "scaffold":
+            try:
+                tr, va, te = scaffold_split(smiles, frac_train=1 - test_frac,
+                                            frac_val=0.0, frac_test=test_frac)
+                train_idx, test_idx = sorted(tr + va), te
+            except Exception:
+                split = "random"
+        if split != "scaffold" or not test_idx:
+            split = "random"
+            rng = np.random.default_rng(seed)
+            perm = rng.permutation(n)
+            n_test = max(1, int(round(test_frac * n)))
+            test_idx = sorted(perm[:n_test].tolist())
+            train_idx = sorted(perm[n_test:].tolist())
+
+        model = BootstrapEnsembleRegressor(n_estimators=n_estimators, alpha=alpha, seed=seed)
+        model.fit(X[train_idx], y[train_idx])
+        test_metrics, test_parity = {}, []
+        if test_idx:
+            mean, _ = model.predict(X[test_idx])
+            test_metrics = regression_metrics(y[test_idx], mean)
+            test_parity = [{"molecule": mols[i], "y_true": float(y[i]), "y_pred": float(m)}
+                           for i, m in zip(test_idx, mean)]
+
+        # k-fold out-of-fold predictions for a CV parity plot
+        k = max(2, min(cv_folds, n))
+        oof = np.full(n, np.nan)
+        fold_r2 = []
+        for tr_i, va_i in KFold(n_splits=k, shuffle=True, random_state=seed).split(X):
+            m = BootstrapEnsembleRegressor(n_estimators=n_estimators, alpha=alpha, seed=seed)
+            m.fit(X[tr_i], y[tr_i])
+            oof[va_i] = m.predict(X[va_i], return_std=False)
+            fm = regression_metrics(y[va_i], oof[va_i])
+            if fm["r2"] is not None:
+                fold_r2.append(fm["r2"])
+        cv_metrics = regression_metrics(y, oof)
+        cv_metrics["r2_std"] = float(np.std(fold_r2)) if fold_r2 else None
+        cv_metrics["folds"] = k
+        cv_parity = [{"molecule": mols[i], "y_true": float(y[i]), "y_pred": float(oof[i])}
+                     for i in range(n)]
+
+        # feature importance = |mean standardized ridge coefficient| (0..1)
+        w = np.abs(model._weights.mean(axis=0))
+        wmax = float(w.max()) or 1.0
+        importance = [{"name": nm, "score": float(s / wmax)}
+                      for nm, s in sorted(zip(feat_cols, w), key=lambda t: t[1], reverse=True)]
+
+        version = self._registry.next_version(f"{target}:dataset")
+        record = ModelRecord(f"{target}:dataset", version, target, "dft", feat_cols,
+                             dataset_hash(X, y), split=split, metrics=test_metrics)
+        self.register_model(target, model, feat_cols, record)
+
+        return {
+            "target": target, "n_molecules": n, "n_features": len(feat_cols),
+            "feature_names": feat_cols,
+            "feature_means": {c: float(v) for c, v in zip(feat_cols, col_mean)},
+            "split": {"method": split, "n_train": len(train_idx), "n_test": len(test_idx)},
+            "metrics": {"test": test_metrics, "cv": cv_metrics},
+            "parity": {"test": test_parity, "cv": cv_parity},
+            "importance": importance, "model_version": version,
+        }

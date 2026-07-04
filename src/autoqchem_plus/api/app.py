@@ -19,17 +19,27 @@ from .. import __version__
 from .schemas import (
     CalculationIn,
     CalculationOut,
+    Credentials,
     DatasetMolecule,
+    GeometryMeasureIn,
     Health,
     MoleculeIn,
     MoleculeOut,
     PredictIn,
     PredictOut,
+    ProjectIn,
+    TrainIn,
+    ProjectMoleculeIn,
+    ProjectOut,
+    ShareIn,
+    TokenOut,
 )
 from .services import (
+    Forbidden,
     MissingFeatures,
     ModelNotFound,
     MoleculeNotFound,
+    ProjectNotFound,
     Services,
 )
 
@@ -70,9 +80,77 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def legacy():
         return _page("frontend.html")             # classic vanilla SPA
 
+    def current_user(authorization: Optional[str] = Header(default=None)) -> Optional[str]:
+        token = authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
+        return services.user_for_token(token)
+
+    def require_user(user: Optional[str] = Depends(current_user)) -> str:
+        if user is None:
+            raise HTTPException(status_code=401, detail="authentication required")
+        return user
+
     @app.get("/health", response_model=Health)
     def health():
         return Health(version=__version__, engines=list(services.known_engines))
+
+    # --- auth ---
+    @app.post("/auth/register", response_model=TokenOut)
+    def register(creds: Credentials):
+        try:
+            token = services.register_user(creds.username, creds.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return TokenOut(token=token, username=creds.username)
+
+    @app.post("/auth/login", response_model=TokenOut)
+    def login(creds: Credentials):
+        try:
+            token = services.login_user(creds.username, creds.password)
+        except ValueError:
+            raise HTTPException(status_code=401, detail="invalid username or password")
+        return TokenOut(token=token, username=creds.username)
+
+    @app.get("/auth/me")
+    def me(user: str = Depends(require_user)):
+        return {"username": user}
+
+    # --- projects / folders ---
+    @app.post("/projects", response_model=ProjectOut, status_code=201)
+    def create_project(proj: ProjectIn, user: str = Depends(require_user)):
+        return services.create_project(user, proj.name, proj.is_public)
+
+    @app.get("/projects", response_model=List[ProjectOut])
+    def list_projects(user: Optional[str] = Depends(current_user)):
+        return services.list_projects(user)
+
+    @app.get("/projects/{pid}")
+    def get_project(pid: str, user: Optional[str] = Depends(current_user)):
+        try:
+            return services.get_project(pid, user)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail=f"project {pid} not found")
+
+    @app.post("/projects/{pid}/share", response_model=ProjectOut)
+    def share_project(pid: str, body: ShareIn, user: str = Depends(require_user)):
+        try:
+            return services.share_project(pid, user, body.username)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail=f"project {pid} not found")
+        except Forbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/projects/{pid}/molecules", response_model=ProjectOut)
+    def add_project_molecule(pid: str, body: ProjectMoleculeIn, user: str = Depends(require_user)):
+        try:
+            return services.add_molecule_to_project(pid, user, body.inchikey)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail=f"project {pid} not found")
+        except Forbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except MoleculeNotFound:
+            raise HTTPException(status_code=404, detail=f"molecule {body.inchikey} not found")
 
     # --- molecules: read open ---
     @app.get("/molecules", response_model=List[MoleculeOut])
@@ -136,6 +214,32 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
         return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
                                         corr_threshold=corr_threshold)
+
+    @app.get("/analytics/substructure")
+    def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):
+        try:
+            mols = services.browse_molecules(tag=tag)
+            return services.substructure_features(mols, smarts=smarts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/substructure/svg", include_in_schema=False)
+    def substructure_svg(smarts: str):
+        try:
+            svg = services.substructure_svg(smarts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return Response(content=svg, media_type="image/svg+xml")
+
+    @app.get("/dataset/features")
+    def dataset_features(tag: Optional[str] = None, substructure: Optional[str] = None,
+                         smiles: Optional[str] = None, preset: str = "all",
+                         aggregation: str = "mean"):
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"columns": services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)}
 
     @app.get("/export/descriptors.csv", include_in_schema=False)
     def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
@@ -201,6 +305,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             ],
         }
 
+    @app.post("/calculations/{calc_id}/geometry")
+    def measure_geometry(calc_id: str, req: GeometryMeasureIn):
+        try:
+            results = services.measure_geometry(
+                calc_id, [m.model_dump() for m in req.measurements], conformer=req.conformer)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        except (ValueError, IndexError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"calculation": calc_id, "measurements": results}
+
     @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
     def get_descriptors_csv(calc_id: str):
         try:
@@ -210,7 +325,22 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return Response(content=csv_text, media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
 
-    # --- property prediction: read (inference) ---
+    # --- property prediction: train + inference ---
+    @app.get("/model/targets")
+    def model_targets():
+        return services.list_models()
+
+    @app.post("/model/train")
+    def train_model(req: TrainIn):
+        try:
+            mols = services.browse_molecules(tag=req.tag, substructure=req.substructure,
+                                             smiles=req.smiles)
+            return services.train_dataset_model(
+                mols, target=req.target, preset=req.preset, aggregation=req.aggregation,
+                split=req.split, test_frac=req.test_frac, cv_folds=req.cv_folds, alpha=req.alpha)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.post("/predict", response_model=PredictOut)
     def predict(req: PredictIn):
         try:
