@@ -125,7 +125,11 @@ def build_offline_services() -> Services:
                                  "gaussian": OfflineGaussian(), "crest": OfflineCREST(),
                                  "mlip": MLIPEngine(model=mlip_model)})
     _register_toy_model(services)
-    if int(os.environ.get("AQP_DEMO_SEED", "20")):
+    bundle = os.environ.get("AQP_DEMO_DATASET")
+    if bundle and os.path.isfile(bundle):        # precomputed standing dataset (rich descriptors)
+        from ..persistence.bundle import seed_services_from_bundle
+        seed_services_from_bundle(services, bundle)
+    elif int(os.environ.get("AQP_DEMO_SEED", "20")):
         _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))
     return services
 

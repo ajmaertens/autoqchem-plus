@@ -83,3 +83,28 @@ def test_legacy_importer_parsing_without_connection():
     assert atomic[0]["atom_label"] == "O"
     xyz = L.geometry_xyz(rep)
     assert xyz.startswith("3\n") and "O 0.000000" in xyz
+
+
+def test_seed_services_from_bundle():
+    from autoqchem_plus.api.services import Services
+    from autoqchem_plus.persistence.bundle import seed_services_from_data
+
+    services = Services(known_engines=("gaussian",))
+    data = {"molecules": [
+        {"canonical_smiles": "CCN", "tags": ["amines"], "engine": "gaussian", "energy_h": -135.1,
+         "descriptors": [{"name": "homo_energy", "scope": "global", "atom_index": None,
+                          "atom_label": None, "value": -6.2, "units": "eV"},
+                         {"name": "npa_charge", "scope": "atomic", "atom_index": 1,
+                          "atom_label": "N", "value": -0.8, "units": "e"}],
+         "conformers": [{"energy_h": -135.1, "xyz": "2\n\nC 0 0 0\nN 0 0 1.47\n"}]},
+        {"canonical_smiles": "CCCN", "tags": ["amines"], "engine": "gaussian",
+         "descriptors": [], "conformers": []},
+    ]}
+    n = seed_services_from_data(services, data)
+    assert n == 2
+    mols = services.browse_molecules(tag="amines")
+    assert len(mols) == 2
+    ccn = next(m for m in mols if m["canonical_smiles"] == "CCN")
+    assert ccn["n_calcs"] == 1 and ccn["calc_id"]
+    rows = services.get_descriptors(ccn["calc_id"])
+    assert any(r["name"] == "homo_energy" for r in rows)
