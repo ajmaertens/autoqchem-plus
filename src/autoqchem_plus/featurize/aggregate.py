@@ -36,3 +36,43 @@ def boltzmann_average(values: Sequence[float], weights: Sequence[float]) -> floa
     if len(values) != len(weights) or len(values) == 0:
         raise ValueError("values and weights must be the same non-zero length")
     return sum(v * w for v, w in zip(values, weights))
+
+
+def boltzmann_aggregate_descriptors(conformer_rows: "List[list]", energies_h: Sequence[float],
+                                    temperature_k: float = 298.15) -> list:
+    """Boltzmann-average per-conformer descriptor rows into one molecule-level set.
+
+    ``conformer_rows`` is a list (one per conformer) of descriptor-row dicts
+    ``{name, scope, atom_index, atom_label, value, units}``; ``energies_h`` are the
+    conformers' energies (Hartree) for the weights. Each distinct descriptor
+    (name + scope + atom_index) is averaged over the conformers that report it,
+    with the weights renormalized across those conformers."""
+    from collections import defaultdict
+
+    n = len(conformer_rows)
+    if n == 0:
+        return []
+    if len(energies_h) == n and n > 0:
+        weights = boltzmann_weights(energies_h, temperature_k)
+    else:
+        weights = [1.0 / n] * n                          # equal weight if energies missing
+
+    acc: dict = defaultdict(list)                        # key -> [(value, weight)]
+    meta: dict = {}
+    for ci, rows in enumerate(conformer_rows):
+        w = weights[ci]
+        for r in rows:
+            if r.get("value") is None:
+                continue
+            key = (r["name"], r["scope"], r.get("atom_index"))
+            acc[key].append((float(r["value"]), w))
+            meta[key] = r
+
+    out = []
+    for key, vw in acc.items():
+        total = sum(w for _, w in vw) or 1.0
+        value = sum(v * w for v, w in vw) / total        # renormalized over present conformers
+        m = meta[key]
+        out.append({"name": m["name"], "scope": m["scope"], "atom_index": m.get("atom_index"),
+                    "atom_label": m.get("atom_label"), "value": value, "units": m.get("units", "")})
+    return out
