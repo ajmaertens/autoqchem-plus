@@ -14,6 +14,12 @@
       "port": 8000
     },
     {
+      "name": "aqp-demo-amines",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["-c", "AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/amines20.json PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "port": 8000
+    },
+    {
       "name": "aqp-demo-legacy",
       "runtimeExecutable": "bash",
       "runtimeArgs": ["-c", "cd /Users/alexmaertens/Desktop/autoqchem-plus; set -a; [ -f .env.legacy ] && . .env.legacy; set +a; AQP_DEMO_MODE=legacy PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
