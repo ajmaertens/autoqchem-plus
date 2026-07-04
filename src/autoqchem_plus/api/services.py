@@ -783,10 +783,17 @@ class Services:
         if not feat_cols:
             raise ValueError("need at least one feature column")
 
-        X = np.array([[r.get(c) for c in feat_cols] for r in data], dtype=float)
-        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
-        nan = np.isnan(X)
-        X[nan] = np.take(col_mean, np.where(nan)[1])
+        # Prune features BEFORE fitting: drop missing/inf/zero-variance/redundant
+        # columns. Feeding all (often p >> n, correlated) descriptors makes the
+        # standardized ridge extrapolate wildly on out-of-fold points (nonsense R2).
+        from ..analytics import feature_diagnostics
+        Xraw = np.array([[r.get(c) for c in feat_cols] for r in data], dtype=float)
+        diag = feature_diagnostics(Xraw, feat_cols, corr_threshold=0.95)
+        feat_cols = diag["kept"]
+        X = diag["X_clean"]
+        if X.shape[1] == 0:
+            raise ValueError("no usable features after pruning (all constant/missing/correlated)")
+        col_mean = X.mean(axis=0)
         mols = [r["molecule"] for r in data]
         smiles = [self._molecules.get(ik, {}).get("canonical_smiles", "C") for ik in mols]
         n = len(data)
