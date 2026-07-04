@@ -3,8 +3,12 @@ import os
 
 import pytest
 
-from autoqchem_plus.execute import JobSpec, JobStatus
-from autoqchem_plus.execute.remote import SGEExecutor, SSHRemote
+from autoqchem_plus.execute import JobHandle, JobSpec, JobStatus
+from autoqchem_plus.execute.remote import (
+    SGEExecutor,
+    SlurmRemoteExecutor,
+    SSHRemote,
+)
 
 
 class StubRemote(SSHRemote):
@@ -111,3 +115,68 @@ def test_result_fetches_and_reads_exit_code(workdir, tmp_path):
     assert res.status is JobStatus.DONE and res.exit_code == 0
     assert res.stdout_path.endswith("engine_stdout.txt")
     assert remote.gets                                    # fetched the rundir
+
+
+# --- SlurmRemoteExecutor: same staged path, sbatch/squeue/sacct -------------
+
+def test_slurm_remote_submit_stages_and_parses_job_id(workdir):
+    remote = StubRemote([("sbatch", (0, "Submitted batch job 987654\n", ""))])
+    ex = SlurmRemoteExecutor(remote, "/scratch/maertens/aqp",
+                             module_map={"xtb": "xtb/6.4.1"}, partition="batch")
+    spec = JobSpec(name="xtb_sp", command=["xtb", os.path.join(workdir, "mol.xyz"), "--sp"],
+                   workdir=workdir, resources={"cores": 4}, metadata={"engine": "xtb"})
+
+    handle = ex.submit(spec)
+    assert handle.executor == "slurm" and handle.job_id == "987654"
+    assert remote.puts and remote.puts[0][0] == workdir
+    job_sh = open(os.path.join(workdir, "job.sh")).read()
+    inner = open(os.path.join(workdir, "run_inner.sh")).read()
+    assert "#SBATCH --time=" in job_sh and "#SBATCH --job-name=xtb_sp" in job_sh
+    assert "#SBATCH --ntasks=4" in job_sh and "#SBATCH --partition=batch" in job_sh
+    assert "bash -l" in job_sh
+    assert "module load xtb/6.4.1" in inner
+    assert "xtb mol.xyz --sp" in inner            # local path -> basename
+    assert "echo EXIT_CODE=$? > STATUS" in inner
+
+
+def test_slurm_remote_submit_requires_workdir():
+    ex = SlurmRemoteExecutor(StubRemote([]), "/scratch")
+    with pytest.raises(ValueError):
+        ex.submit(JobSpec(name="j", command=["xtb"], metadata={"engine": "xtb"}))
+
+
+def test_slurm_remote_poll_maps_states(workdir):
+    def make(squeue_out, status_file="", sacct_out=""):
+        rules = [("squeue -j", (0, squeue_out, "")),
+                 ("cat", (0, status_file, "")),
+                 ("sacct", (0, sacct_out, ""))]
+        remote = StubRemote([("sbatch", (0, "Submitted batch job 5\n", ""))] + rules)
+        ex = SlurmRemoteExecutor(remote, "/scratch", module_map={"xtb": "xtb/6.4.1"})
+        h = ex.submit(JobSpec(name="j", command=["xtb", os.path.join(workdir, "mol.xyz")],
+                              workdir=workdir, metadata={"engine": "xtb"}))
+        return ex, h
+
+    ex, h = make("RUNNING\n"); assert ex.poll(h) is JobStatus.RUNNING
+    ex, h = make("PENDING\n"); assert ex.poll(h) is JobStatus.SUBMITTED
+    ex, h = make("", "EXIT_CODE=0\n"); assert ex.poll(h) is JobStatus.DONE
+    ex, h = make("", "EXIT_CODE=1\n"); assert ex.poll(h) is JobStatus.FAILED
+    # gone from queue, STATUS not flushed, but sacct has the final verdict
+    ex, h = make("", "", "TIMEOUT\n"); assert ex.poll(h) is JobStatus.FAILED
+    ex, h = make("", "", ""); assert ex.poll(h) is JobStatus.SUBMITTED  # transient
+
+
+def test_slurm_remote_poll_many_one_squeue(workdir):
+    remote = StubRemote([
+        ("sbatch", (0, "Submitted batch job 5\n", "")),
+        ("squeue -h", (0, "5 RUNNING\n7 PENDING\n", "")),
+        ("cat", (0, "EXIT_CODE=0\n", "")),
+    ])
+    ex = SlurmRemoteExecutor(remote, "/scratch", module_map={"xtb": "xtb/6.4.1"})
+    h5 = ex.submit(JobSpec(name="a", command=["xtb", os.path.join(workdir, "mol.xyz")],
+                           workdir=workdir, metadata={"engine": "xtb"}))
+    # a job that has left the queue -> resolved from its STATUS sentinel
+    ex._rundirs["9"] = "/scratch/gone"
+    h9 = JobHandle(executor="slurm", job_id="9")
+    states = ex.poll_many([h5, h9])
+    assert states[h5] is JobStatus.RUNNING
+    assert states[h9] is JobStatus.DONE

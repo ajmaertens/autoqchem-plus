@@ -72,8 +72,8 @@ Replace the laptop-SSH + local-pickle model with an **executor interface** the r
 
 ```
 Executor (abstract): submit(job) → handle ; poll(handle) → status ; fetch(handle) → results
-  ├─ SlurmExecutor        Hoffman2 (UCLA) and any user SLURM cluster
-  ├─ SGEExecutor          legacy, kept for compatibility
+  ├─ SGEExecutor          Hoffman2 (UCLA, SGE/UGE) — live-validated over SSH
+  ├─ SlurmRemoteExecutor  any user SLURM cluster (stage → sbatch → squeue/sacct → fetch)
   ├─ LocalExecutor        run here / on a workstation (great for MLIP, no scheduler needed)
   ├─ GPUExecutor          MLIP inference/opt on a GPU box or endpoint
   └─ AWSBatchExecutor     burst DFT/MLIP to cloud when no HPC is available
@@ -143,15 +143,17 @@ DB (feature store) → training pipeline → model registry (versioned) → host
 > cluster (Hoffman2), real MLIP (UMA/eSEN/MACE), and a read-only legacy-Mongo import
 > were validated end-to-end.
 >
-> **Next (parity + production), in priority order:**
-> 1. **Conformer ensembles** — generate multiple conformers (RDKit/CREST), run QM
->    per conformer, and Boltzmann-average the descriptors (the one core auto-qchem
->    behaviour still missing; aggregation code exists, the wiring does not).
-> 2. **Persist the running app on Postgres by default** (today it's in-memory with an
->    optional durable mirror) — the prerequisite for the "scale to 1M" goal + multi-user.
-> 3. **Finish the SlurmExecutor** job-I/O staging (currently a stub; only SGE is live)
->    so non-SGE clusters work.
-> 4. **Public deploy** (HuggingFace Space / Docker) + HF dataset/model hosting.
+> **Done since:**
+> 1. ✅ **Conformer ensembles** — RDKit conformers, QM per conformer, Boltzmann-averaged descriptors.
+> 2. ✅ **Persist the running app by default** (SQLite dev / Postgres prod) — hydrates its full
+>    working set from the store on boot; the prerequisite for the "scale to 1M" goal + multi-user.
+> 3. ✅ **Production SlurmExecutor** — `remote.SlurmRemoteExecutor` stages the workdir, `sbatch`-submits,
+>    polls `squeue`/`sacct`, and fetches results over the hardened SSH transport (SGE + SLURM both live).
+> 4. ✅ **Public deploy** — hardened `Dockerfile` (non-root, writable data dir, healthcheck) for an HF
+>    Docker Space (offline demo) + `docker-compose.yml` for the full app on durable Postgres.
+>
+> **Next:** HF **dataset/model hosting** (publish the descriptor corpus + a hosted predictor) once a
+> real dataset is assembled — the one remaining production item.
 >
 > **Explicitly out of scope:** transition-state and multi-molecule/reaction workflows.
 > **Optional / at-scale:** GPU/AWS-Batch executors, learned embeddings, NMR J-couplings.
@@ -161,7 +163,7 @@ DB (feature store) → training pipeline → model registry (versioned) → host
 ## 8. What I can prototype next (pick one)
 
 - **Postgres schema DDL + migration script** from the inferred Mongo schema (better if you share a `mongodump` sample).
-- **Executor interface** scaffold with a working `LocalExecutor` + `SlurmExecutor` stub.
+- **Executor interface** with working `LocalExecutor`, `SGEExecutor`, and `SlurmRemoteExecutor` backends.
 - **DFT-vs-MLIP benchmark harness** skeleton (given a handful of molecules, run xTB/an MLIP locally and compare to stored DFT).
 - **Feature-analytics module** run against a real exported descriptor `.xlsx` from your current app.
 - **FastAPI + React** skeleton exposing query/submit/predict endpoints.
