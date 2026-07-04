@@ -120,60 +120,86 @@ def hierarchical_dendrogram(Xs: np.ndarray, max_leaves: int = 60) -> Optional[di
 
 
 def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None,
-                      n_neighbors: Optional[int] = None) -> dict:
-    """2D embedding + cluster labels for the diversity scatter.
+                      n_neighbors: Optional[int] = None, dim_range=(2, 10)) -> dict:
+    """Cluster molecules **on a UMAP embedding** and return a 2D diversity scatter.
 
-    Standardizes features, embeds to 2D with **UMAP** (``n_neighbors`` defaults to
-    ~sqrt(n_features) per the doyle-lab workflow; override to explore 2/5/8/10…),
-    falling back to PCA(2) when UMAP is absent, then clusters with **KMeans whose k
-    is chosen by silhouette** (``n_clusters`` overrides). Also returns per-cluster
-    **medoids** (representative molecules) and a Ward **dendrogram**.
+    Standardizes features, then embeds with UMAP at each dimensionality in
+    ``dim_range`` (2..10 by default). For every embedding it clusters with KMeans
+    (k chosen by silhouette, unless ``n_clusters`` is given) and keeps the
+    **(dimension, k) pair with the best silhouette** -- clustering in a low-D UMAP
+    space avoids the curse of dimensionality that makes raw-feature clustering
+    weak. Labels come from that winning embedding; the scatter is always the 2D
+    UMAP so colours match the layout. ``n_neighbors`` defaults to ~min(15, n-1)
+    (sample-based, the standard UMAP heuristic). Falls back to PCA(2) w/o UMAP.
+    Also returns per-cluster medoids and a Ward dendrogram.
     """
+    from sklearn.cluster import KMeans
+    from sklearn.metrics import silhouette_score
+    from sklearn.preprocessing import StandardScaler
+
     n = X.shape[0]
     if n < 2:
         return {"coords": X[:, :2].tolist() if X.shape[1] >= 2 else [[0.0, 0.0]] * n,
                 "labels": [0] * n, "method": "trivial", "n_clusters": min(n, 1),
-                "silhouette": None, "embedding": "none"}
-
-    from sklearn.preprocessing import StandardScaler
+                "silhouette": None, "embedding": "none", "embedding_dims": 2,
+                "dim_sweep": [], "silhouette_curve": [], "n_neighbors": None,
+                "explained_variance": None, "medoids": {}, "dendrogram": None}
 
     Xs = StandardScaler().fit_transform(X)
     explained_variance = None
+    embeds: dict = {}
     try:
         import umap  # type: ignore
 
-        nn = n_neighbors or int(max(2, min(np.sqrt(max(Xs.shape[1], 1)), n - 1)))
-        nn = int(max(2, min(nn, n - 1)))
-        coords = umap.UMAP(n_components=2, n_neighbors=nn, random_state=0).fit_transform(Xs)
+        nn = int(max(2, min(n_neighbors or min(15, n - 1), n - 1)))
+        dims = [d for d in range(dim_range[0], min(dim_range[1], n - 1) + 1)]
+        for d in dims:
+            embeds[d] = umap.UMAP(n_components=d, n_neighbors=nn, min_dist=0.1,
+                                  random_state=0).fit_transform(Xs)
         embed = "umap"
     except Exception:
         from sklearn.decomposition import PCA
 
         nn = None
         pca = PCA(n_components=min(2, Xs.shape[1]), random_state=0)
-        coords = pca.fit_transform(Xs)
+        c = pca.fit_transform(Xs)
+        if c.shape[1] == 1:
+            c = np.hstack([c, np.zeros((n, 1))])
         explained_variance = [round(float(v), 4) for v in pca.explained_variance_ratio_]
-        if coords.shape[1] == 1:
-            coords = np.hstack([coords, np.zeros((n, 1))])
+        embeds = {2: c}
+        dims = [2]
         embed = "pca"
 
-    curve = []
-    if n_clusters is not None:
-        from sklearn.cluster import KMeans
+    coords2 = embeds.get(2, next(iter(embeds.values()))[:, :2])
 
-        k = max(1, min(n_clusters, n - 1))
-        labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(Xs)
-        sil = None
-    else:
-        k, sil, labels, curve = choose_k_silhouette(Xs)
-    return {"coords": np.asarray(coords, dtype=float).tolist(),
+    # choose the (dimension, k) with the best silhouette across the UMAP sweep
+    dim_sweep = []
+    best = None                                    # (score, dim, k, labels, curve)
+    for d in dims:
+        emb = embeds[d]
+        if n_clusters is not None:
+            k = max(2, min(n_clusters, n - 1))
+            labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(emb)
+            sc = float(silhouette_score(emb, labels)) if len(set(labels)) > 1 else -1.0
+            curve = []
+        else:
+            k, sil, labels, curve = choose_k_silhouette(emb)
+            sc = sil if sil is not None else -1.0
+        dim_sweep.append({"dim": int(d), "k": int(k), "score": round(sc, 4)})
+        if best is None or sc > best[0]:
+            best = (sc, d, k, labels, curve)
+
+    sc, best_dim, k, labels, curve = best
+    emb_best = embeds[best_dim]
+    return {"coords": np.asarray(coords2, dtype=float).tolist(),
             "labels": [int(v) for v in labels],
             "method": f"{embed}+kmeans", "embedding": embed,
-            "n_clusters": int(k), "silhouette": (round(sil, 3) if sil is not None else None),
-            "silhouette_curve": curve, "n_neighbors": nn,
+            "embedding_dims": int(best_dim),
+            "n_clusters": int(k), "silhouette": (round(sc, 3) if sc > -1 else None),
+            "silhouette_curve": curve, "dim_sweep": dim_sweep, "n_neighbors": nn,
             "explained_variance": explained_variance,
-            "medoids": cluster_medoids(Xs, labels),
-            "dendrogram": hierarchical_dendrogram(Xs)}
+            "medoids": cluster_medoids(emb_best, labels),
+            "dendrogram": hierarchical_dendrogram(emb_best)}
 
 
 def _impute(X: np.ndarray) -> np.ndarray:
