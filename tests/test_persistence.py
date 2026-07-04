@@ -108,3 +108,33 @@ def test_seed_services_from_bundle():
     assert ccn["n_calcs"] == 1 and ccn["calc_id"]
     rows = services.get_descriptors(ccn["calc_id"])
     assert any(r["name"] == "homo_energy" for r in rows)
+
+
+def test_services_persist_and_hydrate_round_trip(tmp_path):
+    from autoqchem_plus.api.services import Services
+    from autoqchem_plus.persistence.store import SqlStore
+
+    url = f"sqlite:///{tmp_path}/rt.db"
+    s1 = Services(known_engines=("gaussian",), store=SqlStore(url))
+    m = s1.add_molecule({"canonical_smiles": "CCO", "tags": ["alcohols"]})
+    s1.add_completed_calc(
+        m["inchikey"], "gaussian",
+        descriptors=[{"name": "homo_energy", "scope": "global", "atom_index": None,
+                      "atom_label": None, "value": -6.1, "units": "eV"}],
+        conformers=[{"energy_h": -155.0, "xyz": "3\n\nC 0 0 0\nC 0 0 1.5\nO 0 0 3.0\n"}],
+        energy_h=-155.0)
+    s1.register_user("alice", "pw123456")
+    s1.create_project("alice", "proj A", is_public=True)
+
+    # a fresh Services on the same DB must rebuild the whole working set
+    s2 = Services(known_engines=("gaussian",), store=SqlStore(url))
+    mols = s2.browse_molecules()
+    assert len(mols) == 1 and mols[0]["has_descriptors"]
+    cid = mols[0]["calc_id"]
+    assert s2.calculation_energy(cid) == -155.0
+    assert any(d["name"] == "homo_energy" for d in s2.get_descriptors(cid))
+    assert s2.get_conformers(cid) and s2.get_conformers(cid)[0].get("xyz")
+    assert s2._users.exists("alice")
+    assert [p["name"] for p in s2.list_projects("alice")] == ["proj A"]
+    # new calc ids continue past the hydrated ones (no collision)
+    assert s2._counter >= 1

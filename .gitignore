@@ -17,3 +17,6 @@ aq_sample/
 .DS_Store
 .env.legacy
 .env.*
+
+# local durable stores (SQLite)
+aqp*.db

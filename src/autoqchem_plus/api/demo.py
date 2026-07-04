@@ -120,18 +120,42 @@ def build_offline_services() -> Services:
     # QM engines appear in the dropdown; CREST is a conformer *source*, not a QM
     # engine, so it's registered for conformer generation but not offered as one.
     services = Services(known_engines=("xtb", "orca", "gaussian", "mlip"),
-                        executor=LocalExecutor(),
+                        executor=LocalExecutor(), store=_default_store(),
                         engines={"xtb": OfflineXTB(), "orca": OfflineORCA(),
                                  "gaussian": OfflineGaussian(), "crest": OfflineCREST(),
                                  "mlip": MLIPEngine(model=mlip_model)})
     _register_toy_model(services)
-    bundle = os.environ.get("AQP_DEMO_DATASET")
-    if bundle and os.path.isfile(bundle):        # precomputed standing dataset (rich descriptors)
-        from ..persistence.bundle import seed_services_from_bundle
-        seed_services_from_bundle(services, bundle)
-    elif int(os.environ.get("AQP_DEMO_SEED", "20")):
-        _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))
+    # persist by default: seed only once (an empty store); restarts hydrate instead
+    if services.store is None or services.store.is_empty():
+        bundle = os.environ.get("AQP_DEMO_DATASET")
+        if bundle and os.path.isfile(bundle):    # precomputed standing dataset (rich descriptors)
+            from ..persistence.bundle import seed_services_from_bundle
+            seed_services_from_bundle(services, bundle)
+        elif int(os.environ.get("AQP_DEMO_SEED", "20")):
+            _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))
     return services
+
+
+def _default_store():
+    """Durable store by default (Postgres via AQP_DATABASE_URL, else a SQLite file).
+
+    In production set AQP_DATABASE_URL to a Postgres DSN. With no URL the app uses a
+    per-dataset SQLite file (so the demo modes don't share one DB). Set
+    AQP_DATABASE_URL='' or AQP_NO_PERSIST=1 for an ephemeral in-memory app."""
+    if os.environ.get("AQP_NO_PERSIST"):
+        return None
+    url = os.environ.get("AQP_DATABASE_URL")
+    if url == "":
+        return None
+    if not url:
+        ds = os.environ.get("AQP_DEMO_DATASET")
+        name = f"aqp_{os.path.splitext(os.path.basename(ds))[0]}.db" if ds else "aqp_demo.db"
+        url = f"sqlite:///{name}"
+    try:
+        from ..persistence.store import SqlStore
+        return SqlStore(url)
+    except Exception:
+        return None
 
 
 # 24 diverse molecules with tags -> a realistic dataset to inspect the UI + analytics
@@ -178,21 +202,16 @@ def _seed_dataset(services: Services, n: int) -> None:
             if q == q:  # skip NaN
                 rows.append({"name": "gasteiger_charge", "scope": "atomic", "atom_index": a.GetIdx(),
                              "atom_label": a.GetSymbol(), "value": float(q), "units": "e"})
-        services._counter += 1
-        cid = f"calc-{services._counter}"
-        spec = JobSpec(name=cid, command=["rdkit"],
-                       metadata={"inchikey": ik, "engine": "rdkit", "workflow": "descriptors"})
-        services._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
-        services._descriptors[cid] = rows
-        services._energy[cid] = None
         try:
             import os as _os
             import tempfile
             xyz = _os.path.join(tempfile.mkdtemp(), "m.xyz")
             smiles_to_xyz(smi, xyz)
-            services._conformers[cid] = parse_xyz_conformers(xyz)
+            conformers = parse_xyz_conformers(xyz)
         except Exception:
-            services._conformers[cid] = []
+            conformers = []
+        services.add_completed_calc(ik, "rdkit", descriptors=rows, conformers=conformers,
+                                    workflow="descriptors")
 
 
 def _register_toy_model(services: Services) -> None:

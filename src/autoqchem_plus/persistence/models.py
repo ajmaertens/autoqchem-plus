@@ -75,6 +75,7 @@ class Method(Base):
 class Calculation(Base):
     __tablename__ = "calculation"
     id = Column(Integer, primary_key=True)
+    external_id = Column(String, index=True)       # the app's calc id (e.g. "calc-7")
     molecule_id = Column(ForeignKey("molecule.id", ondelete="CASCADE"), nullable=False)
     method_id = Column(ForeignKey("method.id"))
     workflow = Column(String, default="single_point")
@@ -98,12 +99,21 @@ class Conformer(Base):
     conf_index = Column(Integer, nullable=False)
     energy = Column(Float)
     boltzmann_weight = Column(Float)
+    geometry_xyz = Column(String)       # xyz text (self-contained; blob is the S3 path)
     geometry_blob = Column(String)      # content-addressed blob hash (S3/FS)
     log_blob = Column(String)
     __table_args__ = (UniqueConstraint("calculation_id", "conf_index"),)
     calculation = relationship("Calculation", back_populates="conformers")
     descriptors = relationship("Descriptor", back_populates="conformer",
                                cascade="all, delete-orphan")
+
+
+class AppState(Base):
+    """Small key/JSON store for app state that isn't worth a relational model yet
+    (users, projects) -- persisted so the running app survives restarts."""
+    __tablename__ = "app_state"
+    key = Column(String, primary_key=True)
+    value = Column(JSON)
 
 
 class Descriptor(Base):

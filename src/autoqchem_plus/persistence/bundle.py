@@ -27,24 +27,15 @@ def seed_services_from_bundle(services, path: str) -> int:
 
 
 def seed_services_from_data(services, data: dict) -> int:
-    from ..execute import JobRecord, JobSpec, JobStatus
-
     loaded = 0
     for mol in data.get("molecules", []):
         row = services.add_molecule({"canonical_smiles": mol["canonical_smiles"],
                                      "inchikey": mol.get("inchikey"),
                                      "tags": mol.get("tags", [])})
-        ik = row["inchikey"]
-        services._counter += 1
-        cid = f"calc-{services._counter}"
-        engine = mol.get("engine", "gaussian")
-        spec = JobSpec(name=cid, command=[engine],
-                       metadata={"inchikey": ik, "engine": engine,
-                                 "workflow": mol.get("workflow", "linked")})
-        services._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="bundle"))
-        services._descriptors[cid] = mol.get("descriptors", [])
-        services._energy[cid] = mol.get("energy_h")
-        services._conformers[cid] = mol.get("conformers", [])
+        services.add_completed_calc(
+            row["inchikey"], mol.get("engine", "gaussian"),
+            descriptors=mol.get("descriptors", []), conformers=mol.get("conformers", []),
+            energy_h=mol.get("energy_h"), workflow=mol.get("workflow", "linked"))
         loaded += 1
     return loaded
 
