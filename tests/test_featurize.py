@@ -173,7 +173,29 @@ def test_geometric_descriptors_vbur():
     s = sterimol(sym, coord, 0, 1)
     assert set(s) == {"sterimol_L", "sterimol_B1", "sterimol_B5"}
     assert s["sterimol_L"] > 0
-    assert geometric_descriptors(sym, coord) == bv
+    # geometric_descriptors now bundles %V_bur + molecular SASA (area/volume/sphericity)
+    gd = geometric_descriptors(sym, coord)
+    names = {d.name for d in gd}
+    assert sum(1 for d in gd if d.name == "percent_buried_volume") == 5
+    assert {"sasa_area", "sasa_volume", "sasa_sphericity"} <= names
+    sph = next(d.value for d in gd if d.name == "sasa_sphericity")
+    assert 0.0 < sph <= 1.05   # methane is near-spherical
+
+
+def test_internal_coordinates_and_measure():
+    import numpy as np
+    import pytest as _pytest
+    from autoqchem_plus.featurize.geometry import (
+        bond_angle, bond_distance, dihedral, measure)
+    coords = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]], dtype=float)
+    assert abs(bond_distance(coords, 0, 1) - 1.0) < 1e-9
+    assert abs(bond_angle(coords, 0, 1, 2) - 90.0) < 1e-6
+    assert abs(abs(dihedral(coords, 0, 1, 2, 3)) - 90.0) < 1e-6
+    syms = ["C", "C", "C", "C"]
+    assert measure(syms, coords, "distance", [0, 1])["value"] == pytest.approx(1.0)
+    assert measure(syms, coords, "angle", [0, 1, 2])["value"] == pytest.approx(90.0)
+    with _pytest.raises(ValueError):
+        measure(syms, coords, "nonsense", [0])
 
 
 def test_extractor_includes_geometry_when_available():

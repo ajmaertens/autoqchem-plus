@@ -84,6 +84,17 @@ class ProjectMoleculeIn(BaseModel):
     inchikey: str
 
 
+class Measurement(BaseModel):
+    kind: str = Field(description="distance | angle | dihedral | buried_volume | sterimol")
+    atoms: List[int] = Field(description="0-based atom indices (2=distance, 3=angle, 4=dihedral)")
+    radius: Optional[float] = None  # buried_volume: single radius instead of a scan
+
+
+class GeometryMeasureIn(BaseModel):
+    conformer: int = 0
+    measurements: List[Measurement]
+
+
 class PredictIn(BaseModel):
     target: str
     features: Dict[str, float] = Field(description="feature name -> value")

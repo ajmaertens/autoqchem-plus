@@ -221,6 +221,7 @@ class Services:
             self._energy[calc_id] = out.energy_h
             self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
             self._conformers[calc_id] = self._collect_conformers(out, out_dir)
+            self._descriptors[calc_id] += self._geometric_rows(self._conformers[calc_id])
             if self.store is not None:            # durable record of the finished calc
                 try:
                     self.store.record_calculation(
@@ -285,6 +286,35 @@ class Services:
                 if confs:
                     return confs
         return []
+
+    @staticmethod
+    def _geometric_rows(conformers: list) -> list:
+        """Auto geometric descriptors (morféus SASA / %V_bur / pyramidalization)
+        from the representative (first) conformer geometry, as descriptor rows."""
+        if not conformers:
+            return []
+        try:
+            from ..featurize.geometry import geometric_descriptors, xyz_to_symbols_coords
+            sym, coords = xyz_to_symbols_coords(conformers[0]["xyz"])
+            if len(sym) < 2:
+                return []
+            return [{**d.to_row(), "units": d.units} for d in geometric_descriptors(sym, coords)]
+        except Exception:
+            return []
+
+    def measure_geometry(self, calc_id: str, measurements: list, conformer: int = 0) -> list:
+        """Evaluate user-specified geometric measurements on a conformer geometry."""
+        from ..featurize.geometry import measure, xyz_to_symbols_coords
+
+        confs = self.get_conformers(calc_id)          # raises KeyError for unknown calc
+        if not confs:
+            raise ValueError("calculation has no geometry")
+        conf = confs[max(0, min(conformer, len(confs) - 1))]
+        sym, coords = xyz_to_symbols_coords(conf["xyz"])
+        out = []
+        for m in measurements:
+            out.append(measure(sym, coords, m["kind"], m.get("atoms", []), radius=m.get("radius")))
+        return out
 
     def get_conformers(self, calc_id: str) -> list:
         if self._jobs.get(calc_id) is None:

@@ -21,6 +21,7 @@ from .schemas import (
     CalculationOut,
     Credentials,
     DatasetMolecule,
+    GeometryMeasureIn,
     Health,
     MoleculeIn,
     MoleculeOut,
@@ -276,6 +277,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                 for i, c in enumerate(confs)
             ],
         }
+
+    @app.post("/calculations/{calc_id}/geometry")
+    def measure_geometry(calc_id: str, req: GeometryMeasureIn):
+        try:
+            results = services.measure_geometry(
+                calc_id, [m.model_dump() for m in req.measurements], conformer=req.conformer)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        except (ValueError, IndexError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"calculation": calc_id, "measurements": results}
 
     @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
     def get_descriptors_csv(calc_id: str):

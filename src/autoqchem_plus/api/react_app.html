@@ -294,6 +294,7 @@ function App(){
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
+  const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
@@ -320,10 +321,16 @@ function App(){
   const submit=async()=>{if(!mol)return alert('Add a molecule first');
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine})});pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
-  const openDetail=async id=>{setSel(id);setConfIx(0);
+  const openDetail=async id=>{setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
     const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
     setDetail({id,desc:d,confs:c.conformers});};
+  const runMeasure=async()=>{if(!detail)return;
+    const atoms=measAtoms.split(/[ ,]+/).map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
+    if(!atoms.length)return alert('Enter atom indices (from the Atomic table), e.g. 0, 1');
+    try{const r=await api(`/calculations/${detail.id}/geometry`,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({conformer:confIx,measurements:[{kind:measKind,atoms}]})});
+      setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){alert('Measure failed: '+e.message);}};
   const analyze=async()=>{setAnalytics('loading');
     try{setAnalytics(await api('/analytics/dataset?'+query().toString()));}catch(e){setAnalytics({note:e.message});}};
   const predict=async()=>{try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -411,6 +418,23 @@ function App(){
             <div className="desc-scroll"><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div></div>
         </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
       </div>
+    </div>
+    <div className="divide">
+      <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Geometry measurements <span style=${{fontWeight:400}}>· atom indices from the Atomic table (0-based)</span></div>
+      <div className="row" style=${{alignItems:'flex-end'}}>
+        <div style=${{flex:'0 0 170px'}}><label>Type</label><select value=${measKind} onChange=${e=>setMeasKind(e.target.value)}>
+          <option value="distance">distance (2 atoms)</option><option value="angle">angle (3 atoms)</option>
+          <option value="dihedral">dihedral (4 atoms)</option><option value="buried_volume">buried-volume scan (1 atom)</option>
+          <option value="sterimol">Sterimol (2: dummy, attached)</option></select></div>
+        <div><label>Atom indices</label><input value=${measAtoms} placeholder="e.g. 0, 1" onInput=${e=>setMeasAtoms(e.target.value)}/></div>
+        <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${runMeasure}>Measure</button></div>
+      </div>
+      ${measRes.length?html`<div style=${{marginTop:'12px'}}>${measRes.map((m,i)=>html`<div key=${i} className="mono" style=${{fontSize:'13px',padding:'6px 0',borderBottom:'1px solid var(--line)'}}>
+        <span className="mut">${m.kind} [${(m.atoms||[]).join(', ')}]</span> = ${
+          m.value!=null?html`<span className="energy">${m.value.toFixed(3)} ${m.units||''}</span>`
+          :m.scan?html`<span className="energy">${Object.entries(m.scan).map(([r,v])=>`${r}Å ${v.toFixed(1)}%`).join('   ')}</span>`
+          :m.sterimol_L!=null?html`<span className="energy">L ${m.sterimol_L.toFixed(2)} · B1 ${m.sterimol_B1.toFixed(2)} · B5 ${m.sterimol_B5.toFixed(2)} Å</span>`
+          :'—'}</div>`)}</div>`:''}
     </div>
   </section>`;
 
