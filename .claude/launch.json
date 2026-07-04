@@ -16,7 +16,7 @@
     {
       "name": "aqp-demo-amines",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/amines20.json PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "runtimeArgs": ["-c", "AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/amines50.json PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
       "port": 8000
     },
     {

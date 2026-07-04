@@ -23,10 +23,13 @@ def find_mcs(smiles_list: Sequence[str], timeout: int = 10) -> Optional[str]:
     mols = [m for m in mols if m is not None]
     if len(mols) < 2:
         return None
+    # ringMatchesRingOnly=False so a ring atom can match an acyclic one -- otherwise
+    # a set mixing cyclic (piperidine) and acyclic (methylamine) amines shares no
+    # core at all. CompareAny bonds so single/aromatic don't block the match.
     res = rdFMCS.FindMCS(
-        mols, timeout=timeout, ringMatchesRingOnly=True,
+        mols, timeout=timeout, ringMatchesRingOnly=False,
         atomCompare=rdFMCS.AtomCompare.CompareElements,
-        bondCompare=rdFMCS.BondCompare.CompareOrder,
+        bondCompare=rdFMCS.BondCompare.CompareAny,
     )
     if res.canceled or res.numAtoms == 0:
         return None
