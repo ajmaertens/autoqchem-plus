@@ -215,6 +215,22 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
                                         corr_threshold=corr_threshold)
 
+    @app.get("/analytics/substructure")
+    def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):
+        try:
+            mols = services.browse_molecules(tag=tag)
+            return services.substructure_features(mols, smarts=smarts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/substructure/svg", include_in_schema=False)
+    def substructure_svg(smarts: str):
+        try:
+            svg = services.substructure_svg(smarts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return Response(content=svg, media_type="image/svg+xml")
+
     @app.get("/dataset/features")
     def dataset_features(tag: Optional[str] = None, substructure: Optional[str] = None,
                          smiles: Optional[str] = None, preset: str = "all",

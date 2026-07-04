@@ -457,6 +457,81 @@ class Services:
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
 
+    def substructure_features(self, molecules: list, smarts: Optional[str] = None) -> dict:
+        """Common-substructure atomic features (roadmap: MCS core + Get_Properties).
+
+        Finds the dataset's maximum common substructure (or uses an explicit
+        ``smarts``), matches it onto every molecule, and aggregates each molecule's
+        atomic descriptors at the matched core atoms -> mean/std per core position."""
+        from collections import defaultdict
+
+        import numpy as np
+        from rdkit import Chem
+
+        from ..analytics.substructure import find_mcs
+
+        pairs = [(m, self._molecules[m["inchikey"]]["canonical_smiles"])
+                 for m in molecules if m["inchikey"] in self._molecules]
+        if len(pairs) < 2:
+            return {"note": "need >= 2 molecules to find a common substructure"}
+
+        if smarts:
+            query = Chem.MolFromSmarts(smarts)
+            if query is None:
+                raise ValueError(f"invalid SMARTS: {smarts}")
+            source = "user"
+        else:
+            smarts = find_mcs([s for _, s in pairs])
+            if not smarts:
+                return {"note": "no common substructure found across these molecules"}
+            query = Chem.MolFromSmarts(smarts)
+            source = "mcs"
+
+        n_pos = query.GetNumAtoms()
+        per_pos = [defaultdict(list) for _ in range(n_pos)]   # position -> name -> [values]
+        elem_ct = [defaultdict(int) for _ in range(n_pos)]
+        matched = 0
+        for m, smi in pairs:
+            rdmol = Chem.MolFromSmiles(smi)
+            if rdmol is None:
+                continue
+            match = rdmol.GetSubstructMatch(query)
+            if not match:
+                continue
+            matched += 1
+            by_atom: dict = defaultdict(dict)
+            for r in (self._descriptors.get(m.get("calc_id")) or []):
+                if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
+                    by_atom[r["atom_index"]][r["name"]] = r["value"]
+            for pos, atom_idx in enumerate(match):
+                elem_ct[pos][rdmol.GetAtomWithIdx(atom_idx).GetSymbol()] += 1
+                for name, val in by_atom.get(atom_idx, {}).items():
+                    per_pos[pos][name].append(val)
+
+        positions = []
+        for pos in range(n_pos):
+            element = max(elem_ct[pos], key=elem_ct[pos].get) if elem_ct[pos] else "?"
+            feats = {name: {"mean": round(float(np.mean(v)), 5),
+                            "std": round(float(np.std(v)), 5), "n": len(v)}
+                     for name, v in per_pos[pos].items() if v}
+            positions.append({"position": pos, "element": element, "features": feats})
+        return {"smarts": smarts, "source": source, "n_atoms": n_pos,
+                "n_molecules": len(pairs), "n_matched": matched, "positions": positions}
+
+    def substructure_svg(self, smarts: str) -> str:
+        """Render a SMARTS query as an SVG (for the common-substructure panel)."""
+        from rdkit import Chem
+        from rdkit.Chem.Draw import rdMolDraw2D
+
+        query = Chem.MolFromSmarts(smarts)
+        if query is None:
+            raise ValueError(f"invalid SMARTS: {smarts}")
+        d = rdMolDraw2D.MolDraw2DSVG(320, 200)
+        d.drawOptions().clearBackground = False
+        rdMolDraw2D.PrepareAndDrawMolecule(d, query)
+        d.FinishDrawing()
+        return d.GetDrawingText()
+
     def analyze_dataset(self, molecules: list, preset: str = "all",
                         aggregation: str = "mean", corr_threshold: float = 0.95) -> dict:
         """Feature analytics over the queried molecules' descriptor matrix."""

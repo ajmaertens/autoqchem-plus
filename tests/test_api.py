@@ -136,6 +136,36 @@ def test_train_dataset_model_endpoint():
     assert client.post("/model/train", json={"target": "nope"}).status_code == 400
 
 
+def test_common_substructure_features():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    # three alcohols share a C-C-O core; give each a Gasteiger-like O charge
+    data = [("CCO", -0.40), ("CCCO", -0.42), ("CCCCO", -0.41)]
+    for i, (smi, oq) in enumerate(data):
+        ik = f"IK{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": ["alcohols"]}
+        cid = f"c{i}"
+        services._jobs.put(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        # atom indices: 0,1 are C; the O is the last heavy atom of the SMILES
+        from rdkit import Chem
+        n_heavy = Chem.MolFromSmiles(smi).GetNumAtoms()
+        services._descriptors[cid] = [
+            {"name": "charge", "scope": "atomic", "atom_index": n_heavy - 1,
+             "atom_label": "O", "value": oq, "units": "e"},
+        ]
+    client = TestClient(create_app(services))
+    r = client.get("/analytics/substructure?tag=alcohols").json()
+    assert r["source"] == "mcs" and r["n_matched"] == 3
+    assert "O" in [p["element"] for p in r["positions"]]
+    # the O core position aggregates the three oxygen charges
+    o_pos = next(p for p in r["positions"] if p["element"] == "O")
+    assert o_pos["features"]["charge"]["n"] == 3
+    assert o_pos["features"]["charge"]["mean"] == pytest.approx(-0.41, abs=0.01)
+
+
 def test_predict_missing_model_404_and_missing_features_422():
     client = TestClient(create_app(Services()))
     assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404
