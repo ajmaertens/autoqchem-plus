@@ -28,11 +28,13 @@ from .base import (
     JobSpec,
     JobStatus,
 )
+from .slurm import map_slurm_state
 
 # runner(argv, input_text) -> (returncode, stdout, stderr)
 Runner = Callable[[list, Optional[str]], "tuple[int, str, str]"]
 
 _SUBMITTED_RE = re.compile(r"Your job (\d+)")
+_SLURM_SUBMITTED_RE = re.compile(r"Submitted batch job (\d+)")
 _EXIT_RE = re.compile(r"EXIT_CODE=(-?\d+)")
 
 # Hoffman2 default module names per engine (override via SGEExecutor(module_map=...))
@@ -285,3 +287,197 @@ class SGEExecutor(Executor):
 
     def cancel(self, handle: JobHandle) -> None:
         self.remote.run(f"qdel {handle.job_id}")
+
+
+class SlurmRemoteExecutor(Executor):
+    """Submit engine jobs to a SLURM cluster over SSH -- the production staged
+    path the runner-based ``slurm.SlurmExecutor`` deliberately left as a TODO.
+
+    Same recipe as ``SGEExecutor`` (stage workdir to scratch, run the payload in
+    a login shell so ``module load`` resolves, capture the exit code in a STATUS
+    sentinel, fetch the rundir back), but driven by ``sbatch``/``squeue``/``sacct``
+    instead of ``qsub``/``qstat``/``qacct``. Shares the hardened ``SSHRemote``
+    transport (multiplexing + retries), so it inherits the batch-load robustness.
+    """
+
+    name = "slurm"
+
+    def __init__(
+        self,
+        remote: SSHRemote,
+        scratch_base: str,
+        *,
+        module_map: Optional[Dict[str, str]] = None,
+        walltime: str = "00:30:00",
+        mem: str = "4G",
+        partition: Optional[str] = None,
+        module_init: Optional[str] = None,
+    ):
+        self.remote = remote
+        self.scratch_base = scratch_base.rstrip("/")
+        self.module_map = module_map or dict(DEFAULT_MODULE_MAP)
+        self.walltime = walltime
+        self.mem = mem
+        self.partition = partition
+        # SLURM clusters usually put `module` on PATH via /etc/profile (login
+        # shell), so no explicit modules.sh source is needed by default.
+        self.module_init = module_init
+        self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
+        self._counter = 0
+
+    # --- helpers ---
+    def _remote_command(self, spec: JobSpec) -> str:
+        """Command string for the remote workdir: local file args -> basenames."""
+        return " ".join(
+            os.path.basename(t) if os.path.isfile(t) else t for t in spec.command
+        )
+
+    def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
+        engine = str(spec.metadata.get("engine", spec.command[0]))
+        module = self.module_map.get(engine)
+        walltime = spec.resources.get("walltime", self.walltime)
+        mem = spec.resources.get("mem", self.mem)
+        partition = spec.resources.get("partition", self.partition)
+        ntasks = spec.resources.get("ntasks", spec.resources.get("cores"))
+
+        directives = [
+            f"#SBATCH --job-name={spec.name}",
+            f"#SBATCH --time={walltime}",
+            f"#SBATCH --mem={mem}",
+            f"#SBATCH --chdir={rundir}",
+            "#SBATCH --output=job.slurm.out",
+        ]
+        if ntasks:
+            directives.append(f"#SBATCH --ntasks={ntasks}")
+        if partition:
+            directives.append(f"#SBATCH --partition={partition}")
+        job_sh = "#!/bin/bash\n" + "\n".join(directives) + \
+            f"\nbash -l {rundir}/run_inner.sh\n"
+
+        # run_inner runs as a login shell so `module load` resolves modulefiles.
+        source = f"source {self.module_init}\n" if self.module_init else ""
+        load = f"module load {module}\n" if module else ""
+        omp = f"export OMP_NUM_THREADS={ntasks}\n" if ntasks else ""
+        inner = (
+            f"{source}"
+            f"{load}"
+            f"{omp}"
+            f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
+            f"cd {rundir}\n"
+            f"{self._remote_command(spec)} > engine_stdout.txt 2>&1\n"
+            "echo EXIT_CODE=$? > STATUS\n"
+        )
+        return job_sh, inner
+
+    # --- Executor interface ---
+    def submit(self, spec: JobSpec) -> JobHandle:
+        if not spec.workdir:
+            raise ValueError("SlurmRemoteExecutor requires spec.workdir (files to stage)")
+        self._counter += 1
+        # Unique per submission so a fresh, empty rundir is guaranteed (a reused
+        # name would inherit stale restart files, e.g. ORCA's .gbw).
+        rundir = f"{self.scratch_base}/{spec.name}-{self._counter}-{uuid.uuid4().hex[:8]}"
+        job_sh, inner = self._scripts(spec, rundir)
+        with open(os.path.join(spec.workdir, "job.sh"), "w") as f:
+            f.write(job_sh)
+        with open(os.path.join(spec.workdir, "run_inner.sh"), "w") as f:
+            f.write(inner)
+
+        self.remote.run(f"mkdir -p {rundir}")
+        self.remote.put_dir(spec.workdir, rundir)
+        rc, out, err = self.remote.run(f"cd {rundir} && sbatch job.sh")
+        m = _SLURM_SUBMITTED_RE.search(out)
+        if rc != 0 or not m:
+            raise RuntimeError(f"sbatch failed: {err.strip() or out.strip()}")
+        job_id = m.group(1)
+        self._rundirs[job_id] = rundir
+        return JobHandle(executor=self.name, job_id=job_id)
+
+    def _state_from_sentinel(self, rundir: str, jid: str) -> JobStatus:
+        """Job has left the queue -> STATUS sentinel, else sacct's final state."""
+        _, status_out, _ = self.remote.run(f"cat {rundir}/STATUS 2>/dev/null")
+        m = _EXIT_RE.search(status_out)
+        if m is not None:
+            return JobStatus.DONE if m.group(1) == "0" else JobStatus.FAILED
+        # STATUS missing while gone from the queue: shared FS may not have flushed
+        # yet, or the scheduler killed the job (OOM/walltime) before run_inner ran.
+        _, sacct_out, _ = self.remote.run(
+            f"sacct -j {jid} -n -o State -P 2>/dev/null")
+        final = sacct_out.strip().splitlines()[0] if sacct_out.strip() else ""
+        if final:
+            return map_slurm_state(final)[0]
+        return JobStatus.SUBMITTED   # genuinely transient: STATUS not flushed yet
+
+    def poll(self, handle: JobHandle) -> JobStatus:
+        jid = handle.job_id
+        rundir = self._rundirs[jid]
+        _, out, _ = self.remote.run(f"squeue -j {jid} -h -o %T 2>/dev/null")
+        state = out.strip().splitlines()[0] if out.strip() else ""
+        if state:
+            mapped = map_slurm_state(state)[0]
+            # still queued/running -> report it; terminal squeue states are rare
+            # (jobs usually leave the queue) but map through for completeness.
+            if mapped in (JobStatus.SUBMITTED, JobStatus.RUNNING):
+                return mapped
+        return self._state_from_sentinel(rundir, jid)
+
+    def poll_many(self, handles: "list[JobHandle]") -> "Dict[JobHandle, JobStatus]":
+        """Poll many jobs with ONE ``squeue`` (vs one per job) -- essential for
+        batches. Jobs still in the queue are resolved from the single listing;
+        only those that have left it fall back to the STATUS/sacct check."""
+        _, out, _ = self.remote.run("squeue -h -o '%i %T' 2>/dev/null")
+        states: Dict[str, str] = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].split("_")[0].isdigit():
+                states[parts[0]] = parts[1]
+        result: Dict[JobHandle, JobStatus] = {}
+        for h in handles:
+            st = states.get(h.job_id)
+            if st is None:
+                result[h] = self._state_from_sentinel(self._rundirs[h.job_id], h.job_id)
+            else:
+                result[h] = map_slurm_state(st)[0]
+        return result
+
+    def result(self, handle: JobHandle, local_dir: Optional[str] = None,
+               fetch_retries: int = 5, fetch_delay: float = 2.0) -> JobResult:
+        import time
+
+        jid = handle.job_id
+        rundir = self._rundirs[jid]
+        status = self.poll(handle)
+        local_dir = local_dir or rundir.split("/")[-1]
+
+        # Refetch until the engine output is present AND non-empty: on a shared FS
+        # the STATUS sentinel can become visible a beat before stdout contents do.
+        stdout_local = os.path.join(local_dir, "engine_stdout.txt")
+        for _ in range(max(1, fetch_retries)):
+            self.remote.get_dir(rundir, local_dir)
+            if status is not JobStatus.DONE:
+                break
+            if os.path.isfile(stdout_local) and os.path.getsize(stdout_local) > 0:
+                break
+            time.sleep(fetch_delay)
+
+        exit_code = None
+        try:
+            with open(os.path.join(local_dir, "STATUS")) as f:
+                m = _EXIT_RE.search(f.read())
+                exit_code = int(m.group(1)) if m else None
+        except OSError:
+            pass
+
+        stdout_path = os.path.join(local_dir, "engine_stdout.txt")
+        failure = None
+        if status is JobStatus.FAILED:
+            failure = FailureKind.WALLTIME if exit_code in (137, 152) else FailureKind.NONZERO_EXIT
+        return JobResult(
+            status=status, failure_kind=failure, exit_code=exit_code,
+            stdout_path=stdout_path if os.path.isfile(stdout_path) else None,
+            output_dir=local_dir,
+            detail=f"slurm job {jid}",
+        )
+
+    def cancel(self, handle: JobHandle) -> None:
+        self.remote.run(f"scancel {handle.job_id}")

@@ -1,0 +1,37 @@
+# Full Auto-QChem+ with durable Postgres (the production persist-by-default path).
+#
+#   docker compose up --build
+#
+# The app hydrates its working set from Postgres on boot and persists every
+# molecule/calculation/user/project, so it survives restarts (unlike the
+# ephemeral offline demo). Point it at a real cluster by adding the SSH mount +
+# AQP_HOFFMAN2_HOST envs shown in deploy/DEPLOY.md.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: aqp
+      POSTGRES_PASSWORD: aqp
+      POSTGRES_DB: autoqchem_plus
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aqp -d autoqchem_plus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # durable store -> Postgres (overrides the demo's default SQLite file)
+      AQP_DATABASE_URL: postgresql+psycopg://aqp:aqp@db:5432/autoqchem_plus
+      AQP_DEMO_OFFLINE: "1"          # seed bundled sample data on first boot; set "" for the full app
+    ports:
+      - "7860:7860"
+
+volumes:
+  pgdata:

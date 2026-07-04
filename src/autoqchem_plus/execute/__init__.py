@@ -21,7 +21,7 @@ from .base import (
     TERMINAL_STATUSES,
 )
 from .local import LocalExecutor, default_classifier
-from .remote import SGEExecutor, SSHRemote
+from .remote import SGEExecutor, SlurmRemoteExecutor, SSHRemote
 from .restart import DEFAULT_MAX_ATTEMPTS, RestartAction, decide_restart
 from .slurm import SlurmExecutor, build_sbatch_script, map_slurm_state
 from .store import InMemoryJobStore, JobRecord, JobStore
@@ -30,7 +30,7 @@ __all__ = [
     "Executor", "JobSpec", "JobHandle", "JobResult", "JobStatus", "FailureKind",
     "TERMINAL_STATUSES", "RESTARTABLE_STATUSES",
     "LocalExecutor", "default_classifier",
-    "SGEExecutor", "SSHRemote",
+    "SGEExecutor", "SlurmRemoteExecutor", "SSHRemote",
     "SlurmExecutor", "build_sbatch_script", "map_slurm_state",
     "decide_restart", "RestartAction", "DEFAULT_MAX_ATTEMPTS",
     "JobStore", "JobRecord", "InMemoryJobStore",

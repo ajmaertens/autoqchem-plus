@@ -140,8 +140,10 @@ def _default_store():
     """Durable store by default (Postgres via AQP_DATABASE_URL, else a SQLite file).
 
     In production set AQP_DATABASE_URL to a Postgres DSN. With no URL the app uses a
-    per-dataset SQLite file (so the demo modes don't share one DB). Set
-    AQP_DATABASE_URL='' or AQP_NO_PERSIST=1 for an ephemeral in-memory app."""
+    per-dataset SQLite file (so the demo modes don't share one DB), written to
+    AQP_DATA_DIR if set (a writable dir -- containers/HF Spaces have a read-only
+    CWD), else the CWD. Set AQP_DATABASE_URL='' or AQP_NO_PERSIST=1 for an
+    ephemeral in-memory app."""
     if os.environ.get("AQP_NO_PERSIST"):
         return None
     url = os.environ.get("AQP_DATABASE_URL")
@@ -150,6 +152,10 @@ def _default_store():
     if not url:
         ds = os.environ.get("AQP_DEMO_DATASET")
         name = f"aqp_{os.path.splitext(os.path.basename(ds))[0]}.db" if ds else "aqp_demo.db"
+        data_dir = os.environ.get("AQP_DATA_DIR")
+        if data_dir:
+            os.makedirs(data_dir, exist_ok=True)
+            name = os.path.join(data_dir, name)
         url = f"sqlite:///{name}"
     try:
         from ..persistence.store import SqlStore

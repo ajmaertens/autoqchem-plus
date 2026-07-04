@@ -1,11 +1,14 @@
-"""SlurmExecutor -- skeleton for SLURM clusters (e.g. UCLA Hoffman2).
+"""SlurmExecutor -- lightweight, unit-testable SLURM state machine.
 
 Real sbatch-script generation and squeue/sacct state mapping, but the actual
-shell/SSH call is injected as a ``runner`` so this is unit-testable offline. On
-a login node the default runner shells out locally; over SSH you pass a runner
+shell/SSH call is injected as a ``runner`` so this is testable offline. On a
+login node the default runner shells out locally; over SSH you pass a runner
 that executes remotely (replacing the legacy fabric/paramiko-from-a-laptop model).
-Full job I/O staging is intentionally left as a TODO -- this establishes the
-interface and the state machine, not a production submission path.
+
+This class does no file staging -- it's the state machine, not a full submission
+path. For production SLURM (stage workdir -> ``sbatch`` -> poll -> fetch results,
+with SSH multiplexing/retries), use ``remote.SlurmRemoteExecutor``, which reuses
+``map_slurm_state`` from here. The two share the SLURM state vocabulary.
 """
 from __future__ import annotations
 

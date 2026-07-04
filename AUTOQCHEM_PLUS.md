@@ -28,7 +28,7 @@ The design rationale lives in [`docs/modernization/`](docs/modernization/).
 | **API + Web** | `api/` | **FastAPI** + a **React + Mol\*** SPA (HoukMol render): submit/monitor calcs, 2D/3D structures, descriptor tables + CSV export, dataset browser, feature-analytics, property prediction, **auth + projects/folders** |
 | **Ops** | `pyproject.toml`, `Dockerfile`, `.github/`, `deploy/` | pip-installable, CI, container + HuggingFace-Space deploy path |
 
-**158 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
+**165 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
 runs were validated separately and documented). A precomputed **50 non-aromatic
 amine** dataset (full Gaussian descriptors) ships as `samples/amines50.json`.
 
@@ -38,7 +38,7 @@ amine** dataset (full Gaussian descriptors) ships as `samples/amines50.json`.
 
 ```bash
 pip install -e ".[web,geom,db,export,test]"     # core + FastAPI + morféus + persistence
-pytest -q                                        # 158 tests
+pytest -q                                        # 165 tests
 
 # self-contained demo (no cluster) on the 50-amine rich-descriptor dataset:
 AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/amines50.json \
@@ -80,4 +80,6 @@ secrets and decommission the old Mongo at cutover. See
 
 ## Deploy
 `Dockerfile` builds the app running the offline demo on :7860 (a public HuggingFace
-Docker Space works out of the box). See [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
+Docker Space works out of the box — non-root, writable data dir, `/health` check).
+`docker-compose.yml` brings up the full app on durable **Postgres**. See
+[`deploy/DEPLOY.md`](deploy/DEPLOY.md).
