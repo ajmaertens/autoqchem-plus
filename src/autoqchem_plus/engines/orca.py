@@ -76,6 +76,7 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
 class ORCAEngine(Engine):
     name = "orca"
     kind = "dft"
+    descriptor_log = "engine_stdout.txt"    # ORCA prints to stdout; the executor captures it here
 
     def __init__(self, binary: str = "orca", method: str = "B97-3c",
                  opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",

@@ -238,6 +238,20 @@ def extract(path: str) -> ExtractionResult:
     """
     import cclib.io
 
+    # ORCA 6 multi-step logs defeat cclib -> use the dedicated ORCA text parser
+    with open(path, errors="ignore") as f:
+        head = f.read(6000)
+    from .orca_log import is_orca
+    if is_orca(head):
+        from .orca_log import descriptors_from_orca_text
+        with open(path, errors="ignore") as f:
+            text = f.read()
+        res = ExtractionResult(engine="ORCA")
+        res.descriptors = descriptors_from_orca_text(text)
+        if not res.descriptors:
+            res.warnings.append("ORCA output present but no descriptors parsed")
+        return res
+
     data = cclib.io.ccread(path)
     if data is None:
         raise ValueError(
