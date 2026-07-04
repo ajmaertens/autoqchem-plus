@@ -15,7 +15,7 @@ from typing import List, Optional
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-from .models import Base, Calculation, Conformer, Descriptor, Method, Molecule, Tag
+from .models import AppState, Base, Calculation, Conformer, Descriptor, Method, Molecule, Tag
 
 
 def method_hash(kind: str, engine: str, **params) -> str:
@@ -77,7 +77,7 @@ class SqlStore:
                            workflow: str = "single_point", status: str = "done",
                            energy_h: float = None, executor: str = None,
                            remote_job_id: str = None, descriptors: Optional[list] = None,
-                           conformers: Optional[list] = None) -> int:
+                           conformers: Optional[list] = None, external_id: str = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
@@ -87,20 +87,24 @@ class SqlStore:
             if method is None:
                 method = Method(kind=kind, engine=engine, config_hash=mh)
                 s.add(method)
-            calc = Calculation(molecule=mol, method=method, workflow=workflow,
-                               status=status, energy_h=energy_h, executor=executor,
-                               remote_job_id=remote_job_id)
+            calc = Calculation(molecule=mol, method=method, workflow=workflow, status=status,
+                               energy_h=energy_h, executor=executor, remote_job_id=remote_job_id,
+                               external_id=external_id)
             s.add(calc)
-            # single conformer (index 0) carries the single-point descriptors
-            conf = Conformer(calculation=calc, conf_index=0, energy=energy_h)
-            s.add(conf)
+            # conformer 0 always exists and carries the (aggregated) descriptors + its
+            # geometry; extra conformers carry their own geometries for the 3D viewer.
+            geoms = conformers or [{}]
+            conf0 = None
+            for i, c in enumerate(geoms):
+                conf = Conformer(calculation=calc, conf_index=i, energy=c.get("energy_h"),
+                                 geometry_xyz=c.get("xyz"))
+                s.add(conf)
+                if i == 0:
+                    conf0 = conf
             for d in (descriptors or []):
-                s.add(Descriptor(conformer=conf, name=d["name"], scope=d["scope"],
+                s.add(Descriptor(conformer=conf0, name=d["name"], scope=d["scope"],
                                  atom_index=d.get("atom_index"), atom_label=d.get("atom_label"),
                                  value=d.get("value"), units=d.get("units")))
-            for i, c in enumerate(conformers or [], start=1):
-                s.add(Conformer(calculation=calc, conf_index=i, energy=c.get("energy_h"),
-                                geometry_blob=c.get("geometry_blob")))
             s.commit()
             return calc.id
 
@@ -121,3 +125,47 @@ class SqlStore:
             return {"molecules": s.scalar(select(func.count(Molecule.id))),
                     "calculations": s.scalar(select(func.count(Calculation.id))),
                     "descriptors": s.scalar(select(func.count(Descriptor.id)))}
+
+    def is_empty(self) -> bool:
+        with Session(self.engine) as s:
+            return s.scalar(select(func.count(Molecule.id))) == 0
+
+    # --- hydration: rebuild an in-memory Services working set from the DB ---
+    def hydrate(self) -> dict:
+        """All molecules + calculations (with descriptors + conformer geometries)."""
+        with Session(self.engine) as s:
+            molecules = [{"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
+                          "inchi": m.inchi, "formula": m.formula,
+                          "tags": sorted(t.name for t in m.tags)}
+                         for m in s.scalars(select(Molecule))]
+            calculations = []
+            for calc in s.scalars(select(Calculation)):
+                confs = sorted(calc.conformers, key=lambda c: c.conf_index)
+                descriptors = [{"name": d.name, "scope": d.scope, "atom_index": d.atom_index,
+                                "atom_label": d.atom_label, "value": d.value, "units": d.units}
+                               for d in (confs[0].descriptors if confs else [])]
+                geoms = [{"energy_h": c.energy, "xyz": c.geometry_xyz}
+                         for c in confs if c.geometry_xyz]
+                calculations.append({
+                    "external_id": calc.external_id, "inchikey": calc.molecule.inchikey,
+                    "engine": calc.method.engine if calc.method else "",
+                    "workflow": calc.workflow, "status": calc.status,
+                    "failure_kind": calc.failure_kind, "energy_h": calc.energy_h,
+                    "executor": calc.executor, "remote_job_id": calc.remote_job_id,
+                    "descriptors": descriptors, "conformers": geoms})
+            return {"molecules": molecules, "calculations": calculations}
+
+    # --- small key/JSON app state (users, projects) ---
+    def get_state(self, key: str):
+        with Session(self.engine) as s:
+            row = s.get(AppState, key)
+            return row.value if row else None
+
+    def put_state(self, key: str, value) -> None:
+        with Session(self.engine) as s:
+            row = s.get(AppState, key)
+            if row is None:
+                s.add(AppState(key=key, value=value))
+            else:
+                row.value = value
+            s.commit()

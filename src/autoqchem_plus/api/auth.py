@@ -64,3 +64,13 @@ class UserStore:
 
     def exists(self, username: str) -> bool:
         return username in self._users
+
+    def dump(self) -> dict:
+        """Serialize users + sessions for durable persistence."""
+        return {"users": {u: {"salt": v.salt, "pw_hash": v.pw_hash} for u, v in self._users.items()},
+                "tokens": dict(self._tokens)}
+
+    def load(self, data: dict) -> None:
+        for u, d in (data.get("users") or {}).items():
+            self._users[u] = _User(u, d["salt"], d["pw_hash"])
+        self._tokens.update(data.get("tokens") or {})

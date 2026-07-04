@@ -76,6 +76,97 @@ class Services:
         self._projects: Dict[str, dict] = {}         # project id -> project
         self._project_counter = 0
 
+        if self.store is not None:                   # rebuild working set from the DB
+            try:
+                self._hydrate_from_store()
+            except Exception:                        # never let a bad DB block startup
+                pass
+
+    # --- durability: hydrate the in-memory working set + mirror writes ---
+    def _hydrate_from_store(self) -> None:
+        from ..execute import JobRecord, JobSpec, JobStatus
+
+        data = self.store.hydrate()
+        for m in data["molecules"]:
+            self._molecules[m["inchikey"]] = {
+                "inchikey": m["inchikey"], "canonical_smiles": m["canonical_smiles"],
+                "inchi": m.get("inchi"), "formula": m.get("formula"), "tags": m.get("tags", [])}
+        max_n = 0
+        for calc in data["calculations"]:
+            cid = calc.get("external_id")
+            if not cid:
+                self._counter += 1
+                cid = f"calc-{self._counter}"
+            else:
+                try:
+                    max_n = max(max_n, int(cid.rsplit("-", 1)[-1]))
+                except ValueError:
+                    pass
+            try:
+                status = JobStatus(calc.get("status") or "done")
+            except ValueError:
+                status = JobStatus.DONE
+            spec = JobSpec(name=cid, command=[calc.get("engine", "")],
+                           metadata={"inchikey": calc["inchikey"], "engine": calc.get("engine", ""),
+                                     "workflow": calc.get("workflow", "single_point")})
+            self._jobs.put(cid, JobRecord(spec=spec, status=status,
+                                          executor=calc.get("executor") or "store",
+                                          remote_job_id=calc.get("remote_job_id")))
+            self._descriptors[cid] = calc.get("descriptors", [])
+            self._energy[cid] = calc.get("energy_h")
+            self._conformers[cid] = calc.get("conformers", [])
+        self._counter = max(self._counter, max_n)
+
+        if (users := self.store.get_state("users")):
+            self._users.load(users)
+        if (projects := self.store.get_state("projects")):
+            self._projects = {pid: {**p, "shared_with": set(p.get("shared_with", [])),
+                                    "molecules": set(p.get("molecules", []))}
+                              for pid, p in projects.get("projects", {}).items()}
+            self._project_counter = projects.get("counter", 0)
+
+    def _persist_users(self) -> None:
+        if self.store is not None:
+            try:
+                self.store.put_state("users", self._users.dump())
+            except Exception:
+                pass
+
+    def _persist_projects(self) -> None:
+        if self.store is None:
+            return
+        try:
+            ser = {pid: {**p, "shared_with": sorted(p.get("shared_with", set())),
+                         "molecules": sorted(p.get("molecules", set()))}
+                   for pid, p in self._projects.items()}
+            self.store.put_state("projects", {"projects": ser, "counter": self._project_counter})
+        except Exception:
+            pass
+
+    def add_completed_calc(self, inchikey: str, engine: str, *, descriptors: list,
+                           conformers: list, energy_h: Optional[float] = None,
+                           workflow: str = "single_point") -> str:
+        """Register a finished calculation (from a bundle / seed) in memory **and**
+        the durable store, so it survives restarts."""
+        from ..execute import JobRecord, JobSpec, JobStatus
+
+        self._counter += 1
+        cid = f"calc-{self._counter}"
+        spec = JobSpec(name=cid, command=[engine],
+                       metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow})
+        self._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
+        self._descriptors[cid] = descriptors
+        self._energy[cid] = energy_h
+        self._conformers[cid] = conformers
+        if self.store is not None:
+            try:
+                self.store.record_calculation(inchikey, engine, status="done", energy_h=energy_h,
+                                              workflow=workflow, descriptors=descriptors,
+                                              conformers=conformers, external_id=cid)
+            except Exception:
+                pass
+        return cid
+
     # --- molecules (read open / write gated) ---
     def list_molecules(self) -> List[dict]:
         return list(self._molecules.values())
@@ -276,7 +367,7 @@ class Services:
                     self.store.record_calculation(
                         inchikey, engine, kind=getattr(engine_obj, "kind", "dft"),
                         status="done", energy_h=self._energy[calc_id], executor=record.executor,
-                        remote_job_id=record.remote_job_id,
+                        remote_job_id=record.remote_job_id, external_id=calc_id,
                         descriptors=self._descriptors[calc_id],
                         conformers=self._conformers[calc_id])
                 except Exception as exc:
@@ -663,10 +754,14 @@ class Services:
 
     # --- users / auth ---
     def register_user(self, username: str, password: str) -> str:
-        return self._users.register(username, password)   # -> token
+        token = self._users.register(username, password)   # -> token
+        self._persist_users()
+        return token
 
     def login_user(self, username: str, password: str) -> str:
-        return self._users.authenticate(username, password)
+        token = self._users.authenticate(username, password)
+        self._persist_users()
+        return token
 
     def user_for_token(self, token: Optional[str]) -> Optional[str]:
         return self._users.user_for_token(token)
@@ -678,6 +773,7 @@ class Services:
         proj = {"id": pid, "name": name, "owner": owner, "is_public": bool(is_public),
                 "shared_with": set(), "molecules": set()}
         self._projects[pid] = proj
+        self._persist_projects()
         return self._project_view(proj)
 
     @staticmethod
@@ -716,6 +812,7 @@ class Services:
         if not self._users.exists(target_username):
             raise ValueError(f"unknown user {target_username!r}")
         proj["shared_with"].add(target_username)
+        self._persist_projects()
         return self._project_view(proj)
 
     def add_molecule_to_project(self, pid: str, user: str, inchikey: str) -> dict:
@@ -727,6 +824,7 @@ class Services:
         if inchikey not in self._molecules:
             raise MoleculeNotFound(inchikey)
         proj["molecules"].add(inchikey)
+        self._persist_projects()
         return self._project_view(proj)
 
     # --- models / prediction ---
