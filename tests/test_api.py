@@ -93,6 +93,49 @@ def test_predict_with_registered_model():
     assert body["model_version"] == 1 and body["feature_source"] == "dft"
 
 
+def test_train_dataset_model_endpoint():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    rng = np.random.default_rng(0)
+    smis = ["CCO", "CCCO", "CCCCO", "c1ccccc1O", "CC(=O)O", "CCC(=O)O", "CCN", "CCCN",
+            "c1ccccc1N", "CC(C)O", "CCCCCO", "c1ccccc1C", "CCOCC", "CCCCN", "CC(C)N",
+            "c1ccncc1", "CCCCCC", "CCCl", "CCBr", "CCCCCCO"]
+    for i, smi in enumerate(smis):
+        ik = f"IK{i:03d}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": []}
+        a, b = float(rng.normal()), float(rng.normal())
+        cid = f"c{i}"
+        services._jobs.put(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = [
+            {"name": "feat_a", "scope": "global", "atom_index": None, "atom_label": None, "value": a, "units": ""},
+            {"name": "feat_b", "scope": "global", "atom_index": None, "atom_label": None, "value": b, "units": ""},
+            {"name": "target", "scope": "global", "atom_index": None, "atom_label": None, "value": 2 * a - b, "units": ""},
+        ]
+    client = TestClient(create_app(services))
+
+    cols = client.get("/dataset/features").json()["columns"]
+    assert {"feat_a", "feat_b", "target"} <= set(cols)
+
+    r = client.post("/model/train", json={"target": "target", "split": "random",
+                                          "test_frac": 0.25, "cv_folds": 4})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["target"] == "target" and d["n_features"] == 2
+    assert d["metrics"]["cv"]["r2"] > 0.8                 # target is a linear combo of the features
+    assert len(d["parity"]["cv"]) == d["n_molecules"]
+    assert d["importance"][0]["score"] == pytest.approx(1.0)   # top feature normalized to 1
+    # the trained model is registered and now serves /predict for that target
+    p = client.post("/predict", json={"target": "target",
+                                      "features": {"feat_a": 1.0, "feat_b": 0.0}}).json()
+    assert p["mean"] == pytest.approx(2.0, abs=0.6)        # ~ 2*feat_a - feat_b
+
+    # unknown target -> 400
+    assert client.post("/model/train", json={"target": "nope"}).status_code == 400
+
+
 def test_predict_missing_model_404_and_missing_features_422():
     client = TestClient(create_app(Services()))
     assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404

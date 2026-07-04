@@ -269,6 +269,37 @@ function Scatter({coords,labels,mols,embedding}){
        onMouseMove=${e=>show(e,i)} onMouseLeave=${hide}/>`)}
   </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>chemical-space map — ${(embedding||'2D').toUpperCase()} embedding, KMeans clusters · hover a point for its structure</div>`;
 }
+// ---------- parity plot (predicted vs measured) ----------
+function Parity({test,cv,target}){
+  const pts=[...(cv||[]).map(p=>({...p,set:'cv'})),...(test||[]).map(p=>({...p,set:'test'}))]
+    .filter(p=>p.y_pred!=null&&!Number.isNaN(p.y_pred));
+  if(!pts.length)return null;
+  const ys=pts.flatMap(p=>[p.y_true,p.y_pred]); let lo=Math.min(...ys),hi=Math.max(...ys);
+  const pad=((hi-lo)||1)*0.08; lo-=pad; hi+=pad; const W=360,H=360,m=46;
+  const sx=v=>m+(v-lo)/(hi-lo)*(W-m-14), sy=v=>H-m-(v-lo)/(hi-lo)*(H-m-14);
+  const show=(e,p)=>{const t=document.getElementById('tip');t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
+    t.innerHTML=`<div style="text-align:center"><img src="/molecules/${p.molecule}/svg" style="width:110px;height:80px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:3px;opacity:.75">meas ${p.y_true.toFixed(2)} · pred ${p.y_pred.toFixed(2)}</div></div>`;};
+  const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
+  return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
+    <line x1=${sx(lo).toFixed(1)} y1=${sy(lo).toFixed(1)} x2=${sx(hi).toFixed(1)} y2=${sy(hi).toFixed(1)} stroke="var(--mut)" strokeDasharray="5 4" opacity="0.5"/>
+    <line x1=${m} y1=${H-m} x2=${W-8} y2=${H-m} stroke="var(--line)"/><line x1=${m} y1=8 x2=${m} y2=${H-m} stroke="var(--line)"/>
+    ${pts.map((p,i)=>html`<circle key=${i} cx=${sx(p.y_true).toFixed(1)} cy=${sy(p.y_pred).toFixed(1)} r=${p.set==='test'?5:4}
+       fill=${p.set==='test'?'#5983BC':'#8C8DB7'} opacity=${p.set==='test'?0.95:0.5} style=${{cursor:'pointer'}}
+       onMouseMove=${e=>show(e,p)} onMouseLeave=${hide}/>`)}
+    <text x=${W/2} y=${H-10} textAnchor="middle" fontSize="11.5" fill="var(--mut)">measured ${target}</text>
+    <text x=15 y=${H/2} textAnchor="middle" fontSize="11.5" fill="var(--mut)" transform=${`rotate(-90 15 ${H/2})`}>predicted ${target}</text>
+  </svg>`;
+}
+function Importance({items}){
+  if(!items||!items.length)return null;
+  const top=items.slice(0,12), bh=20, gp=7, lblW=150, W=380, H=top.length*(bh+gp)+4;
+  return html`<svg width=${W} height=${H}>${top.map((it,i)=>{const y=i*(bh+gp)+2, w=Math.max(2,it.score*(W-lblW-34));
+    return html`<g key=${i}><text x=${lblW-8} y=${y+bh/2+4} textAnchor="end" fontSize="10.5" fill="var(--mut)">${it.name.length>19?it.name.slice(0,18)+'…':it.name}</text>
+      <rect x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#5983BC" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
+      <text x=${(lblW+w+6).toFixed(1)} y=${y+bh/2+4} fontSize="10" fill="var(--mut)">${it.score.toFixed(2)}</text></g>`;})}
+  </svg>`;
+}
+
 // ---------- sparkline (decorative) ----------
 function Spark({series,color}){
   const W=88,H=40,n=series.length,max=Math.max(...series,1),bw=(W/n);
@@ -298,12 +329,15 @@ function App(){
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
-  const [gap,setGap]=useState(14.6); const [dip,setDip]=useState(1.7); const [pred,setPred]=useState(null);
+  const [mlCols,setMlCols]=useState([]); const [mlTarget,setMlTarget]=useState('');
+  const [mlSplit,setMlSplit]=useState('scaffold'); const [mlTestFrac,setMlTestFrac]=useState(0.25); const [mlCv,setMlCv]=useState(5);
+  const [training,setTraining]=useState(false); const [trained,setTrained]=useState(null);
+  const [pfeat,setPfeat]=useState({}); const [pred,setPred]=useState(null);
   const [user,setUser]=useState(null); const [uname,setUname]=useState(''); const [pw,setPw]=useState('');
   const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
-    refreshMols(); loadTags(); browse();
+    refreshMols(); loadTags(); browse(); loadCols();
     if(authToken)api('/auth/me').then(m=>setUser(m.username)).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); },[]);
   useEffect(()=>{ const t=setInterval(pollCalcs,3000); pollCalcs(); return()=>clearInterval(t); },[]);
@@ -333,8 +367,15 @@ function App(){
       setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){alert('Measure failed: '+e.message);}};
   const analyze=async()=>{setAnalytics('loading');
     try{setAnalytics(await api('/analytics/dataset?'+query().toString()));}catch(e){setAnalytics({note:e.message});}};
-  const predict=async()=>{try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({target:'reactivity',features:{homo_lumo_gap_eV:+gap,dipole:+dip}})}));}catch(e){setPred({err:e.message});}};
+  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);
+    setMlTarget(t=>t||((r.columns||[]).includes('logp')?'logp':(r.columns||[])[0]||''));}).catch(()=>{});
+  const trainModel=async()=>{if(!mlTarget)return;setTraining(true);setTrained(null);setPred(null);
+    try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv})});
+      setTrained(r);setPfeat(r.feature_means||{});}catch(e){alert('Train failed: '+e.message);}finally{setTraining(false);}};
+  const predictOne=async()=>{if(!trained)return;
+    try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:trained.target,features:pfeat})}));}catch(e){setPred({err:e.message});}};
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);return '/export/descriptors.csv?'+p.toString();};
 
   const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();};
@@ -437,6 +478,11 @@ function App(){
           :'—'}</div>`)}</div>`:''}
     </div>
   </section>`;
+
+  const metricCard=(label,val,suffix,foot)=>html`<div className="card stat">
+    <div className="s-label">${label}</div>
+    <div className="s-val" style=${{fontSize:'26px'}}>${val==null?'—':(+val).toFixed(3)}${suffix?html`<span style=${{fontSize:'13px',color:'var(--mut)',fontWeight:600}}> ${suffix}</span>`:''}</div>
+    <div className="s-foot">${foot}</div></div>`;
 
   // ---- views ----
   const views={
@@ -541,16 +587,47 @@ function App(){
         </div>`):html`<div className="empty">No projects yet.</div>`}</div>
     </section>`,
 
-    predict:html`<section className="card" style=${{maxWidth:'640px'}}>
-      <div className="card-h"><h2>Predict property</h2><span className="ct">with uncertainty</span></div>
-      <div className="row">
-        <div><label>HOMO–LUMO gap (eV)</label><input type="number" value=${gap} step="0.1" onInput=${e=>setGap(e.target.value)}/></div>
-        <div><label>Dipole (Debye)</label><input type="number" value=${dip} step="0.1" onInput=${e=>setDip(e.target.value)}/></div>
-      </div>
-      <button onClick=${predict}>Predict "reactivity"</button>
-      ${pred&&html`<div className="mono" style=${{marginTop:'18px',fontSize:'16px'}}>${pred.err?('error: '+pred.err):
-        html`reactivity = <b style=${{color:'var(--acc-l)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(${pred.feature_source} v${pred.model_version})</span>`}</div>`}
-    </section>`,
+    predict:html`<div>
+      <section className="card">
+        <div className="card-h"><h2>Train a property model</h2>${mlCols.length?html`<span className="ct">${mlCols.length} descriptors</span>`:''}</div>
+        <div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Target property</label><select value=${mlTarget} onChange=${e=>setMlTarget(e.target.value)}>${mlCols.map(c=>html`<option key=${c}>${c}</option>`)}</select></div>
+          <div style=${{flex:'0 0 150px'}}><label>Split</label><select value=${mlSplit} onChange=${e=>setMlSplit(e.target.value)}><option value="scaffold">scaffold</option><option value="random">random</option></select></div>
+          <div style=${{flex:'0 0 120px'}}><label>Test fraction</label><input type="number" step="0.05" min="0.1" max="0.5" value=${mlTestFrac} onInput=${e=>setMlTestFrac(e.target.value)}/></div>
+          <div style=${{flex:'0 0 110px'}}><label>CV folds</label><input type="number" step="1" min="2" max="10" value=${mlCv} onInput=${e=>setMlCv(e.target.value)}/></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} disabled=${training} onClick=${trainModel}>${training?'Training…':'Train model'}</button></div>
+        </div>
+        <div className="hint">Learns the target descriptor from the other ${Math.max(0,mlCols.length-1)} features. A held-out <b>${mlSplit}</b> split scores generalization; <b>${mlCv}-fold</b> CV scores stability.</div>
+      </section>
+      ${trained&&html`
+        <section className="card">
+          <div className="card-h"><h2>Model performance · ${trained.target}</h2><span className="ct">v${trained.model_version}</span></div>
+          <div className="stats" style=${{gridTemplateColumns:'repeat(4,1fr)',marginBottom:'6px'}}>
+            ${metricCard('Test R²',trained.metrics.test.r2,'',trained.split.n_test+' held-out · '+trained.split.method)}
+            ${metricCard('Test RMSE',trained.metrics.test.rmse,'',trained.target+' units')}
+            ${metricCard('CV R²',trained.metrics.cv.r2,trained.metrics.cv.r2_std!=null?'±'+trained.metrics.cv.r2_std.toFixed(2):'',trained.metrics.cv.folds+'-fold out-of-fold')}
+            ${metricCard('CV RMSE',trained.metrics.cv.rmse,'',trained.n_molecules+' molecules')}
+          </div>
+          <div style=${{display:'flex',gap:'34px',flexWrap:'wrap',marginTop:'10px'}}>
+            <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Parity — predicted vs measured</div>
+              <${Parity} test=${trained.parity.test} cv=${trained.parity.cv} target=${trained.target}/>
+              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}><span style=${{color:'#5983BC'}}>●</span> held-out test&nbsp;&nbsp;<span style=${{color:'#8C8DB7'}}>●</span> CV out-of-fold · hover a point for its structure</div></div>
+            <div style=${{flex:1,minWidth:'340px'}}><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Feature importance</div>
+              <${Importance} items=${trained.importance}/></div>
+          </div>
+        </section>
+        <section className="card">
+          <div className="card-h"><h2>Predict a single molecule</h2><span className="ct">${trained.feature_names.length} features</span></div>
+          <div className="hint" style=${{marginTop:0,marginBottom:'12px'}}>Prefilled with dataset means — tweak any feature, then predict <b>${trained.target}</b> with uncertainty.</div>
+          <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(190px,1fr))',gap:'12px'}}>
+            ${trained.feature_names.map(f=>html`<div key=${f}><label style=${{margin:'0 0 5px'}}>${f}</label>
+              <input type="number" step="0.1" value=${pfeat[f]!=null?pfeat[f]:''} onInput=${e=>setPfeat(p=>({...p,[f]:parseFloat(e.target.value)}))}/></div>`)}
+          </div>
+          <button style=${{width:'auto'}} onClick=${predictOne}>Predict ${trained.target}</button>
+          ${pred&&html`<div className="mono" style=${{marginTop:'16px',fontSize:'16px'}}>${pred.err?('error: '+pred.err):
+            html`${trained.target} = <b style=${{color:'var(--acc-l)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(v${pred.model_version})</span>`}</div>`}
+        </section>`}
+    </div>`,
   };
 
   return html`<div className="app">

@@ -28,6 +28,7 @@ from .schemas import (
     PredictIn,
     PredictOut,
     ProjectIn,
+    TrainIn,
     ProjectMoleculeIn,
     ProjectOut,
     ShareIn,
@@ -214,6 +215,16 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
                                         corr_threshold=corr_threshold)
 
+    @app.get("/dataset/features")
+    def dataset_features(tag: Optional[str] = None, substructure: Optional[str] = None,
+                         smiles: Optional[str] = None, preset: str = "all",
+                         aggregation: str = "mean"):
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"columns": services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)}
+
     @app.get("/export/descriptors.csv", include_in_schema=False)
     def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
                            smiles: Optional[str] = None, preset: str = "min_max",
@@ -298,7 +309,22 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return Response(content=csv_text, media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
 
-    # --- property prediction: read (inference) ---
+    # --- property prediction: train + inference ---
+    @app.get("/model/targets")
+    def model_targets():
+        return services.list_models()
+
+    @app.post("/model/train")
+    def train_model(req: TrainIn):
+        try:
+            mols = services.browse_molecules(tag=req.tag, substructure=req.substructure,
+                                             smiles=req.smiles)
+            return services.train_dataset_model(
+                mols, target=req.target, preset=req.preset, aggregation=req.aggregation,
+                split=req.split, test_frac=req.test_frac, cv_folds=req.cv_folds, alpha=req.alpha)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.post("/predict", response_model=PredictOut)
     def predict(req: PredictIn):
         try:

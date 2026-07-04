@@ -574,3 +574,122 @@ class Services:
         x = [[features[n] for n in fitted.feature_names]]
         mean, std = fitted.model.predict(x)
         return float(mean[0]), float(std[0]), fitted.record
+
+    def list_models(self) -> list:
+        """Registered predictors: target, version, feature set, test metrics."""
+        out = []
+        for target, fitted in self._models.items():
+            out.append({"target": target, "version": fitted.record.version,
+                        "feature_source": fitted.record.feature_source,
+                        "n_features": len(fitted.feature_names),
+                        "feature_names": list(fitted.feature_names),
+                        "metrics": dict(fitted.record.metrics)})
+        return sorted(out, key=lambda m: m["target"])
+
+    def dataset_feature_columns(self, molecules: list, preset: str = "all",
+                                aggregation: str = "mean") -> list:
+        columns, _ = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
+        return columns
+
+    def train_dataset_model(self, molecules: list, *, target: str, preset: str = "all",
+                            aggregation: str = "mean", split: str = "scaffold",
+                            test_frac: float = 0.25, cv_folds: int = 5, alpha: float = 1.0,
+                            n_estimators: int = 25, seed: int = 0) -> dict:
+        """Train a property model on the dataset descriptor matrix.
+
+        The target is one descriptor column; the model learns it from the others.
+        Produces a scaffold/random held-out split, k-fold out-of-fold predictions,
+        parity points, feature importance, and registers the fitted model so the
+        single-point ``/predict`` uses this exact feature set."""
+        import numpy as np
+        from sklearn.model_selection import KFold
+
+        from ..model import BootstrapEnsembleRegressor
+        from ..model.evaluate import regression_metrics
+        from ..model.registry import ModelRecord
+        from ..model.split import scaffold_split
+        from ..model.train import dataset_hash
+
+        columns, rows = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
+        if target not in columns:
+            raise ValueError(f"target {target!r} is not a descriptor column in this dataset")
+        feat_cols = [c for c in columns if c != target]
+        if not feat_cols:
+            raise ValueError("need at least one feature column besides the target")
+        data = [r for r in rows if r.get(target) is not None]
+        if len(data) < 6:
+            raise ValueError("need >= 6 molecules with the target descriptor to train")
+
+        X = np.array([[r.get(c) for c in feat_cols] for r in data], dtype=float)
+        y = np.array([r.get(target) for r in data], dtype=float)
+        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
+        nan = np.isnan(X)
+        X[nan] = np.take(col_mean, np.where(nan)[1])
+        mols = [r["molecule"] for r in data]
+        smiles = [self._molecules.get(ik, {}).get("canonical_smiles", "C") for ik in mols]
+        n = len(data)
+
+        # held-out split (scaffold by default; fall back to random if scaffolds fail)
+        train_idx: list = []
+        test_idx: list = []
+        if split == "scaffold":
+            try:
+                tr, va, te = scaffold_split(smiles, frac_train=1 - test_frac,
+                                            frac_val=0.0, frac_test=test_frac)
+                train_idx, test_idx = sorted(tr + va), te
+            except Exception:
+                split = "random"
+        if split != "scaffold" or not test_idx:
+            split = "random"
+            rng = np.random.default_rng(seed)
+            perm = rng.permutation(n)
+            n_test = max(1, int(round(test_frac * n)))
+            test_idx = sorted(perm[:n_test].tolist())
+            train_idx = sorted(perm[n_test:].tolist())
+
+        model = BootstrapEnsembleRegressor(n_estimators=n_estimators, alpha=alpha, seed=seed)
+        model.fit(X[train_idx], y[train_idx])
+        test_metrics, test_parity = {}, []
+        if test_idx:
+            mean, _ = model.predict(X[test_idx])
+            test_metrics = regression_metrics(y[test_idx], mean)
+            test_parity = [{"molecule": mols[i], "y_true": float(y[i]), "y_pred": float(m)}
+                           for i, m in zip(test_idx, mean)]
+
+        # k-fold out-of-fold predictions for a CV parity plot
+        k = max(2, min(cv_folds, n))
+        oof = np.full(n, np.nan)
+        fold_r2 = []
+        for tr_i, va_i in KFold(n_splits=k, shuffle=True, random_state=seed).split(X):
+            m = BootstrapEnsembleRegressor(n_estimators=n_estimators, alpha=alpha, seed=seed)
+            m.fit(X[tr_i], y[tr_i])
+            oof[va_i] = m.predict(X[va_i], return_std=False)
+            fm = regression_metrics(y[va_i], oof[va_i])
+            if fm["r2"] is not None:
+                fold_r2.append(fm["r2"])
+        cv_metrics = regression_metrics(y, oof)
+        cv_metrics["r2_std"] = float(np.std(fold_r2)) if fold_r2 else None
+        cv_metrics["folds"] = k
+        cv_parity = [{"molecule": mols[i], "y_true": float(y[i]), "y_pred": float(oof[i])}
+                     for i in range(n)]
+
+        # feature importance = |mean standardized ridge coefficient| (0..1)
+        w = np.abs(model._weights.mean(axis=0))
+        wmax = float(w.max()) or 1.0
+        importance = [{"name": nm, "score": float(s / wmax)}
+                      for nm, s in sorted(zip(feat_cols, w), key=lambda t: t[1], reverse=True)]
+
+        version = self._registry.next_version(f"{target}:dataset")
+        record = ModelRecord(f"{target}:dataset", version, target, "dft", feat_cols,
+                             dataset_hash(X, y), split=split, metrics=test_metrics)
+        self.register_model(target, model, feat_cols, record)
+
+        return {
+            "target": target, "n_molecules": n, "n_features": len(feat_cols),
+            "feature_names": feat_cols,
+            "feature_means": {c: float(v) for c, v in zip(feat_cols, col_mean)},
+            "split": {"method": split, "n_train": len(train_idx), "n_test": len(test_idx)},
+            "metrics": {"test": test_metrics, "cv": cv_metrics},
+            "parity": {"test": test_parity, "cv": cv_parity},
+            "importance": importance, "model_version": version,
+        }

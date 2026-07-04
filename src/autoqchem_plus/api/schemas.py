@@ -95,6 +95,19 @@ class GeometryMeasureIn(BaseModel):
     measurements: List[Measurement]
 
 
+class TrainIn(BaseModel):
+    target: str = Field(description="descriptor column to predict from the others")
+    tag: Optional[str] = None
+    substructure: Optional[str] = None
+    smiles: Optional[str] = None
+    preset: str = "all"
+    aggregation: str = "mean"
+    split: str = Field(default="scaffold", description="scaffold | random")
+    test_frac: float = 0.25
+    cv_folds: int = 5
+    alpha: float = 1.0
+
+
 class PredictIn(BaseModel):
     target: str
     features: Dict[str, float] = Field(description="feature name -> value")
