@@ -204,6 +204,35 @@ def test_descriptors_electronic_spectroscopic_thermo():
     assert units["enthalpy"] == "Hartree" and units["nmr_shielding"] == "ppm"
 
 
+def test_gaussian_log_extended_descriptors():
+    """auto-qchem parity: APT charges, NBO decomposition, NMR anisotropy."""
+    from autoqchem_plus.featurize.gaussian_log import (
+        parse_apt_charges, parse_nmr_anisotropy, parse_npa_decomposition)
+    apt = parse_apt_charges(" APT charges:\n               1\n"
+                            "     1  C    0.500943\n     2  O   -0.584564\n")
+    assert apt[0] == ("C", pytest.approx(0.500943))
+    npa = parse_npa_decomposition(
+        " Summary of Natural Population Analysis:\n"
+        "    Atom  No    Charge      Core      Valence   Rydberg    Total\n"
+        " ----------------------------------------------------------------\n"
+        "      C    1   -0.33296      1.99954     4.31863    0.01480     6.33296\n"
+        "      O    2   -0.74641      1.99984     6.73301    0.01356     8.74641\n")
+    assert npa[0]["npa_core"] == pytest.approx(1.99954)
+    assert npa[1]["npa_valence"] == pytest.approx(6.73301)
+    ani = parse_nmr_anisotropy("      1  C    Isotropic =   136.1719   Anisotropy =    75.6375\n")
+    assert ani[0] == ("C", pytest.approx(75.6375))
+
+
+def test_plane_angle_measurement():
+    import numpy as np
+    from autoqchem_plus.featurize.geometry import measure
+    # xy-plane (0,1,2) vs xz-plane (3,4,5) -> 90 degrees
+    coords = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0],
+                       [0, 0, 0], [1, 0, 0], [0, 0, 1]], dtype=float)
+    m = measure(["C"] * 6, coords, "plane_angle", [0, 1, 2, 3, 4, 5])
+    assert m["value"] == pytest.approx(90.0, abs=1e-6)
+
+
 def test_orca_log_parser():
     """ORCA descriptors regex-parsed (cclib fails on ORCA 6 multi-step logs)."""
     from autoqchem_plus.featurize.orca_log import descriptors_from_orca_text
