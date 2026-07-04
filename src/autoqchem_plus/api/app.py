@@ -209,13 +209,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/analytics/dataset")
     def analytics_dataset(tag: Optional[str] = None, substructure: Optional[str] = None,
                           smiles: Optional[str] = None, preset: str = "all",
-                          aggregation: str = "mean", corr_threshold: float = 0.95):
+                          aggregation: str = "mean", corr_threshold: float = 0.95,
+                          n_neighbors: Optional[int] = None):
         try:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
-                                        corr_threshold=corr_threshold)
+                                        corr_threshold=corr_threshold, n_neighbors=n_neighbors)
 
     @app.get("/analytics/substructure")
     def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):

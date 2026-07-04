@@ -62,6 +62,20 @@ def test_cluster_molecules_returns_labels_and_coords():
     assert len(set(res["labels"])) >= 2
 
 
+def test_cluster_molecules_medoids_and_dendrogram():
+    rng = np.random.default_rng(3)
+    X = np.vstack([rng.normal(0, 0.3, (12, 4)), rng.normal(6, 0.3, (12, 4))])
+    res = cluster_molecules(X, n_clusters=2, n_neighbors=5)
+    # one medoid per cluster, indexing valid points in the right cluster
+    med = res["medoids"]
+    assert set(med) == {"0", "1"}
+    for lab, idx in med.items():
+        assert 0 <= idx < 24 and res["labels"][idx] == int(lab)
+    # dendrogram coordinates present for the diversity panel
+    d = res["dendrogram"]
+    assert d and len(d["icoord"]) == len(d["dcoord"]) and len(d["icoord"]) > 0
+
+
 def test_analyze_matrix_full():
     X, names = _matrix()
     res = analyze_matrix(X, names, corr_threshold=0.95)

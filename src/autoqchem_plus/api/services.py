@@ -589,7 +589,8 @@ class Services:
         return d.GetDrawingText()
 
     def analyze_dataset(self, molecules: list, preset: str = "all",
-                        aggregation: str = "mean", corr_threshold: float = 0.95) -> dict:
+                        aggregation: str = "mean", corr_threshold: float = 0.95,
+                        n_neighbors: Optional[int] = None) -> dict:
         """Feature analytics over the queried molecules' descriptor matrix."""
         import numpy as np
 
@@ -607,7 +608,7 @@ class Services:
         # pass the RAW matrix (with any NaN/inf) so analyze_matrix can report why
         # each feature is dropped; it imputes internally for correlation/clustering.
         X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
-        result = analyze_matrix(X, columns, corr_threshold=corr_threshold)
+        result = analyze_matrix(X, columns, corr_threshold=corr_threshold, n_neighbors=n_neighbors)
         result["molecules"] = mol_ids
         return result
 
