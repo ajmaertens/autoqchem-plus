@@ -204,6 +204,31 @@ def test_descriptors_electronic_spectroscopic_thermo():
     assert units["enthalpy"] == "Hartree" and units["nmr_shielding"] == "ppm"
 
 
+def test_gaussian_log_chelpg_nmr_fallback():
+    """CHelpG + GIAO NMR recovered by regex when cclib drops them (chained logs)."""
+    from autoqchem_plus.featurize.gaussian_log import (
+        parse_chelpg_charges, parse_nmr_isotropic)
+    text = (
+        " Charges from ESP fit, RMS=   0.00236 RRMS=   0.15394:\n"
+        " ESP charges:\n"
+        "               1\n"
+        "     1  C    0.184304\n"
+        "     2  O   -0.599836\n"
+        "     3  H    0.053873\n"
+        " Sum of ESP charges =   0.00000\n"
+        " SCF GIAO Magnetic shielding tensor (ppm):\n"
+        "      1  C    Isotropic =   136.1719   Anisotropy =    75.6375\n"
+        "      2  O    Isotropic =   324.9696   Anisotropy =   104.2734\n"
+        "      3  H    Isotropic =    28.3246   Anisotropy =     7.3584\n"
+    )
+    chelpg = parse_chelpg_charges(text)
+    assert chelpg[0] == ("C", pytest.approx(0.184304))
+    assert chelpg[1][1] == pytest.approx(-0.599836)
+    nmr = parse_nmr_isotropic(text)
+    assert nmr[0] == ("C", pytest.approx(136.1719))
+    assert nmr[2][1] == pytest.approx(28.3246)
+
+
 # --- geometric descriptors via morféus (Phase pre-D) ---
 
 def test_geometric_descriptors_vbur():

@@ -30,6 +30,7 @@ class DatasetMolecule(BaseModel):
     formula: Optional[str] = None
     tags: List[str] = []
     n_calcs: int = 0
+    calc_id: Optional[str] = None       # representative calc for the detail view
     has_descriptors: bool = False
 
 

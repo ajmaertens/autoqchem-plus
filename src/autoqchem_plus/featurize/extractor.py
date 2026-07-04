@@ -243,4 +243,11 @@ def extract(path: str) -> ExtractionResult:
         raise ValueError(
             f"cclib could not parse {path!r} -- unsupported format or truncated output"
         )
-    return descriptors_from_ccdata(data)
+    result = descriptors_from_ccdata(data)
+    # recover Gaussian sections cclib drops from chained logs (CHelpG, NMR)
+    try:
+        from .gaussian_log import supplement_from_gaussian_log
+        supplement_from_gaussian_log(path, result)
+    except Exception:
+        pass
+    return result

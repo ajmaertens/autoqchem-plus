@@ -125,10 +125,13 @@ class Services:
             if smarts is not None and not self._matches_smarts(m["canonical_smiles"], smarts):
                 continue
             calc_ids = self._calc_ids_for(ik)
+            # representative calc for the detail view: prefer one with descriptors
+            calc_id = next((c for c in calc_ids if self._descriptors.get(c)),
+                           calc_ids[0] if calc_ids else None)
             rows.append({
                 "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
                 "formula": m.get("formula"), "tags": m.get("tags", []),
-                "n_calcs": len(calc_ids),
+                "n_calcs": len(calc_ids), "calc_id": calc_id,
                 "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
             })
         return rows

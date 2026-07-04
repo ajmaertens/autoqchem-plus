@@ -75,7 +75,7 @@
   .page-h{font-size:22px;font-weight:800;margin:0 0 3px}
   .crumb{color:var(--mut);font-size:13.5px;margin:0 0 22px}
   .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
-  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-bottom:22px}
+  .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
 
   .card{background:var(--surface);border-radius:var(--r);padding:24px;box-shadow:var(--shadow)}
@@ -298,6 +298,24 @@ function Importance({items}){
       <rect x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#5983BC" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
       <text x=${(lblW+w+6).toFixed(1)} y=${y+bh/2+4} fontSize="10" fill="var(--mut)">${it.score.toFixed(2)}</text></g>`;})}
   </svg>`;
+}
+
+// ---------- silhouette sweep (k selection) ----------
+function Silhouette({curve,chosen}){
+  if(!curve||!curve.length)return null;
+  const W=300,H=190,p=34; const ks=curve.map(c=>c.k),ss=curve.map(c=>c.score);
+  const kmin=Math.min(...ks),kmax=Math.max(...ks),smin=Math.min(0,...ss),smax=Math.max(...ss);
+  const sx=k=>p+(kmax>kmin?(k-kmin)/(kmax-kmin):.5)*(W-p-12);
+  const sy=s=>H-p-(smax>smin?(s-smin)/(smax-smin):.5)*(H-p-12);
+  const line=curve.map(c=>`${sx(c.k).toFixed(1)},${sy(c.score).toFixed(1)}`).join(' ');
+  return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
+    <line x1=${p} y1=${H-p} x2=${W-8} y2=${H-p} stroke="var(--line)"/><line x1=${p} y1=8 x2=${p} y2=${H-p} stroke="var(--line)"/>
+    <polyline points=${line} fill="none" stroke="#5983BC" strokeWidth="2"/>
+    ${curve.map((c,i)=>html`<g key=${i}><circle cx=${sx(c.k).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.k===chosen?5.5:3.5}
+       fill=${c.k===chosen?'#0E7C7B':'#5983BC'}/><text x=${sx(c.k).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.k}</text></g>`)}
+    <text x=${(p+(W-8))/2} y=${H-6} textAnchor="middle" fontSize="10" fill="var(--mut)">k clusters</text>
+    <text x=12 y=${(H-p)/2+4} textAnchor="middle" fontSize="10" fill="var(--mut)" transform=${`rotate(-90 12 ${(H-p)/2+4})`}>silhouette</text>
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>silhouette vs k — peak (teal) is the chosen cluster count</div>`;
 }
 
 // ---------- sparkline (decorative) ----------
@@ -526,7 +544,7 @@ function App(){
       </div>
     </div>`,
 
-    dataset:html`<section className="card">
+    dataset:html`<div><section className="card">
       <div className="card-h"><h2>Dataset browser</h2>${dataset.length?html`<span className="ct">${dataset.length}</span>`:''}</div>
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
@@ -535,7 +553,8 @@ function App(){
       </div>
       ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Search “${q}” — ${shown.length} of ${dataset.length} match.</div>`:''}
       ${shown.length>60&&html`<div className="hint">Showing 60 of ${shown.length} molecules — analytics & export use all ${dataset.length}.</div>`}
-      <div className="grid">${shown.length?shown.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard" onClick=${()=>drawMol(m)}>
+      <div className="grid">${shown.length?shown.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard"
+        onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
         <div className="thumb"><img src=${`/molecules/${m.inchikey}/svg?t=${Date.now()}`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
         <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
@@ -562,9 +581,19 @@ function App(){
               <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/>
               <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}
                 mols=${analytics.molecules} embedding=${analytics.clusters.embedding}/>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Cluster-count selection</div>
+                <${Silhouette} curve=${analytics.clusters.silhouette_curve} chosen=${analytics.clusters.n_clusters}/></div>
+            </div>
+            <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:'18px',marginTop:'16px',borderTop:'1px dashed var(--line)',paddingTop:'14px'}}>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Feature pruning</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>kept <span className="energy">${analytics.pruned.kept.length}</span> · dropped ${analytics.pruned.dropped.length} (|r| > 0.95) · ${analytics.near_constant.length} near-constant</div>
+                ${analytics.pruned.dropped.length?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>dropped: ${analytics.pruned.dropped.slice(0,12).join(', ')}${analytics.pruned.dropped.length>12?` +${analytics.pruned.dropped.length-12} more`:''}</div>`:''}</div>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Dimensionality reduction</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()} → 2D${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
+                <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>KMeans k = ${analytics.clusters.n_clusters}, chosen at the silhouette peak${analytics.clusters.silhouette!=null?` (score ${analytics.clusters.silhouette})`:''} over k = 2…${(analytics.clusters.silhouette_curve&&analytics.clusters.silhouette_curve.length)?analytics.clusters.silhouette_curve[analytics.clusters.silhouette_curve.length-1].k:'?'}</div></div>
             </div></div>`}
       </div>
-    </section>`,
+    </section>${detail&&detailCard}</div>`,
 
     projects:html`<section className="card">
       <div className="card-h"><h2>Projects / folders</h2>${projects.length?html`<span className="ct">${projects.length}</span>`:''}</div>
@@ -602,7 +631,7 @@ function App(){
       ${trained&&html`
         <section className="card">
           <div className="card-h"><h2>Model performance · ${trained.target}</h2><span className="ct">v${trained.model_version}</span></div>
-          <div className="stats" style=${{gridTemplateColumns:'repeat(4,1fr)',marginBottom:'6px'}}>
+          <div className="stats" style=${{gridTemplateColumns:'repeat(4,minmax(0,1fr))',marginBottom:'6px'}}>
             ${metricCard('Test R²',trained.metrics.test.r2,'',trained.split.n_test+' held-out · '+trained.split.method)}
             ${metricCard('Test RMSE',trained.metrics.test.rmse,'',trained.target+' units')}
             ${metricCard('CV R²',trained.metrics.cv.r2,trained.metrics.cv.r2_std!=null?'±'+trained.metrics.cv.r2_std.toFixed(2):'',trained.metrics.cv.folds+'-fold out-of-fold')}

@@ -72,17 +72,19 @@ def choose_k_silhouette(Xs: np.ndarray, k_max: int = 10) -> "tuple[int, Optional
 
     n = Xs.shape[0]
     if n < 3:
-        return 1, None, np.zeros(n, dtype=int)
+        return 1, None, np.zeros(n, dtype=int), []
     best = (1, None, np.zeros(n, dtype=int))
     best_s = -1.0
+    curve = []
     for k in range(2, min(k_max, n - 1) + 1):
         labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(Xs)
         if len(set(labels)) < 2:
             continue
         s = float(silhouette_score(Xs, labels))
+        curve.append({"k": int(k), "score": round(s, 4)})
         if s > best_s:
             best_s, best = s, (k, s, labels)
-    return best
+    return (*best, curve)
 
 
 def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
@@ -103,6 +105,8 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
     from sklearn.preprocessing import StandardScaler
 
     Xs = StandardScaler().fit_transform(X)
+    n_neighbors = None
+    explained_variance = None
     try:
         import umap  # type: ignore
 
@@ -113,11 +117,14 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
     except Exception:
         from sklearn.decomposition import PCA
 
-        coords = PCA(n_components=min(2, Xs.shape[1]), random_state=0).fit_transform(Xs)
+        pca = PCA(n_components=min(2, Xs.shape[1]), random_state=0)
+        coords = pca.fit_transform(Xs)
+        explained_variance = [round(float(v), 4) for v in pca.explained_variance_ratio_]
         if coords.shape[1] == 1:
             coords = np.hstack([coords, np.zeros((n, 1))])
         embed = "pca"
 
+    curve = []
     if n_clusters is not None:
         from sklearn.cluster import KMeans
 
@@ -125,11 +132,13 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
         labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(Xs)
         sil = None
     else:
-        k, sil, labels = choose_k_silhouette(Xs)
+        k, sil, labels, curve = choose_k_silhouette(Xs)
     return {"coords": np.asarray(coords, dtype=float).tolist(),
             "labels": [int(v) for v in labels],
             "method": f"{embed}+kmeans", "embedding": embed,
-            "n_clusters": int(k), "silhouette": (round(sil, 3) if sil is not None else None)}
+            "n_clusters": int(k), "silhouette": (round(sil, 3) if sil is not None else None),
+            "silhouette_curve": curve, "n_neighbors": n_neighbors,
+            "explained_variance": explained_variance}
 
 
 def analyze_matrix(X: np.ndarray, names: Sequence[str], *,
