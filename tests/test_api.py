@@ -136,6 +136,18 @@ def test_train_dataset_model_endpoint():
     assert client.post("/model/train", json={"target": "nope"}).status_code == 400
 
 
+def test_submit_records_conformer_source_and_options():
+    services = Services(known_engines=("gaussian",))     # no executor -> records, doesn't run
+    services._molecules["IK"] = {"inchikey": "IK", "canonical_smiles": "CCO", "tags": []}
+    rec = services.submit_calculation(
+        "IK", "gaussian", "single_point", conformer_source="crest",
+        options={"functional": "B3LYP", "basis": "def2-SVP", "solvent": "Water",
+                 "solvation_model": "SMD"})
+    md = rec.spec.metadata
+    assert md["conformer_source"] == "crest"
+    assert md["options"]["functional"] == "B3LYP" and md["options"]["solvent"] == "Water"
+
+
 def test_modelable_target_filter_excludes_counts():
     assert not Services._is_modelable_target("num_h_donors")
     assert not Services._is_modelable_target("aromatic_rings")

@@ -25,6 +25,14 @@ def parse_energy(stdout: str) -> Optional[float]:
     return float(matches[-1].group(1)) if matches else None
 
 
+def _orca_solv(solvent: Optional[str], solvation: Optional[str]) -> str:
+    """ORCA implicit-solvation keyword, e.g. ' CPCM(Water)'."""
+    if not solvent:
+        return ""
+    model = (solvation or "CPCM").upper()
+    return f" {'CPCM' if model == 'SMD' else model}({solvent})"   # SMD toggled via %cpcm smd true
+
+
 def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
                      charge: int = 0, mult: int = 1) -> None:
     header = f"! {method} {basis} SP" if basis else f"! {method} SP"
@@ -35,22 +43,75 @@ def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
         f.write("\n".join(lines) + "\n")
 
 
+def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
+                            opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
+                            charge: int = 0, mult: int = 1, nprocs: int = 4, tddft: bool = True,
+                            nmr: bool = True, nroots: int = 10,
+                            solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
+    """A chained ORCA job (`$new_job` steps) mirroring the Gaussian workflow:
+
+    1. Opt + Freq at ``opt_basis`` (+ CHELPG / Hirshfeld charges);
+    2. SP at ``sp_basis`` reading the optimized geometry (job.xyz) + charges;
+    3. TD-DFT (`%tddft nroots N`); 4. GIAO NMR.
+
+    ORCA writes the optimized geometry to ``job.xyz``; later steps read it via
+    ``* xyzfile ... job.xyz *``. (ORCA has no native NBO, so charge schemes are
+    Mulliken / Loewdin / Hirshfeld / CHELPG.)"""
+    s = _orca_solv(solvent, solvation)
+    pal = f"%pal nprocs {nprocs} end"
+    geom = [f"* xyz {charge} {mult}"] + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}"
+                                         for sym, x, y, z in atoms] + ["*"]
+    blocks = ["\n".join([f"! {method} {opt_basis} Opt Freq CHELPG Hirshfeld{s}", pal] + geom)]
+    xyzref = f"* xyzfile {charge} {mult} job.xyz *"
+    blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} CHELPG Hirshfeld{s}", pal, xyzref]))
+    if tddft:
+        blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}", pal,
+                                 f"%tddft nroots {nroots} end", xyzref]))
+    if nmr:
+        blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} NMR{s}", pal, xyzref]))
+    with open(inp_path, "w") as f:
+        f.write("\n\n".join(blocks) + "\n")
+
+
 class ORCAEngine(Engine):
     name = "orca"
     kind = "dft"
 
-    def __init__(self, binary: str = "orca"):
+    def __init__(self, binary: str = "orca", method: str = "B97-3c",
+                 opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
+                 nprocs: int = 4, tddft: bool = True, linked: bool = False,
+                 properties: bool = False, slot_mem: str = "6G", walltime: str = "02:00:00"):
         self.binary = binary
+        self.method = method
+        self.opt_basis = opt_basis
+        self.sp_basis = sp_basis
+        self.nprocs = nprocs
+        self.tddft = tddft
+        self.linked = linked or properties          # full opt->freq->sp->tddft->nmr chain
+        self.slot_mem = slot_mem
+        self.walltime = walltime
 
-    def build_jobspec(self, input_xyz: str, workdir: str, *, method: str = "B97-3c",
+    def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
                       basis: Optional[str] = None, charge: int = 0, mult: int = 1,
+                      solvent: Optional[str] = None, solvation: Optional[str] = None,
                       **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
         inp_path = os.path.join(workdir, "job.inp")
-        write_orca_input(inp_path, read_xyz(input_xyz), method, basis, charge, mult)
+        if self.linked:
+            write_orca_linked_input(
+                inp_path, read_xyz(input_xyz), method=method or self.method,
+                opt_basis=basis or self.opt_basis, sp_basis=self.sp_basis, charge=charge,
+                mult=mult, nprocs=self.nprocs, tddft=self.tddft, nmr=True,
+                solvent=solvent, solvation=solvation)
+            return JobSpec(name="orca_linked", command=[self.binary, "job.inp"], workdir=workdir,
+                           metadata={"engine": self.name, "method": method or self.method,
+                                     "workflow": "linked"},
+                           resources={"pe_shared": self.nprocs, "mem": self.slot_mem,
+                                      "walltime": self.walltime})
+        write_orca_input(inp_path, read_xyz(input_xyz), method or self.method, basis, charge, mult)
         # ORCA is invoked with the input file's basename from within workdir
         return JobSpec(name="orca_sp", command=[self.binary, "job.inp"], workdir=workdir,
-                       metadata={"engine": self.name, "method": method, "basis": basis})
+                       metadata={"engine": self.name, "method": method or self.method, "basis": basis})
 
     def parse(self, result: JobResult, workdir: str) -> EngineOutput:
         stdout = ""

@@ -36,12 +36,12 @@ def build_demo_services() -> Services:
                            walltime="00:30:00", mem="8G")
     engines = {
         "xtb": XTBEngine(),
-        "orca": ORCAEngine(binary=orca_bin),
-        # descriptor-rich DFT: Opt + Freq + NBO/CHelpG/Hirshfeld charges (roadmap 4b)
+        # descriptor-rich DFT chains: opt -> freq -> SP -> TD-DFT -> NMR
+        "orca": ORCAEngine(binary=orca_bin, properties=True),
         "gaussian": GaussianEngine(properties=True),
-        "crest": CRESTEngine(binary=crest_bin),  # GFN2-xTB conformer search
+        "crest": CRESTEngine(binary=crest_bin),  # conformer *source*, not a QM engine
     }
-    services = Services(known_engines=("xtb", "orca", "gaussian", "crest"),
+    services = Services(known_engines=("xtb", "orca", "gaussian"),
                         executor=executor, engines=engines)
     _register_toy_model(services)
     return services
@@ -82,6 +82,20 @@ def build_offline_services() -> Services:
             t = open(result.stdout_path).read() if result.stdout_path and os.path.isfile(result.stdout_path) else ""
             return EngineOutput(engine="xtb", energy_h=xtb_energy(t))
 
+    class OfflineORCA(Engine):
+        # ORCA runs the same full chain (opt->freq->sp->tddft->nmr); the offline
+        # stub reuses the bundled DFT log so the UI shows a rich descriptor set.
+        name, kind, descriptor_log = "orca", "dft", "mol.log"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            code = (f"import shutil,time; time.sleep(1); "
+                    f"shutil.copy({sample!r}, {os.path.join(workdir, 'mol.log')!r})")
+            return JobSpec(name="orca", workdir=workdir, metadata={"engine": "orca"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            p = os.path.join(workdir, "mol.log")
+            t = open(p, errors="ignore").read() if os.path.isfile(p) else ""
+            return EngineOutput(engine="orca", energy_h=g16_energy(t))
+
     ensemble = os.path.join(os.path.dirname(__file__), "samples", "crest_ensemble.xyz")
 
     class OfflineCREST(Engine):
@@ -103,10 +117,13 @@ def build_offline_services() -> Services:
     # MLIP runs via the LocalExecutor (no cluster); 'mock' is torch-free, real
     # ANI-2x/MACE with the [mlip] extra (set AQP_MLIP_MODEL).
     mlip_model = os.environ.get("AQP_MLIP_MODEL", "mock")
-    services = Services(known_engines=("xtb", "gaussian", "crest", "mlip"),
+    # QM engines appear in the dropdown; CREST is a conformer *source*, not a QM
+    # engine, so it's registered for conformer generation but not offered as one.
+    services = Services(known_engines=("xtb", "orca", "gaussian", "mlip"),
                         executor=LocalExecutor(),
-                        engines={"xtb": OfflineXTB(), "gaussian": OfflineGaussian(),
-                                 "crest": OfflineCREST(), "mlip": MLIPEngine(model=mlip_model)})
+                        engines={"xtb": OfflineXTB(), "orca": OfflineORCA(),
+                                 "gaussian": OfflineGaussian(), "crest": OfflineCREST(),
+                                 "mlip": MLIPEngine(model=mlip_model)})
     _register_toy_model(services)
     if int(os.environ.get("AQP_DEMO_SEED", "20")):
         _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))

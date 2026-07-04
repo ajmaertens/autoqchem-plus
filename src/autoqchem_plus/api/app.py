@@ -175,7 +175,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
               dependencies=[Depends(require_api_key)])
     def submit_calculation(calc: CalculationIn):
         try:
-            record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow)
+            record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow,
+                                                 conformer_source=calc.conformer_source,
+                                                 options=calc.options)
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {calc.inchikey} not found")
         except ValueError as exc:

@@ -80,6 +80,8 @@
 
   .card{background:var(--surface);border-radius:var(--r);padding:24px;box-shadow:var(--shadow)}
   .card+.card{margin-top:22px}
+  .stats>.card+.card{margin-top:0}   /* grid handles spacing; keep stat cards equal height */
+  .stats{align-items:stretch}
   .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
   .card-h h2{margin:0;font-size:17px;font-weight:700;letter-spacing:.1px}
   .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
@@ -344,6 +346,9 @@ function App(){
   const [engines,setEngines]=useState([]);
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
+  const [confSource,setConfSource]=useState('rdkit'); const [functional,setFunctional]=useState('B3LYP');
+  const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
+  const [mlipModel,setMlipModel]=useState('uma-s');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
@@ -376,9 +381,15 @@ function App(){
   const addMol=async()=>{try{const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({canonical_smiles:smiles.trim(),tags:tags.split(',').map(s=>s.trim()).filter(Boolean)})});
     drawMol(m);loadTags();browse();}catch(e){alert('Add failed: '+e.message);}};
+  const isDFT=e=>e==='gaussian'||e==='orca';
   const submit=async()=>{if(!mol)return alert('Add a molecule first');
+    const options={};
+    if(isDFT(engine)){ if(functional)options.functional=functional; if(basis)options.basis=basis;
+      if(solvent.trim()&&solvation!=='none'){options.solvent=solvent.trim();options.solvation_model=solvation;} }
+    if(engine==='mlip')options.mlip_model=mlipModel;
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({inchikey:mol.inchikey,engine})});pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
+      body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
+      pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
   const openDetail=async id=>{setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
     const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
@@ -551,8 +562,19 @@ function App(){
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
           <div className="row" style=${{marginTop:'6px'}}>
             <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
-            <div style=${{display:'flex',alignItems:'flex-end'}}><button onClick=${submit}>Submit → cluster</button></div>
+            <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
+              <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
           </div>
+          ${isDFT(engine)?html`<div>
+            <div className="row"><div><label>Functional</label><input value=${functional} onInput=${e=>setFunctional(e.target.value)}/></div>
+              <div><label>Basis set</label><input value=${basis} onInput=${e=>setBasis(e.target.value)}/></div></div>
+            <div className="row"><div><label>Solvation</label><select value=${solvation} onChange=${e=>setSolvation(e.target.value)}>
+                <option value="none">gas phase</option><option>SMD</option><option>CPCM</option><option>PCM</option></select></div>
+              <div><label>Solvent</label><input value=${solvent} placeholder=${solvation==='none'?'—':'e.g. Water'} disabled=${solvation==='none'} onInput=${e=>setSolvent(e.target.value)}/></div></div>
+          </div>`:''}
+          ${engine==='mlip'?html`<div><label>MLIP model</label><select value=${mlipModel} onChange=${e=>setMlipModel(e.target.value)}>
+            <option>uma-s</option><option>uma-m</option><option>esen-sm</option><option>esen-md</option><option>mace</option><option>mock</option></select></div>`:''}
+          <button onClick=${submit}>Submit → cluster</button>
         </section>
         <div>${calcCard}${detailCard}</div>
       </div>
@@ -580,6 +602,29 @@ function App(){
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><a className="dl" href=${exportUrl()} download>⬇ Download CSV</a></div>
         </div>
+      </div>
+      <div className="divide">
+        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
+          ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
+        <div className="hint" style=${{marginTop:'4px'}}>Core atoms are aligned across molecules; their atomic features (e.g. <span className="mono">core2_O_npa_charge</span>) fold into the descriptor pool used by the analysis and prediction below.</div>
+        ${mcs==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>finding maximum common substructure…</div>`:
+          mcs&&mcs.note?html`<div className="empty">${mcs.note}</div>`:
+          mcs&&html`<div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
+            <div style=${{flex:'0 0 auto'}}>
+              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
+              <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${mcs.smarts}</div>
+              <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${mcs.source==='mcs'?'MCS':'query'} · ${mcs.n_atoms} core atoms · matched <span className="energy">${mcs.n_matched}</span>/${mcs.n_molecules}</div>
+            </div>
+            <div style=${{flex:1,minWidth:'320px',overflow:'auto'}}>
+              ${(()=>{const names=[...new Set(mcs.positions.flatMap(p=>Object.keys(p.features)))];
+                return names.length?html`<table><thead><tr><th>core atom</th>${names.map(n=>html`<th key=${n}>${n}</th>`)}</tr></thead><tbody>
+                  ${mcs.positions.map(p=>html`<tr key=${p.position}><td className="mono">${p.element} <span className="mut">#${p.position}</span></td>
+                    ${names.map(n=>html`<td key=${n} className="mono">${p.features[n]?html`<span className="energy">${p.features[n].mean.toFixed(3)}</span> <span className="mut">±${p.features[n].std.toFixed(3)}</span>`:html`<span className="mut">—</span>`}</td>`)}</tr>`)}
+                </tbody></table><div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>mean ± std of each atomic descriptor at every core atom, across the ${mcs.n_matched} matched molecules</div>`
+                :html`<div className="empty">core found, but these molecules carry no atomic descriptors to aggregate</div>`;})()}
+            </div>
+          </div>`}
       </div>
       <div className="divide">
         <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
@@ -611,28 +656,6 @@ function App(){
                 <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()} → 2D${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
                 <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>KMeans k = ${analytics.clusters.n_clusters}, chosen at the silhouette peak${analytics.clusters.silhouette!=null?` (score ${analytics.clusters.silhouette})`:''} over k = 2…${(analytics.clusters.silhouette_curve&&analytics.clusters.silhouette_curve.length)?analytics.clusters.silhouette_curve[analytics.clusters.silhouette_curve.length-1].k:'?'}</div></div>
             </div></div>`}
-      </div>
-      <div className="divide">
-        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
-          ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
-        ${mcs==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>finding maximum common substructure…</div>`:
-          mcs&&mcs.note?html`<div className="empty">${mcs.note}</div>`:
-          mcs&&html`<div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
-            <div style=${{flex:'0 0 auto'}}>
-              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
-              <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${mcs.smarts}</div>
-              <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${mcs.source==='mcs'?'MCS':'query'} · ${mcs.n_atoms} core atoms · matched <span className="energy">${mcs.n_matched}</span>/${mcs.n_molecules}</div>
-            </div>
-            <div style=${{flex:1,minWidth:'320px',overflow:'auto'}}>
-              ${(()=>{const names=[...new Set(mcs.positions.flatMap(p=>Object.keys(p.features)))];
-                return names.length?html`<table><thead><tr><th>core atom</th>${names.map(n=>html`<th key=${n}>${n}</th>`)}</tr></thead><tbody>
-                  ${mcs.positions.map(p=>html`<tr key=${p.position}><td className="mono">${p.element} <span className="mut">#${p.position}</span></td>
-                    ${names.map(n=>html`<td key=${n} className="mono">${p.features[n]?html`<span className="energy">${p.features[n].mean.toFixed(3)}</span> <span className="mut">±${p.features[n].std.toFixed(3)}</span>`:html`<span className="mut">—</span>`}</td>`)}</tr>`)}
-                </tbody></table><div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>mean ± std of each atomic descriptor at every core atom, across the ${mcs.n_matched} matched molecules</div>`
-                :html`<div className="empty">core found, but these molecules carry no atomic descriptors to aggregate</div>`;})()}
-            </div>
-          </div>`}
       </div>
     </section>${detail&&detailCard}</div>`,
 

@@ -192,6 +192,44 @@ def test_gaussian_linked_chain_jobspec(tmp_path):
     assert "NMR=GIAO geom=allcheck guess=read" in gjf
 
 
+def test_gaussian_solvation_in_route():
+    from autoqchem_plus.engines.gaussian import build_route
+    r = build_route("PBE1PBE", "6-31G(d)", opt=True, solvent="Water", solvation="SMD")
+    assert "scrf=(SMD,solvent=Water)" in r
+    assert build_route("m", "b").endswith("SP")            # no solvent -> no scrf
+
+
+def test_orca_linked_chain_input(tmp_path):
+    from autoqchem_plus.engines.orca import write_orca_linked_input
+    p = tmp_path / "job.inp"
+    write_orca_linked_input(str(p), [("O", 0, 0, 0), ("H", 0, 0, 0.97)],
+                            solvent="Water", solvation="CPCM")
+    t = p.read_text()
+    assert t.count("$new_job") == 3                        # SP, TD-DFT, NMR after Opt+Freq
+    assert "Opt Freq CHELPG Hirshfeld" in t and "CPCM(Water)" in t
+    assert "%tddft nroots 10 end" in t and " NMR" in t
+    assert "xyzfile 0 1 job.xyz" in t
+
+
+def test_orca_properties_engine_chains(tmp_path):
+    from autoqchem_plus.engines import ORCAEngine
+    xyz = tmp_path / "m.xyz"
+    xyz.write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
+    eng = ORCAEngine(properties=True)
+    assert eng.linked
+    spec = eng.build_jobspec(str(xyz), str(tmp_path))
+    assert spec.name == "orca_linked" and spec.resources.get("pe_shared")
+    assert "$new_job" in (tmp_path / "job.inp").read_text()
+
+
+def test_mlip_model_override(tmp_path):
+    from autoqchem_plus.engines import MLIPEngine
+    xyz = tmp_path / "m.xyz"
+    xyz.write_text("1\n\nO 0 0 0\n")
+    spec = MLIPEngine(model="mock").build_jobspec(str(xyz), str(tmp_path), model="uma-s")
+    assert "uma-s" in spec.command and spec.metadata["model"] == "uma-s"
+
+
 def test_parse_xyz_conformers_multi():
     from autoqchem_plus.engines.inputs import parse_xyz_conformers
     import tempfile, os
