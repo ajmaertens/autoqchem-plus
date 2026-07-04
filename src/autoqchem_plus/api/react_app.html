@@ -377,7 +377,7 @@ function App(){
   const [engines,setEngines]=useState([]);
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
-  const [confSource,setConfSource]=useState('rdkit'); const [functional,setFunctional]=useState('B3LYP');
+  const [confSource,setConfSource]=useState('rdkit'); const [nConf,setNConf]=useState(1); const [functional,setFunctional]=useState('B3LYP');
   const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
   const [mlipModel,setMlipModel]=useState('uma-s');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
@@ -418,6 +418,7 @@ function App(){
     if(isDFT(engine)){ if(functional)options.functional=functional; if(basis)options.basis=basis;
       if(solvent.trim()&&solvation!=='none'){options.solvent=solvent.trim();options.solvation_model=solvation;} }
     if(engine==='mlip')options.mlip_model=mlipModel;
+    if(+nConf>1)options.n_conformers=String(+nConf);
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
       pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
@@ -594,9 +595,11 @@ function App(){
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
           <div className="row" style=${{marginTop:'6px'}}>
             <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
-            <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
+            <div><label>Conformer source</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
               <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
+            <div style=${{flex:'0 0 130px'}}><label># conformers</label><input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>
           </div>
+          ${+nConf>1?html`<div className="hint" style=${{marginTop:'4px'}}>Runs the engine on ${nConf} conformers and Boltzmann-averages the descriptors.</div>`:''}
           ${isDFT(engine)?html`<div>
             <div className="row"><div><label>Functional</label><input value=${functional} onInput=${e=>setFunctional(e.target.value)}/></div>
               <div><label>Basis set</label><input value=${basis} onInput=${e=>setBasis(e.target.value)}/></div></div>

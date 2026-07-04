@@ -9,6 +9,48 @@ import os
 from typing import List, Tuple
 
 
+def generate_conformers(smiles: str, n_conformers: int = 5, prune_rms_thresh: float = 0.5,
+                        name: str = "mol") -> "List[Tuple[str, float]]":
+    """Generate a conformer ensemble via RDKit ETKDGv3 + MMFF, energy-sorted.
+
+    Returns ``[(xyz_text, mmff_energy_kcal), ...]`` lowest-energy first, RMSD-pruned
+    to keep the set diverse. This is the RDKit fast path; the CREST engine is the
+    high-quality ensemble source. Callers run QM on each conformer and Boltzmann-
+    aggregate the descriptors (``featurize.aggregate.boltzmann_aggregate_descriptors``)."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        raise ValueError(f"Invalid SMILES: {smiles}")
+    mol = Chem.AddHs(mol)
+    params = AllChem.ETKDGv3()
+    params.randomSeed = 0xF00D
+    params.pruneRmsThresh = prune_rms_thresh
+    cids = list(AllChem.EmbedMultipleConfs(mol, numConfs=max(1, n_conformers), params=params))
+    if not cids:                                        # embedding failed -> single fallback
+        if AllChem.EmbedMolecule(mol, randomSeed=0xF00D) != 0:
+            raise RuntimeError(f"RDKit failed to embed molecule for SMILES: {smiles}")
+        cids = [mol.GetConformer().GetId()]
+
+    energies: dict = {}
+    try:
+        for cid, (_conv, en) in zip(cids, AllChem.MMFFOptimizeMoleculeConfs(mol, maxIters=400)):
+            energies[cid] = float(en)
+    except Exception:
+        energies = {cid: 0.0 for cid in cids}
+
+    out = []
+    for cid in sorted(cids, key=lambda c: energies.get(c, 0.0)):
+        conf = mol.GetConformer(cid)
+        lines = [str(mol.GetNumAtoms()), f"{name} E={energies.get(cid, 0.0):.4f}"]
+        for atom in mol.GetAtoms():
+            p = conf.GetAtomPosition(atom.GetIdx())
+            lines.append(f"{atom.GetSymbol()} {p.x:.8f} {p.y:.8f} {p.z:.8f}")
+        out.append(("\n".join(lines) + "\n", float(energies.get(cid, 0.0))))
+    return out
+
+
 def smiles_to_xyz(smiles: str, path: str, name: str = "mol") -> Tuple[str, int]:
     """Embed a 3D conformer from SMILES (RDKit ETKDG + UFF) and write ``path``.
 

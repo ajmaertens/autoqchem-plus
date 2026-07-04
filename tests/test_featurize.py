@@ -357,3 +357,25 @@ def test_extractor_includes_geometry_when_available():
     from autoqchem_plus.featurize import extract
     vbur = [d for d in extract(fixture).descriptors if d.name == "percent_buried_volume"]
     assert len(vbur) == 3   # water: one per atom
+
+
+def test_generate_conformer_ensemble():
+    pytest.importorskip("rdkit")
+    from autoqchem_plus.engines.inputs import generate_conformers
+    from autoqchem_plus.featurize.geometry import xyz_to_symbols_coords
+    confs = generate_conformers("CCCCCCC", n_conformers=5)   # flexible chain
+    assert 2 <= len(confs) <= 5
+    assert [e for _, e in confs] == sorted(e for _, e in confs)   # lowest-energy first
+    assert len({len(xyz_to_symbols_coords(x)[0]) for x, _ in confs}) == 1  # same atom count
+
+
+def test_boltzmann_aggregate_descriptors():
+    from autoqchem_plus.featurize.aggregate import boltzmann_aggregate_descriptors
+    c1 = [{"name": "dipole", "scope": "global", "atom_index": None, "atom_label": None, "value": 1.0, "units": "D"}]
+    c2 = [{"name": "dipole", "scope": "global", "atom_index": None, "atom_label": None, "value": 3.0, "units": "D"}]
+    # c1 much lower energy -> aggregate dominated by its value
+    agg = boltzmann_aggregate_descriptors([c1, c2], [-100.0, -99.99])
+    assert 1.0 <= next(r for r in agg if r["name"] == "dipole")["value"] < 1.5
+    # equal energies -> plain mean
+    agg2 = boltzmann_aggregate_descriptors([c1, c2], [-100.0, -100.0])
+    assert abs(next(r for r in agg2 if r["name"] == "dipole")["value"] - 2.0) < 1e-9

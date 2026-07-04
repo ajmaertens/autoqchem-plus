@@ -189,20 +189,42 @@ class Services:
             record.status = JobStatus.SUBMITTED       # skeleton mode: recorded only
         return record
 
+    def _run_geometry(self, engine_obj, workdir: str, xyz_path: str, bkw: dict, record):
+        """Submit one geometry, poll to a terminal state, fetch+parse. Returns
+        (EngineOutput, out_dir, JobResult)."""
+        import os
+        import time
+
+        from ..execute import JobStatus as _JS
+
+        spec = engine_obj.build_jobspec(xyz_path, workdir, **bkw)
+        handle = self.executor.submit(spec)
+        record.remote_job_id = handle.job_id
+        record.status = _JS.SUBMITTED
+        while True:
+            status = self.executor.poll(handle)
+            if status in (_JS.DONE, _JS.FAILED):
+                break
+            record.status = status
+            time.sleep(3)
+        result = self.executor.result(handle, local_dir=os.path.join(workdir, "out"))
+        out_dir = result.output_dir or os.path.join(workdir, "out")
+        return engine_obj.parse(result, out_dir), out_dir, result
+
     def _run_calc(self, calc_id: str, inchikey: str, engine: str) -> None:
-        """Background: prep geometry, submit to the executor, poll to done, parse."""
+        """Background: prep geometry(ies), run the engine, parse. With
+        ``n_conformers > 1`` it runs the engine per RDKit conformer and
+        Boltzmann-averages the descriptors (the auto-qchem conformer workflow)."""
         import os
 
-        from ..engines import smiles_to_xyz
+        from ..engines import generate_conformers, smiles_to_xyz
         from ..execute import JobStatus as _JS
+        from ..featurize.aggregate import boltzmann_aggregate_descriptors
 
         record = self._jobs.get(calc_id)
         try:
             workdir = os.path.join(self.run_root, calc_id)
             os.makedirs(workdir, exist_ok=True)
-            xyz = os.path.join(workdir, "mol.xyz")
-            smiles_to_xyz(self._molecules[inchikey]["canonical_smiles"], xyz, calc_id)
-
             engine_obj = self._engines[engine]
             opts = (record.spec.metadata.get("options") or {})
             bkw = {}
@@ -211,41 +233,56 @@ class Services:
             if opts.get("solvent"): bkw["solvent"] = opts["solvent"]
             if opts.get("solvation_model"): bkw["solvation"] = opts["solvation_model"]
             if opts.get("mlip_model"): bkw["model"] = opts["mlip_model"]
-            spec = engine_obj.build_jobspec(xyz, workdir, **bkw)
-            handle = self.executor.submit(spec)
-            record.remote_job_id = handle.job_id
-            record.status = _JS.SUBMITTED
+            smiles = self._molecules[inchikey]["canonical_smiles"]
+            n_conf = max(1, int(opts.get("n_conformers", 1) or 1))
 
-            import time
-            while True:
-                status = self.executor.poll(handle)
-                if status in (_JS.DONE, _JS.FAILED):
-                    break
-                record.status = status            # intermediate (submitted/running) only
-                time.sleep(3)
+            if n_conf <= 1:
+                xyz = os.path.join(workdir, "mol.xyz")
+                smiles_to_xyz(smiles, xyz, calc_id)
+                out, out_dir, result = self._run_geometry(engine_obj, workdir, xyz, bkw, record)
+                self._energy[calc_id] = out.energy_h
+                confs = self._collect_conformers(out, out_dir)
+                rows = self._extract_descriptors(engine_obj, out_dir) + self._geometric_rows(confs)
+                self._descriptors[calc_id] = rows
+                self._conformers[calc_id] = confs
+                failure_kind, status = result.failure_kind, result.status
+            else:
+                ensemble = generate_conformers(smiles, n_conformers=n_conf, name=calc_id)
+                per_conf_rows, energies, geoms = [], [], []
+                failure_kind, status = None, _JS.DONE
+                for ci, (xyz_text, mmff_e) in enumerate(ensemble):
+                    cdir = os.path.join(workdir, f"conf{ci}")
+                    os.makedirs(cdir, exist_ok=True)
+                    xyz = os.path.join(cdir, "mol.xyz")
+                    open(xyz, "w").write(xyz_text)
+                    out, out_dir, result = self._run_geometry(engine_obj, cdir, xyz, bkw, record)
+                    cgeoms = self._collect_conformers(out, out_dir)
+                    per_conf_rows.append(self._extract_descriptors(engine_obj, out_dir)
+                                         + self._geometric_rows(cgeoms))
+                    energies.append(out.energy_h)
+                    geoms.append({"energy_h": out.energy_h,
+                                  "xyz": cgeoms[0]["xyz"] if cgeoms else xyz_text})
+                    failure_kind, status = result.failure_kind, result.status
+                # Boltzmann-weight by QM energy when every conformer has one, else equal
+                use_e = energies if all(e is not None for e in energies) else []
+                self._descriptors[calc_id] = boltzmann_aggregate_descriptors(per_conf_rows, use_e)
+                self._conformers[calc_id] = geoms
+                have = [e for e in energies if e is not None]
+                self._energy[calc_id] = min(have) if have else None
+                record.detail = f"Boltzmann-averaged over {len(ensemble)} conformers"
 
-            # Fetch + parse BEFORE flipping to a terminal status, so the API never
-            # reports 'done' before the energy is populated (the status would
-            # otherwise race ahead of the result the client is waiting for).
-            result = self.executor.result(handle, local_dir=os.path.join(workdir, "out"))
-            out_dir = result.output_dir or os.path.join(workdir, "out")
-            out = engine_obj.parse(result, out_dir)
-            self._energy[calc_id] = out.energy_h
-            self._descriptors[calc_id] = self._extract_descriptors(engine_obj, out_dir)
-            self._conformers[calc_id] = self._collect_conformers(out, out_dir)
-            self._descriptors[calc_id] += self._geometric_rows(self._conformers[calc_id])
             if self.store is not None:            # durable record of the finished calc
                 try:
                     self.store.record_calculation(
                         inchikey, engine, kind=getattr(engine_obj, "kind", "dft"),
-                        status="done", energy_h=out.energy_h, executor=record.executor,
+                        status="done", energy_h=self._energy[calc_id], executor=record.executor,
                         remote_job_id=record.remote_job_id,
                         descriptors=self._descriptors[calc_id],
                         conformers=self._conformers[calc_id])
                 except Exception as exc:
                     record.detail = f"persist warning: {exc}"
-            record.failure_kind = result.failure_kind
-            record.status = result.status         # terminal now; energy already set
+            record.failure_kind = failure_kind
+            record.status = status                # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
             record.status = _JS.FAILED
             record.detail = f"{type(exc).__name__}: {exc}"
