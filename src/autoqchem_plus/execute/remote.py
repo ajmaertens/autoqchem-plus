@@ -52,34 +52,56 @@ def _subprocess_runner(argv, input_text=None):
 class SSHRemote:
     """Minimal SSH/SCP transport to one host (an ssh_config alias).
 
-    Every ssh/scp call carries a connect timeout so a flaky/unreachable cluster
-    fails fast instead of hanging a caller (e.g. a poll loop) indefinitely.
+    Hardened for flaky clusters (e.g. Hoffman2 under batch load):
+      * **connection multiplexing** (``ControlMaster``) — every ssh/scp reuses one
+        persistent connection, so a poll loop doesn't pay a TCP+auth handshake per
+        call and can't trip the server's max-connections limit (the "Connection
+        closed" drops seen when submitting many jobs in a tight loop);
+      * **retry with backoff** on transient failures;
+      * connect timeouts + keepalives so an unreachable host fails fast.
     """
 
-    #: options that make ssh/scp fail fast rather than hang or prompt
-    _OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-             "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2"]
-
-    def __init__(self, host: str, runner: Runner = _subprocess_runner):
+    def __init__(self, host: str, runner: Runner = _subprocess_runner,
+                 tries: int = 3, backoff: float = 2.0):
         self.host = host
         self._runner = runner
+        self._tries = tries
+        self._backoff = backoff
+        # one multiplexed control socket per (host,port,user); %C keeps it short
+        self._ctl = os.path.expanduser("~/.ssh/aqp_cm_%C")
+
+    def _opts(self) -> list:
+        return ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+                "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
+                "-o", "ControlMaster=auto", "-o", f"ControlPath={self._ctl}",
+                "-o", "ControlPersist=120s"]
+
+    def _attempt(self, argv, input_text=None, tries=None):
+        import time
+        tries = tries or self._tries
+        rc, out, err = 1, "", ""
+        for a in range(tries):
+            rc, out, err = self._runner(argv, input_text)
+            if rc == 0:
+                return rc, out, err
+            if a < tries - 1:
+                time.sleep(self._backoff * (a + 1))
+        return rc, out, err
 
     def run(self, script: str) -> "tuple[int, str, str]":
         """Run ``script`` in a login shell on the remote host."""
-        return self._runner(["ssh", *self._OPTS, self.host, "bash -l"], script)
+        return self._attempt(["ssh", *self._opts(), self.host, "bash -l"], script, tries=2)
 
     def put_dir(self, local_dir: str, remote_dir: str) -> None:
-        rc, out, err = self._runner(
-            ["scp", *self._OPTS, "-q", "-r", f"{local_dir}/.", f"{self.host}:{remote_dir}/"], None
-        )
+        rc, out, err = self._attempt(
+            ["scp", *self._opts(), "-q", "-r", f"{local_dir}/.", f"{self.host}:{remote_dir}/"], None)
         if rc != 0:
             raise RuntimeError(f"scp put failed: {err.strip() or out.strip()}")
 
     def get_dir(self, remote_dir: str, local_dir: str) -> None:
         os.makedirs(local_dir, exist_ok=True)
-        rc, out, err = self._runner(
-            ["scp", *self._OPTS, "-q", "-r", f"{self.host}:{remote_dir}/.", f"{local_dir}/"], None
-        )
+        rc, out, err = self._attempt(
+            ["scp", *self._opts(), "-q", "-r", f"{self.host}:{remote_dir}/.", f"{local_dir}/"], None)
         if rc != 0:
             raise RuntimeError(f"scp get failed: {err.strip() or out.strip()}")
 
@@ -198,6 +220,28 @@ class SGEExecutor(Executor):
         if qacct_out.strip():
             return JobStatus.FAILED
         return JobStatus.SUBMITTED   # genuinely transient: left queue, STATUS not flushed yet
+
+    def poll_many(self, handles: "list[JobHandle]") -> "Dict[JobHandle, JobStatus]":
+        """Poll many jobs with ONE ``qstat`` (vs one per job) -- essential for
+        batches, where per-job polling multiplies SSH round-trips. Jobs still in
+        the queue are resolved from the single listing; only those that have left
+        it fall back to the per-job STATUS/qacct check."""
+        _, out, _ = self.remote.run("qstat 2>/dev/null")
+        states: Dict[str, str] = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if parts and parts[0].isdigit():
+                states[parts[0]] = parts[4] if len(parts) > 4 else ""
+        result: Dict[JobHandle, JobStatus] = {}
+        for h in handles:
+            st = states.get(h.job_id)
+            if st is None:
+                result[h] = self.poll(h)                       # gone from queue -> STATUS/qacct
+            elif st.startswith(("r", "t", "R")):
+                result[h] = JobStatus.RUNNING
+            else:
+                result[h] = JobStatus.SUBMITTED
+        return result
 
     def result(self, handle: JobHandle, local_dir: Optional[str] = None,
                fetch_retries: int = 5, fetch_delay: float = 2.0) -> JobResult:

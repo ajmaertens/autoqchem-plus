@@ -171,3 +171,41 @@ def test_store_roundtrip_and_query():
     assert set(store.by_status(JobStatus.SUBMITTED)) == {"a"}
     assert set(store.all()) == {"a", "b"}
     assert store.get("missing") is None
+
+
+def test_ssh_retry_on_transient_failure():
+    from autoqchem_plus.execute.remote import SSHRemote
+    calls = {"n": 0}
+
+    def runner(argv, input_text=None):
+        calls["n"] += 1
+        return (0, "", "") if calls["n"] >= 2 else (1, "", "Connection closed")
+
+    r = SSHRemote("h", runner=runner, tries=3, backoff=0)
+    r.put_dir("/tmp/x", "/remote/y")          # retries past the first failure
+    assert calls["n"] == 2
+
+
+def test_sge_poll_many_batches_qstat():
+    from autoqchem_plus.execute import JobHandle, JobStatus
+    from autoqchem_plus.execute.remote import SGEExecutor, SSHRemote
+
+    qstat = ("job-ID prior name user state date q\n"
+             "-------------------------------------\n"
+             "  100 0.5 j1 me r 07/04 q\n"
+             "  101 0.5 j2 me qw 07/04 q\n")
+
+    def runner(argv, input_text=None):
+        if input_text and input_text.lstrip().startswith("qstat"):
+            return 0, qstat, ""
+        if input_text and input_text.lstrip().startswith("cat"):
+            return 0, "EXIT_CODE=0\n", ""      # job 102 finished (STATUS sentinel)
+        return 0, "", ""
+
+    ex = SGEExecutor(SSHRemote("h", runner=runner, backoff=0), "/scratch")
+    ex._rundirs = {"100": "/r/100", "101": "/r/101", "102": "/r/102"}
+    h1, h2, h3 = (JobHandle("sge", "100"), JobHandle("sge", "101"), JobHandle("sge", "102"))
+    res = ex.poll_many([h1, h2, h3])
+    assert res[h1] is JobStatus.RUNNING
+    assert res[h2] is JobStatus.SUBMITTED
+    assert res[h3] is JobStatus.DONE           # absent from qstat -> STATUS check
