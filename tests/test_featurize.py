@@ -176,6 +176,8 @@ def test_descriptors_electronic_spectroscopic_thermo():
         "polarizabilities": [np.diag([10.0, 12.0, 14.0])],       # isotropic = 12
         "zpve": 0.05, "enthalpy": -100.4, "freeenergy": -100.45, "entropy": 1e-4,
         "vibfreqs": np.array([-15.0, 1200.0, 3000.0]),           # one imaginary mode
+        "etenergies": np.array([40000.0, 55000.0]),              # TD-DFT, cm^-1
+        "etoscs": np.array([0.02, 0.5]),
         "nmrtensors": {0: {"total": np.diag([100.0, 110.0, 120.0])},   # iso 110
                        1: {"total": np.diag([30.0, 31.0, 32.0])}},      # iso 31
         "metadata": {"package": "Gaussian"},
@@ -190,6 +192,8 @@ def test_descriptors_electronic_spectroscopic_thermo():
     assert g["n_imaginary_freq"] == 1.0
     assert g["lowest_frequency"] == pytest.approx(-15.0)
     assert g["highest_frequency"] == pytest.approx(3000.0)
+    assert g["first_excitation_energy"] == pytest.approx(40000.0 / 8065.544)
+    assert g["first_oscillator_strength"] == pytest.approx(0.02)
 
     names = {d.name for d in res.atomic_descriptors()}
     assert {"mulliken_charge", "npa_charge", "chelpg_charge",

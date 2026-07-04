@@ -47,6 +47,9 @@ DESCRIPTOR_UNITS = {
     "lowest_frequency": "cm^-1",
     "highest_frequency": "cm^-1",
     "n_imaginary_freq": "",
+    # TD-DFT excited states
+    "first_excitation_energy": "eV",
+    "first_oscillator_strength": "",
 }
 
 

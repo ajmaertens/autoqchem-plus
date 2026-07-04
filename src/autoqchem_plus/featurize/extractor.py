@@ -189,6 +189,14 @@ def descriptors_from_ccdata(data) -> ExtractionResult:
         add_global("lowest_frequency", float(v.min()))
         add_global("highest_frequency", float(v.max()))
 
+    # --- TD-DFT lowest excited state (etenergies in cm^-1 -> eV) ---
+    etenergies = getattr(data, "etenergies", None)
+    if etenergies is not None and len(etenergies):
+        add_global("first_excitation_energy", float(etenergies[0]) / 8065.544)
+        etoscs = getattr(data, "etoscs", None)
+        if etoscs is not None and len(etoscs):
+            add_global("first_oscillator_strength", float(etoscs[0]))
+
     # --- NMR isotropic shielding (GIAO job), per atom (ppm) ---
     nmrtensors = getattr(data, "nmrtensors", None) or {}
     for idx, entry in nmrtensors.items():

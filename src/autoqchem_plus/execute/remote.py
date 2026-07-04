@@ -174,6 +174,7 @@ class SGEExecutor(Executor):
 
     def poll(self, handle: JobHandle) -> JobStatus:
         jid = handle.job_id
+        rundir = self._rundirs[jid]
         _, out, _ = self.remote.run(
             f"qstat 2>/dev/null | awk '$1==\"{jid}\" {{print $5}}'"
         )
@@ -183,11 +184,20 @@ class SGEExecutor(Executor):
         if state.startswith(("qw", "hqw", "hRwq", "w")):
             return JobStatus.SUBMITTED
         # not in the queue -> read the STATUS sentinel the job writes on exit
-        _, status_out, _ = self.remote.run(f"cat {self._rundirs[jid]}/STATUS 2>/dev/null")
+        _, status_out, _ = self.remote.run(f"cat {rundir}/STATUS 2>/dev/null")
         m = _EXIT_RE.search(status_out)
-        if m is None:
-            return JobStatus.SUBMITTED   # left queue but STATUS not flushed yet
-        return JobStatus.DONE if m.group(1) == "0" else JobStatus.FAILED
+        if m is not None:
+            return JobStatus.DONE if m.group(1) == "0" else JobStatus.FAILED
+        # STATUS missing while gone from the queue: either the shared FS hasn't
+        # flushed it yet, or the scheduler KILLED the job (OOM / walltime) before
+        # run_inner could write STATUS. Consult accounting -- once qacct has a
+        # record the job is truly over, so a still-missing STATUS means it died.
+        _, qacct_out, _ = self.remote.run(
+            f"qacct -j {jid} 2>/dev/null | grep -E 'exit_status|failed'"
+        )
+        if qacct_out.strip():
+            return JobStatus.FAILED
+        return JobStatus.SUBMITTED   # genuinely transient: left queue, STATUS not flushed yet
 
     def result(self, handle: JobHandle, local_dir: Optional[str] = None,
                fetch_retries: int = 5, fetch_delay: float = 2.0) -> JobResult:
