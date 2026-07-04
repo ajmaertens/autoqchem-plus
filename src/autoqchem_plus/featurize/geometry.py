@@ -133,14 +133,20 @@ def pyramidalization(symbols: Sequence[str], coords) -> List[Descriptor]:
     return out
 
 
-def sterimol(symbols: Sequence[str], coords, dummy_index: int, attached_index: int) -> dict:
-    """Sterimol L / B1 / B5 along the dummy->attached axis (0-based indices)."""
+def sterimol(symbols: Sequence[str], coords, dummy_index: int, attached_index: int,
+             buried: bool = False, sphere_radius: float = 5.5) -> dict:
+    """Sterimol L / B1 / B5 along the dummy->attached axis (0-based indices).
+
+    ``buried=True`` returns the buried Sterimol (values within ``sphere_radius``)."""
     from morfeus import Sterimol
 
     s = Sterimol(list(symbols), coords, dummy_index + 1, attached_index + 1)
-    return {"sterimol_L": float(s.L_value),
-            "sterimol_B1": float(s.B_1_value),
-            "sterimol_B5": float(s.B_5_value)}
+    if buried:
+        s.bury(sphere_radius=sphere_radius)
+    prefix = "buried_sterimol" if buried else "sterimol"
+    return {f"{prefix}_L": float(s.L_value),
+            f"{prefix}_B1": float(s.B_1_value),
+            f"{prefix}_B5": float(s.B_5_value)}
 
 
 def buried_volume_scan(symbols: Sequence[str], coords, center_index: int,
@@ -208,6 +214,10 @@ def measure(symbols: Sequence[str], coords, kind: str, atoms: Sequence[int],
     if kind == "sterimol":
         return {"kind": "sterimol", "atoms": list(atoms),
                 **sterimol(symbols, coords, atoms[0], atoms[1])}
+    if kind == "buried_sterimol":
+        return {"kind": "buried_sterimol", "atoms": list(atoms),
+                **sterimol(symbols, coords, atoms[0], atoms[1], buried=True,
+                           sphere_radius=radius or 5.5)}
     raise ValueError(f"unknown measurement kind: {kind!r}")
 
 

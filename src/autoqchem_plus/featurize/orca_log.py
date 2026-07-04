@@ -31,6 +31,8 @@ _CHG_COLON = re.compile(r"^\s*\d+\s+([A-Za-z]{1,2})\s*:\s*(-?\d+\.\d+)")        
 _CHG_HIRSH = re.compile(r"^\s*\d+\s+([A-Za-z]{1,2})\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
 _TD = re.compile(r"->.*?\s+(\d+\.\d+)\s+\d+\.\d+\s+\d+\.\d+\s+(\d+\.\d+)")
 _XYZ = re.compile(r"^\s*([A-Za-z]{1,2})\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
+# ORCA "CHEMICAL SHIELDING SUMMARY (ppm)":  "   0   C    136.1719    75.6375"
+_ORCA_NMR = re.compile(r"^\s*(\d+)\s+([A-Za-z]{1,2})\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
 
 
 def is_orca(text: str) -> bool:
@@ -76,6 +78,27 @@ def parse_homo_lumo(text: str) -> "tuple[Optional[float], Optional[float]]":
         occup, ev = float(m.group(1)), float(m.group(3))
         (occ if occup > 1.0 else vir).append(ev)
     return (max(occ) if occ else None), (min(vir) if vir else None)
+
+
+def parse_nmr(text: str) -> list:
+    """[(atom_index, element, isotropic, anisotropy)] from CHEMICAL SHIELDING SUMMARY."""
+    idx = text.rfind("CHEMICAL SHIELDING SUMMARY")
+    if idx < 0:
+        return []
+    out = []
+    started = False
+    for line in text[idx:].splitlines():
+        if "Nucleus" in line and "Element" in line:
+            started = True
+            continue
+        if not started:
+            continue
+        m = _ORCA_NMR.match(line)
+        if m:
+            out.append((int(m.group(1)), m.group(2), float(m.group(3)), float(m.group(4))))
+        elif out:
+            break
+    return out
 
 
 def parse_geometry(text: str) -> "tuple[list, Optional[np.ndarray]]":
@@ -125,6 +148,12 @@ def descriptors_from_orca_text(text: str) -> List[Descriptor]:
     for header, pattern, vg, name in charge_specs:
         for i, (el, q) in enumerate(_last_charge_block(text, header, pattern, vg)):
             out.append(Descriptor(name, "atomic", q, units="e", atom_index=i, atom_label=el))
+
+    for atom_idx, el, iso, ani in parse_nmr(text):
+        out.append(Descriptor("nmr_shielding", "atomic", iso, units="ppm",
+                              atom_index=atom_idx, atom_label=el))
+        out.append(Descriptor("nmr_anisotropy", "atomic", ani, units="ppm",
+                              atom_index=atom_idx, atom_label=el))
 
     syms, coords = parse_geometry(text)
     if syms and coords is not None and len(coords) >= 2:

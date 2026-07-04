@@ -223,6 +223,18 @@ def test_gaussian_log_extended_descriptors():
     assert ani[0] == ("C", pytest.approx(75.6375))
 
 
+def test_buried_sterimol_measure():
+    pytest.importorskip("morfeus")
+    import numpy as np
+    from autoqchem_plus.featurize.geometry import measure
+    sym = ["C", "C", "H", "H", "H", "H", "H", "H"]
+    c = np.array([[0, 0, 0], [1.53, 0, 0], [-0.4, 1.0, 0], [-0.4, -0.5, 0.87],
+                  [-0.4, -0.5, -0.87], [1.93, 1.0, 0], [1.93, -0.5, 0.87], [1.93, -0.5, -0.87]])
+    m = measure(sym, c, "buried_sterimol", [0, 1], radius=5.5)
+    assert m["kind"] == "buried_sterimol"
+    assert m["buried_sterimol_L"] > 0 and m["buried_sterimol_B5"] > 0
+
+
 def test_plane_angle_measurement():
     import numpy as np
     from autoqchem_plus.featurize.geometry import measure

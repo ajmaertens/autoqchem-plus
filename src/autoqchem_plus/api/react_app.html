@@ -523,8 +523,9 @@ function App(){
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div style=${{flex:'0 0 170px'}}><label>Type</label><select value=${measKind} onChange=${e=>setMeasKind(e.target.value)}>
           <option value="distance">distance (2 atoms)</option><option value="angle">angle (3 atoms)</option>
-          <option value="dihedral">dihedral (4 atoms)</option><option value="buried_volume">buried-volume scan (1 atom)</option>
-          <option value="sterimol">Sterimol (2: dummy, attached)</option></select></div>
+          <option value="dihedral">dihedral (4 atoms)</option><option value="plane_angle">plane angle (6 atoms)</option>
+          <option value="buried_volume">buried-volume scan (1 atom)</option>
+          <option value="sterimol">Sterimol (2: dummy, attached)</option><option value="buried_sterimol">buried Sterimol (2 atoms)</option></select></div>
         <div><label>Atom indices</label><input value=${measAtoms} placeholder="e.g. 0, 1" onInput=${e=>setMeasAtoms(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${runMeasure}>Measure</button></div>
       </div>
@@ -532,7 +533,7 @@ function App(){
         <span className="mut">${m.kind} [${(m.atoms||[]).join(', ')}]</span> = ${
           m.value!=null?html`<span className="energy">${m.value.toFixed(3)} ${m.units||''}</span>`
           :m.scan?html`<span className="energy">${Object.entries(m.scan).map(([r,v])=>`${r}Å ${v.toFixed(1)}%`).join('   ')}</span>`
-          :m.sterimol_L!=null?html`<span className="energy">L ${m.sterimol_L.toFixed(2)} · B1 ${m.sterimol_B1.toFixed(2)} · B5 ${m.sterimol_B5.toFixed(2)} Å</span>`
+          :(m.sterimol_L??m.buried_sterimol_L)!=null?html`<span className="energy">L ${(m.sterimol_L??m.buried_sterimol_L).toFixed(2)} · B1 ${(m.sterimol_B1??m.buried_sterimol_B1).toFixed(2)} · B5 ${(m.sterimol_B5??m.buried_sterimol_B5).toFixed(2)} Å</span>`
           :'—'}</div>`)}</div>`:''}
     </div>
   </section>`;

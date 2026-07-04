@@ -46,7 +46,7 @@ def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
 def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
                             opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
                             charge: int = 0, mult: int = 1, nprocs: int = 4, tddft: bool = True,
-                            nmr: bool = True, nroots: int = 10,
+                            nmr: bool = True, nroots: int = 10, nmr_method: str = "PBE0",
                             solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
     """A chained ORCA job (`$new_job` steps) mirroring the Gaussian workflow:
 
@@ -55,7 +55,9 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
     3. TD-DFT (`%tddft nroots N`); 4. GIAO NMR.
 
     ORCA writes the optimized geometry to ``job.xyz``; later steps read it via
-    ``* xyzfile ... job.xyz *``. (ORCA has no native NBO, so charge schemes are
+    ``* xyzfile ... job.xyz *``. The NMR step uses ``nmr_method`` (a GIAO-capable
+    hybrid) because composite methods like B97-3c use XCFun, which cannot form the
+    GIAO XC terms and aborts. (ORCA has no native NBO; charge schemes are
     Mulliken / Loewdin / Hirshfeld / CHELPG.)"""
     s = _orca_solv(solvent, solvation)
     pal = f"%pal nprocs {nprocs} end"
@@ -68,7 +70,7 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
         blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}", pal,
                                  f"%tddft nroots {nroots} end", xyzref]))
     if nmr:
-        blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} NMR{s}", pal, xyzref]))
+        blocks.append("\n".join(["$new_job", f"! {nmr_method} {sp_basis} NMR{s}", pal, xyzref]))
     with open(inp_path, "w") as f:
         f.write("\n\n".join(blocks) + "\n")
 
