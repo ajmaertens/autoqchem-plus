@@ -28,9 +28,9 @@ class BootstrapEnsembleRegressor:
         # standardize features; center target (so no explicit intercept needed)
         self._x_mean = X.mean(axis=0)
         self._x_std = X.std(axis=0)
-        self._x_std[self._x_std == 0] = 1.0
+        self._x_std[self._x_std < 1e-8] = 1.0      # near-constant col -> don't divide by ~0
         self._y_mean = float(y.mean())
-        Xs = (X - self._x_mean) / self._x_std
+        Xs = self._standardize(X)
         yc = y - self._y_mean
 
         n, p = Xs.shape
@@ -44,11 +44,18 @@ class BootstrapEnsembleRegressor:
         self._weights = weights
         return self
 
+    #: standardized features are clipped to +/- this many sigma so an out-of-fold
+    #: point on a near-constant feature can't extrapolate to an absurd prediction
+    _CLIP = 8.0
+
+    def _standardize(self, X) -> np.ndarray:
+        Xs = (np.asarray(X, dtype=float) - self._x_mean) / self._x_std
+        return np.clip(Xs, -self._CLIP, self._CLIP)
+
     def _member_predictions(self, X) -> np.ndarray:
         if self._weights is None:
             raise RuntimeError("model is not fitted")
-        Xs = (np.asarray(X, dtype=float) - self._x_mean) / self._x_std
-        return Xs @ self._weights.T + self._y_mean        # (n_samples, n_estimators)
+        return self._standardize(X) @ self._weights.T + self._y_mean  # (n_samples, n_estimators)
 
     def predict(self, X, return_std: bool = True):
         """Ensemble mean prediction, and (by default) the per-point std."""

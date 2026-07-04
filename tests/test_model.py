@@ -177,3 +177,18 @@ def test_compare_feature_sources_reports_both():
     )
     assert "dft" in out and "mlip" in out
     assert out["rmse_gap_mlip_minus_dft"] is not None
+
+
+def test_ensemble_does_not_explode_out_of_distribution():
+    """p>n / near-constant-in-fold features must not extrapolate to absurd values
+    (the standardized features are clipped)."""
+    import numpy as np
+    from autoqchem_plus.model import BootstrapEnsembleRegressor
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(20, 30))          # p > n
+    y = 2.0 * X[:, 0]
+    m = BootstrapEnsembleRegressor(alpha=1.0, seed=0).fit(X, y)
+    far = np.full((1, 30), 1e6)            # wildly out-of-distribution point
+    pred = m.predict(far, return_std=False)
+    assert np.isfinite(pred[0]) and abs(pred[0]) < 1e3   # bounded, not exploded
