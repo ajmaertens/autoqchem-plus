@@ -130,6 +130,19 @@
   .mono{font-family:var(--mono);font-size:12.5px}.mut{color:var(--mut)}.energy{color:var(--acc-l);font-family:var(--mono)}
   .eng{font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;background:var(--surface2);color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
   .clk{cursor:pointer}.clk:hover td{background:var(--hover)}
+  /* batch calculations controls */
+  .card-h .calc-search{margin-left:auto;width:210px;padding:8px 11px;font-size:13px}
+  .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  .fchip{margin:0;width:auto;background:var(--surface2);color:var(--mut);border:1px solid transparent;border-radius:20px;
+    padding:6px 13px;font-size:12.5px;font-weight:600;box-shadow:none;display:inline-flex;align-items:center;gap:7px}
+  .fchip:hover{background:var(--hover)}.fchip.on{border-color:var(--acc);color:var(--ink)}.fchip b{font-weight:800;color:var(--ink)}
+  .fchip .dot{width:7px;height:7px;border-radius:50%;background:var(--mut)}
+  .fchip.b-running .dot{background:#FFC53D}.fchip.b-done .dot{background:var(--acc-l)}.fchip.b-failed .dot{background:#FFAC82}
+  .calc-scroll{max-height:460px;overflow:auto;border-radius:10px;border:1px solid var(--line)}
+  .calc-scroll table{margin:0}.calc-scroll thead th{position:sticky;top:0;z-index:1}
+  .calc-scroll td:first-child,.calc-scroll th:first-child{padding-left:14px}
+  .desc-scroll{max-height:360px;overflow:auto;border-radius:8px;border:1px solid var(--line)}
+  .desc-scroll thead th{position:sticky;top:0;z-index:1}
 
   /* labels / badges */
   .badge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:7px;display:inline-flex;gap:7px;align-items:center;text-transform:capitalize}
@@ -201,7 +214,16 @@ function MolstarView({conformers,index}){
       }
       if(dead)return;
       const v=viewerRef.current, c=conformers&&conformers[index];
-      if(c){ await v.plugin.clear(); await v.loadStructureFromData(c.xyz,'xyz'); }
+      if(c){ await v.plugin.clear(); await v.loadStructureFromData(c.xyz,'xyz');
+        // Houk/Rowan-style: soft ambient occlusion + subtle outline on a clean backdrop
+        try{ v.plugin.canvas3d&&v.plugin.canvas3d.setProps({
+          renderer:{backgroundColor:0x1A222C},
+          postprocessing:{
+            occlusion:{name:'on',params:{samples:32,multiScale:{name:'off',params:{}},radius:6,bias:1.0,blurKernelSize:15,resolutionScale:1,color:0x000000}},
+            outline:{name:'on',params:{scale:1,threshold:0.35,color:0x0b0f14,includeTransparent:true}},
+            shadow:{name:'off',params:{}}
+          }}); }catch(e){}
+      }
     })();
     return()=>{dead=true};
   },[conformers,index]);
@@ -212,28 +234,40 @@ function MolstarView({conformers,index}){
 function Heatmap({names,matrix}){
   const tip=()=>document.getElementById('tip');
   if(!matrix||!matrix.length)return null;
-  const n=names.length, cell=Math.max(6,Math.min(22,Math.floor(360/n))), W=n*cell;
-  const P=[140,141,183],G=[168,168,168],B=[89,131,188],mx=(a,b,t)=>Math.round(a+(b-a)*t);
-  const color=v=>{const c=v<0?[mx(P[0],G[0],v+1),mx(P[1],G[1],v+1),mx(P[2],G[2],v+1)]
-    :[mx(G[0],B[0],v),mx(G[1],B[1],v),mx(G[2],B[2],v)];return `rgb(${c[0]},${c[1]},${c[2]})`;};
-  const show=(e,i,j)=>{const t=tip();t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
+  const n=names.length, cell=Math.max(15,Math.min(30,Math.floor(420/n))), M=124;
+  const W=M+n*cell+10, H=M+n*cell+10;
+  // cool diverging: violet (−1) · light (0) · teal (+1) — light midpoint reads strength clearly
+  const N=[94,79,162],Z=[236,240,245],T=[14,124,123],mx=(a,b,t)=>Math.round(a+(b-a)*t);
+  const color=v=>{const c=v<0?[mx(Z[0],N[0],-v),mx(Z[1],N[1],-v),mx(Z[2],N[2],-v)]
+    :[mx(Z[0],T[0],v),mx(Z[1],T[1],v),mx(Z[2],T[2],v)];return `rgb(${c[0]},${c[1]},${c[2]})`;};
+  const short=s=>s.length>16?s.slice(0,15)+'…':s;
+  const show=(e,i,j)=>{const t=tip();t.innerHTML='';t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
     t.textContent=`${names[i]} · ${names[j]} = ${matrix[i][j].toFixed(3)}`;};
   const hide=()=>{tip().style.display='none';};
-  return html`<svg width=${W} height=${W} style=${{marginTop:'8px',borderRadius:'8px'}}>
-    ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${j*cell} y=${i*cell} width=${cell-1} height=${cell-1}
+  return html`<div style=${{overflow:'auto',maxWidth:'100%'}}><svg width=${W} height=${H} style=${{marginTop:'8px'}}>
+    ${names.map((nm,i)=>html`<text key=${'r'+i} x=${M-7} y=${M+i*cell+cell/2+3.5} textAnchor="end" fontSize="10.5" fill="var(--mut)">${short(nm)}</text>`)}
+    ${names.map((nm,i)=>html`<text key=${'c'+i} x=${M+i*cell+cell/2} y=${M-7} fontSize="10.5" fill="var(--mut)"
+       transform=${`rotate(-55 ${M+i*cell+cell/2} ${M-7})`} textAnchor="start">${short(nm)}</text>`)}
+    ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${M+j*cell} y=${M+i*cell} width=${cell-1} height=${cell-1} rx="1"
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
-  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation (blue +1 … purple −1) — hover a cell</div>`;
+  </svg></div><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation — teal +1 · light 0 · violet −1 (hover a cell)</div>`;
 }
-function Scatter({coords,labels}){
+function Scatter({coords,labels,mols,embedding}){
   if(!coords||!coords.length)return null;
   const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
-  const W=380,H=210,p=16,pal=['#5983BC','#8C8DB7','#A8A8A8','#93B1DB','#6C6EA0','#c3c4dc','#3f5f8f'];
+  const W=400,H=300,p=20,pal=['#5983BC','#0E7C7B','#8C8DB7','#93B1DB','#6C6EA0','#4FB0AC','#A8A8A8','#3f5f8f'];
   const sx=v=>p+(xmax>xmin?(v-xmin)/(xmax-xmin):.5)*(W-2*p), sy=v=>H-p-(ymax>ymin?(v-ymin)/(ymax-ymin):.5)*(H-2*p);
+  const show=(e,i)=>{const t=document.getElementById('tip');const ik=mols&&mols[i];
+    t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
+    t.innerHTML=ik?`<div style="text-align:center"><img src="/molecules/${ik}/svg" style="width:120px;height:88px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:4px;opacity:.7">cluster ${labels[i]}</div></div>`
+      :`cluster ${labels[i]}`;};
+  const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
   return html`<svg width=${W} height=${H} style=${{marginTop:'8px',background:'var(--surface2)',borderRadius:'10px'}}>
-    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="5"
-       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.9"/>`)}
-  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>molecule diversity map — 2D embedding, colored by cluster</div>`;
+    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="6" style=${{cursor:'pointer'}}
+       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.9"
+       onMouseMove=${e=>show(e,i)} onMouseLeave=${hide}/>`)}
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>chemical-space map — ${(embedding||'2D').toUpperCase()} embedding, KMeans clusters · hover a point for its structure</div>`;
 }
 // ---------- sparkline (decorative) ----------
 function Spark({series,color}){
@@ -258,6 +292,7 @@ function App(){
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
+  const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
@@ -333,14 +368,27 @@ function App(){
     predict:['Predict','Property prediction with uncertainty']};
 
   // ---- reusable panels ----
+  const counts=calcs.reduce((a,c)=>{a[c.status]=(a[c.status]||0)+1;return a;},{});
+  const cq=calcQ.trim().toLowerCase();
+  const fcalcs=calcs.filter(c=>(calcFilter==='all'||c.status===calcFilter)
+    &&(!cq||(c.id+' '+c.engine+' '+(c.inchikey||'')+' '+(c.remote_job_id||'')).toLowerCase().includes(cq)));
   const calcCard=html`<section className="card">
-    <div className="card-h"><h2>Calculations</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}</div>
-    ${calcs.length?html`<table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
-      <tbody>${calcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
-        <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
-        <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td>
-        <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)}</tbody></table>
-      <div className="hint">Click a calculation for its 3D structure + descriptors.</div>`
+    <div className="card-h"><h2>Calculations</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}
+      ${calcs.length?html`<input className="calc-search" placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
+    ${calcs.length?html`
+      <div className="fchips">
+        <button className=${'fchip'+(calcFilter==='all'?' on':'')} onClick=${()=>setCalcFilter('all')}>All <b>${calcs.length}</b></button>
+        ${['running','submitted','created','done','failed'].filter(s=>counts[s]).map(s=>html`
+          <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
+            <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
+      </div>
+      <div className="calc-scroll"><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
+        <tbody>${fcalcs.length?fcalcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+          <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
+          <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td>
+          <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)
+          :html`<tr><td colSpan="5" className="empty">no calculations match this filter</td></tr>`}</tbody></table></div>
+      <div className="hint">${fcalcs.length} of ${calcs.length} shown · click a row for its 3D structure + descriptors.</div>`
       :html`<div className="empty">No calculations yet — add a molecule and submit one.</div>`}
   </section>`;
 
@@ -356,9 +404,11 @@ function App(){
           ${detail.confs.length?`${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
       </div>
       <div style=${{flex:1,minWidth:'340px'}}>
-        ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'1fr 1.2fr',gap:'22px'}}>
-          <div><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global</div><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div>
-          <div><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic</div><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div>
+        ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'22px'}}>
+          <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global · ${detail.desc.global.length}</div>
+            <div className="desc-scroll"><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div></div>
+          <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic · ${detail.desc.atomic.length}</div>
+            <div className="desc-scroll"><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div></div>
         </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
       </div>
     </div>
@@ -436,10 +486,12 @@ function App(){
           analytics&&html`<div style=${{marginTop:'12px'}}>
             <div className="mono" style=${{fontSize:'13px'}}>${analytics.n_molecules} molecules × ${analytics.n_features} features ·
               pruned to <span className="energy">${analytics.pruned.kept.length}</span> (dropped ${analytics.pruned.dropped.length}) ·
-              ${analytics.near_constant.length} near-constant · ${analytics.clusters.method}</div>
+              ${analytics.near_constant.length} near-constant · <span className="energy">${analytics.clusters.n_clusters}</span> clusters
+              via silhouette${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''} · ${(analytics.clusters.embedding||'').toUpperCase()}</div>
             <div style=${{display:'flex',gap:'28px',flexWrap:'wrap',marginTop:'12px'}}>
               <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/>
-              <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}/>
+              <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}
+                mols=${analytics.molecules} embedding=${analytics.clusters.embedding}/>
             </div></div>`}
       </div>
     </section>`,
@@ -486,7 +538,7 @@ function App(){
           ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</div>`)}
       </div>`)}
       <div className="side-foot"><span className="on"><i></i>Hoffman2 online</span>
-        <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a> · <a href="/legacy">classic UI</a></div></div>
+        <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a></div></div>
     </aside>
     <div>
       <div className="topbar">

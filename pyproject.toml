@@ -22,7 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 web = ["fastapi>=0.110", "uvicorn>=0.29"]
 geom = ["morfeus-ml>=0.8"]                      # Sterimol / %V_bur geometric descriptors
-analytics = ["umap-learn>=0.5", "hdbscan>=0.8"]  # richer clustering (sklearn used otherwise)
+analytics = ["umap-learn>=0.5"]  # UMAP embedding; KMeans+silhouette clustering uses sklearn
 # MLIP deps (fairchem needs numpy>=2, conflicting with the base env's cclib/rdkit)
 # -> install into a SEPARATE venv and point AQP_MLIP_PYTHON at it (see engines/README.md).
 mlip = ["torch>=2", "fairchem-core>=2", "mace-torch>=0.3", "ase>=3.22"]  # UMA/eSEN/MACE

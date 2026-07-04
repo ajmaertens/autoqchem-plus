@@ -60,16 +60,45 @@ def feature_importance(X: np.ndarray, y: Sequence[float],
     return sorted(zip(names, (float(s) for s in scores)), key=lambda t: t[1], reverse=True)
 
 
-def cluster_molecules(X: np.ndarray, n_clusters: int = 3) -> dict:
-    """2D embedding + cluster labels for a diversity scatter.
+def choose_k_silhouette(Xs: np.ndarray, k_max: int = 10) -> "tuple[int, Optional[float], np.ndarray]":
+    """Pick the number of KMeans clusters that maximizes the silhouette score.
 
-    UMAP + HDBSCAN when available, else PCA(2) + KMeans. Returns coords (n x 2)
-    and integer labels.
+    Sweeps k in [2, min(k_max, n-1)] on the standardized feature matrix and keeps
+    the best silhouette. Returns (k, silhouette, labels). With < 3 points there is
+    nothing to sweep, so it returns a single cluster.
+    """
+    from sklearn.cluster import KMeans
+    from sklearn.metrics import silhouette_score
+
+    n = Xs.shape[0]
+    if n < 3:
+        return 1, None, np.zeros(n, dtype=int)
+    best = (1, None, np.zeros(n, dtype=int))
+    best_s = -1.0
+    for k in range(2, min(k_max, n - 1) + 1):
+        labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(Xs)
+        if len(set(labels)) < 2:
+            continue
+        s = float(silhouette_score(Xs, labels))
+        if s > best_s:
+            best_s, best = s, (k, s, labels)
+    return best
+
+
+def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
+    """2D embedding + cluster labels for the diversity scatter.
+
+    Standardizes features, embeds to 2D with **UMAP** (n_neighbors ~ sqrt(n_features),
+    per the doyle-lab clustering workflow) falling back to PCA(2) when UMAP is not
+    installed, then clusters with **KMeans whose k is chosen by silhouette score**
+    (``n_clusters`` overrides the auto choice when given). Returns coords (n x 2),
+    integer labels, the chosen k and its silhouette.
     """
     n = X.shape[0]
     if n < 2:
         return {"coords": X[:, :2].tolist() if X.shape[1] >= 2 else [[0.0, 0.0]] * n,
-                "labels": [0] * n, "method": "trivial"}
+                "labels": [0] * n, "method": "trivial", "n_clusters": min(n, 1),
+                "silhouette": None, "embedding": "none"}
 
     from sklearn.preprocessing import StandardScaler
 
@@ -77,7 +106,8 @@ def cluster_molecules(X: np.ndarray, n_clusters: int = 3) -> dict:
     try:
         import umap  # type: ignore
 
-        coords = umap.UMAP(n_components=2, n_neighbors=min(15, n - 1),
+        n_neighbors = int(max(2, min(np.sqrt(max(Xs.shape[1], 1)), n - 1)))
+        coords = umap.UMAP(n_components=2, n_neighbors=n_neighbors,
                            random_state=0).fit_transform(Xs)
         embed = "umap"
     except Exception:
@@ -87,24 +117,24 @@ def cluster_molecules(X: np.ndarray, n_clusters: int = 3) -> dict:
         if coords.shape[1] == 1:
             coords = np.hstack([coords, np.zeros((n, 1))])
         embed = "pca"
-    try:
-        import hdbscan  # type: ignore
 
-        labels = hdbscan.HDBSCAN(min_cluster_size=max(2, n // 5)).fit_predict(coords)
-        method = f"{embed}+hdbscan"
-    except Exception:
+    if n_clusters is not None:
         from sklearn.cluster import KMeans
 
-        k = max(1, min(n_clusters, n))
-        labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(coords)
-        method = f"{embed}+kmeans"
+        k = max(1, min(n_clusters, n - 1))
+        labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(Xs)
+        sil = None
+    else:
+        k, sil, labels = choose_k_silhouette(Xs)
     return {"coords": np.asarray(coords, dtype=float).tolist(),
-            "labels": [int(v) for v in labels], "method": method}
+            "labels": [int(v) for v in labels],
+            "method": f"{embed}+kmeans", "embedding": embed,
+            "n_clusters": int(k), "silhouette": (round(sil, 3) if sil is not None else None)}
 
 
 def analyze_matrix(X: np.ndarray, names: Sequence[str], *,
                    corr_threshold: float = 0.95, var_threshold: float = 1e-4,
-                   n_clusters: int = 3, y: Optional[Sequence[float]] = None) -> dict:
+                   n_clusters: Optional[int] = None, y: Optional[Sequence[float]] = None) -> dict:
     """Full analysis of a molecules x features matrix."""
     X = np.asarray(X, dtype=float)
     names = list(names)
