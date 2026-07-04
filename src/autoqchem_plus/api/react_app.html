@@ -80,6 +80,8 @@
 
   .card{background:var(--surface);border-radius:var(--r);padding:24px;box-shadow:var(--shadow)}
   .card+.card{margin-top:22px}
+  .stats>.card+.card{margin-top:0}   /* grid handles spacing; keep stat cards equal height */
+  .stats{align-items:stretch}
   .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
   .card-h h2{margin:0;font-size:17px;font-weight:700;letter-spacing:.1px}
   .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
@@ -223,6 +225,10 @@ function MolstarView({conformers,index}){
             outline:{name:'on',params:{scale:1,threshold:0.35,color:0x0b0f14,includeTransparent:true}},
             shadow:{name:'off',params:{}}
           }}); }catch(e){}
+        try{ const p=v.plugin, structs=(p.managers.structure.hierarchy.current.structures)||[];
+          const comps=structs.flatMap(s=>s.components);
+          await p.managers.structure.component.updateRepresentationsTheme(comps,
+            {color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:0x9aa0a6}}}}); }catch(e){}
       }
     })();
     return()=>{dead=true};
@@ -252,22 +258,37 @@ function Heatmap({names,matrix}){
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
   </svg></div><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>feature correlation — teal +1 · light 0 · violet −1 (hover a cell)</div>`;
 }
-function Scatter({coords,labels,mols,embedding}){
+function Scatter({coords,labels,mols,embedding,medoids}){
   if(!coords||!coords.length)return null;
+  const medSet=new Set(medoids||[]);
   const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
   const W=400,H=300,p=20,pal=['#5983BC','#0E7C7B','#8C8DB7','#93B1DB','#6C6EA0','#4FB0AC','#A8A8A8','#3f5f8f'];
+  const col=i=>pal[((labels[i]%pal.length)+pal.length)%pal.length];
   const sx=v=>p+(xmax>xmin?(v-xmin)/(xmax-xmin):.5)*(W-2*p), sy=v=>H-p-(ymax>ymin?(v-ymin)/(ymax-ymin):.5)*(H-2*p);
   const show=(e,i)=>{const t=document.getElementById('tip');const ik=mols&&mols[i];
     t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
-    t.innerHTML=ik?`<div style="text-align:center"><img src="/molecules/${ik}/svg" style="width:120px;height:88px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:4px;opacity:.7">cluster ${labels[i]}</div></div>`
+    t.innerHTML=ik?`<div style="text-align:center"><img src="/molecules/${ik}/svg" style="width:120px;height:88px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:4px;opacity:.7">cluster ${labels[i]}${medSet.has(i)?' · representative':''}</div></div>`
       :`cluster ${labels[i]}`;};
   const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
   return html`<svg width=${W} height=${H} style=${{marginTop:'8px',background:'var(--surface2)',borderRadius:'10px'}}>
-    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="6" style=${{cursor:'pointer'}}
-       fill=${pal[((labels[i]%pal.length)+pal.length)%pal.length]} opacity="0.9"
+    ${coords.map((c,i)=>medSet.has(i)?html`<circle key=${'r'+i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="11"
+       fill="none" stroke=${col(i)} strokeWidth="2"/>`:'')}
+    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r=${medSet.has(i)?7:6} style=${{cursor:'pointer'}}
+       fill=${col(i)} opacity="0.92"
        onMouseMove=${e=>show(e,i)} onMouseLeave=${hide}/>`)}
-  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>chemical-space map — ${(embedding||'2D').toUpperCase()} embedding, KMeans clusters · hover a point for its structure</div>`;
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>chemical-space map — ${(embedding||'2D').toUpperCase()} embedding, KMeans clusters · ringed = cluster representative (medoid)</div>`;
+}
+function Dendrogram({data}){
+  if(!data||!data.icoord||!data.icoord.length)return null;
+  const xmax=Math.max(...data.icoord.flat())||1, ymax=Math.max(...data.dcoord.flat())||1;
+  const W=360,H=210,pl=8,pb=16,pt=8;
+  const sx=x=>pl+(x/xmax)*(W-2*pl), sy=y=>H-pb-(y/ymax)*(H-pb-pt);
+  return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
+    ${data.icoord.map((xc,i)=>{const yc=data.dcoord[i];
+      const pts=xc.map((x,j)=>`${sx(x).toFixed(1)},${sy(yc[j]).toFixed(1)}`).join(' ');
+      return html`<polyline key=${i} points=${pts} fill="none" stroke="#8C8DB7" strokeWidth="1.4" opacity="0.85"/>`;})}
+  </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>Ward dendrogram${data.truncated?' (truncated)':''} — hierarchical structure of the set</div>`;
 }
 // ---------- parity plot (predicted vs measured) ----------
 function Parity({test,cv,target}){
@@ -340,15 +361,19 @@ function App(){
   const [engines,setEngines]=useState([]);
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
+  const [confSource,setConfSource]=useState('rdkit'); const [functional,setFunctional]=useState('B3LYP');
+  const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
+  const [mlipModel,setMlipModel]=useState('uma-s');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
   const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
-  const [mcs,setMcs]=useState(null);
+  const [mcs,setMcs]=useState(null); const [nNbr,setNNbr]=useState('auto');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
-  const [mlCols,setMlCols]=useState([]); const [mlTarget,setMlTarget]=useState('');
+  const [mlCols,setMlCols]=useState([]); const [mlTargets,setMlTargets]=useState([]); const [mlTarget,setMlTarget]=useState('');
+  const [predMode,setPredMode]=useState('column'); const [targetLabel,setTargetLabel]=useState('yield'); const [targetVals,setTargetVals]=useState({});
   const [mlSplit,setMlSplit]=useState('scaffold'); const [mlTestFrac,setMlTestFrac]=useState(0.25); const [mlCv,setMlCv]=useState(5);
   const [training,setTraining]=useState(false); const [trained,setTrained]=useState(null);
   const [pfeat,setPfeat]=useState({}); const [pred,setPred]=useState(null);
@@ -371,9 +396,15 @@ function App(){
   const addMol=async()=>{try{const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({canonical_smiles:smiles.trim(),tags:tags.split(',').map(s=>s.trim()).filter(Boolean)})});
     drawMol(m);loadTags();browse();}catch(e){alert('Add failed: '+e.message);}};
+  const isDFT=e=>e==='gaussian'||e==='orca';
   const submit=async()=>{if(!mol)return alert('Add a molecule first');
+    const options={};
+    if(isDFT(engine)){ if(functional)options.functional=functional; if(basis)options.basis=basis;
+      if(solvent.trim()&&solvation!=='none'){options.solvent=solvent.trim();options.solvation_model=solvation;} }
+    if(engine==='mlip')options.mlip_model=mlipModel;
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({inchikey:mol.inchikey,engine})});pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
+      body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
+      pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
   const openDetail=async id=>{setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
     const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
@@ -384,15 +415,21 @@ function App(){
     try{const r=await api(`/calculations/${detail.id}/geometry`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({conformer:confIx,measurements:[{kind:measKind,atoms}]})});
       setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){alert('Measure failed: '+e.message);}};
-  const analyze=async()=>{setAnalytics('loading');
-    try{setAnalytics(await api('/analytics/dataset?'+query().toString()));}catch(e){setAnalytics({note:e.message});}};
+  const analyze=async()=>{setAnalytics('loading');const p=query();if(nNbr!=='auto')p.set('n_neighbors',nNbr);
+    try{setAnalytics(await api('/analytics/dataset?'+p.toString()));}catch(e){setAnalytics({note:e.message});}};
   const findMcs=()=>{setMcs('loading');const p=dsTag?('?tag='+encodeURIComponent(dsTag)):'';
     api('/analytics/substructure'+p).then(setMcs).catch(e=>setMcs({note:e.message}));};
-  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);
-    setMlTarget(t=>t||((r.columns||[]).includes('logp')?'logp':(r.columns||[])[0]||''));}).catch(()=>{});
-  const trainModel=async()=>{if(!mlTarget)return;setTraining(true);setTrained(null);setPred(null);
-    try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv})});
+  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);setMlTargets(r.targets||[]);
+    setMlTarget(t=>t||((r.targets||[]).find(x=>['homo_lumo_gap','logp','dipole'].includes(x))||(r.targets||[])[0]||''));}).catch(()=>{});
+  const trainModel=async()=>{
+    let body;
+    if(predMode==='custom'){
+      const vals=Object.fromEntries(Object.entries(targetVals).filter(([k,v])=>v!=null&&v!==''&&!isNaN(v)).map(([k,v])=>[k,+v]));
+      if(Object.keys(vals).length<6)return alert('Enter a target value for at least 6 molecules');
+      body={target:targetLabel.trim()||'target',target_values:vals,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv};
+    }else{ if(!mlTarget)return; body={target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv}; }
+    setTraining(true);setTrained(null);setPred(null);
+    try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       setTrained(r);setPfeat(r.feature_means||{});}catch(e){alert('Train failed: '+e.message);}finally{setTraining(false);}};
   const predictOne=async()=>{if(!trained)return;
     try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -486,8 +523,9 @@ function App(){
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div style=${{flex:'0 0 170px'}}><label>Type</label><select value=${measKind} onChange=${e=>setMeasKind(e.target.value)}>
           <option value="distance">distance (2 atoms)</option><option value="angle">angle (3 atoms)</option>
-          <option value="dihedral">dihedral (4 atoms)</option><option value="buried_volume">buried-volume scan (1 atom)</option>
-          <option value="sterimol">Sterimol (2: dummy, attached)</option></select></div>
+          <option value="dihedral">dihedral (4 atoms)</option><option value="plane_angle">plane angle (6 atoms)</option>
+          <option value="buried_volume">buried-volume scan (1 atom)</option>
+          <option value="sterimol">Sterimol (2: dummy, attached)</option><option value="buried_sterimol">buried Sterimol (2 atoms)</option></select></div>
         <div><label>Atom indices</label><input value=${measAtoms} placeholder="e.g. 0, 1" onInput=${e=>setMeasAtoms(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${runMeasure}>Measure</button></div>
       </div>
@@ -495,7 +533,7 @@ function App(){
         <span className="mut">${m.kind} [${(m.atoms||[]).join(', ')}]</span> = ${
           m.value!=null?html`<span className="energy">${m.value.toFixed(3)} ${m.units||''}</span>`
           :m.scan?html`<span className="energy">${Object.entries(m.scan).map(([r,v])=>`${r}Å ${v.toFixed(1)}%`).join('   ')}</span>`
-          :m.sterimol_L!=null?html`<span className="energy">L ${m.sterimol_L.toFixed(2)} · B1 ${m.sterimol_B1.toFixed(2)} · B5 ${m.sterimol_B5.toFixed(2)} Å</span>`
+          :(m.sterimol_L??m.buried_sterimol_L)!=null?html`<span className="energy">L ${(m.sterimol_L??m.buried_sterimol_L).toFixed(2)} · B1 ${(m.sterimol_B1??m.buried_sterimol_B1).toFixed(2)} · B5 ${(m.sterimol_B5??m.buried_sterimol_B5).toFixed(2)} Å</span>`
           :'—'}</div>`)}</div>`:''}
     </div>
   </section>`;
@@ -540,8 +578,19 @@ function App(){
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
           <div className="row" style=${{marginTop:'6px'}}>
             <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
-            <div style=${{display:'flex',alignItems:'flex-end'}}><button onClick=${submit}>Submit → cluster</button></div>
+            <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
+              <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
           </div>
+          ${isDFT(engine)?html`<div>
+            <div className="row"><div><label>Functional</label><input value=${functional} onInput=${e=>setFunctional(e.target.value)}/></div>
+              <div><label>Basis set</label><input value=${basis} onInput=${e=>setBasis(e.target.value)}/></div></div>
+            <div className="row"><div><label>Solvation</label><select value=${solvation} onChange=${e=>setSolvation(e.target.value)}>
+                <option value="none">gas phase</option><option>SMD</option><option>CPCM</option><option>PCM</option></select></div>
+              <div><label>Solvent</label><input value=${solvent} placeholder=${solvation==='none'?'—':'e.g. Water'} disabled=${solvation==='none'} onInput=${e=>setSolvent(e.target.value)}/></div></div>
+          </div>`:''}
+          ${engine==='mlip'?html`<div><label>MLIP model</label><select value=${mlipModel} onChange=${e=>setMlipModel(e.target.value)}>
+            <option>uma-s</option><option>uma-m</option><option>esen-sm</option><option>esen-md</option><option>mace</option><option>mock</option></select></div>`:''}
+          <button onClick=${submit}>Submit → cluster</button>
         </section>
         <div>${calcCard}${detailCard}</div>
       </div>
@@ -571,35 +620,10 @@ function App(){
         </div>
       </div>
       <div className="divide">
-        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${analyze}>Analyze dataset</button></div>
-        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>analyzing…</div>`:
-          analytics&&analytics.note?html`<div className="empty">${analytics.note}</div>`:
-          analytics&&html`<div style=${{marginTop:'12px'}}>
-            <div className="mono" style=${{fontSize:'13px'}}>${analytics.n_molecules} molecules × ${analytics.n_features} features ·
-              pruned to <span className="energy">${analytics.pruned.kept.length}</span> (dropped ${analytics.pruned.dropped.length}) ·
-              ${analytics.near_constant.length} near-constant · <span className="energy">${analytics.clusters.n_clusters}</span> clusters
-              via silhouette${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''} · ${(analytics.clusters.embedding||'').toUpperCase()}</div>
-            <div style=${{display:'flex',gap:'28px',flexWrap:'wrap',marginTop:'12px'}}>
-              <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/>
-              <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}
-                mols=${analytics.molecules} embedding=${analytics.clusters.embedding}/>
-              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Cluster-count selection</div>
-                <${Silhouette} curve=${analytics.clusters.silhouette_curve} chosen=${analytics.clusters.n_clusters}/></div>
-            </div>
-            <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:'18px',marginTop:'16px',borderTop:'1px dashed var(--line)',paddingTop:'14px'}}>
-              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Feature pruning</div>
-                <div className="mono" style=${{fontSize:'12.5px'}}>kept <span className="energy">${analytics.pruned.kept.length}</span> · dropped ${analytics.pruned.dropped.length} (|r| > 0.95) · ${analytics.near_constant.length} near-constant</div>
-                ${analytics.pruned.dropped.length?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>dropped: ${analytics.pruned.dropped.slice(0,12).join(', ')}${analytics.pruned.dropped.length>12?` +${analytics.pruned.dropped.length-12} more`:''}</div>`:''}</div>
-              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Dimensionality reduction</div>
-                <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()} → 2D${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
-                <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>KMeans k = ${analytics.clusters.n_clusters}, chosen at the silhouette peak${analytics.clusters.silhouette!=null?` (score ${analytics.clusters.silhouette})`:''} over k = 2…${(analytics.clusters.silhouette_curve&&analytics.clusters.silhouette_curve.length)?analytics.clusters.silhouette_curve[analytics.clusters.silhouette_curve.length-1].k:'?'}</div></div>
-            </div></div>`}
-      </div>
-      <div className="divide">
         <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
           <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
           ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
+        <div className="hint" style=${{marginTop:'4px'}}>Core atoms are aligned across molecules; their atomic features (e.g. <span className="mono">core2_O_npa_charge</span>) fold into the descriptor pool used by the analysis and prediction below.</div>
         ${mcs==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>finding maximum common substructure…</div>`:
           mcs&&mcs.note?html`<div className="empty">${mcs.note}</div>`:
           mcs&&html`<div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
@@ -617,6 +641,50 @@ function App(){
                 :html`<div className="empty">core found, but these molecules carry no atomic descriptors to aggregate</div>`;})()}
             </div>
           </div>`}
+      </div>
+      <div className="divide">
+        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${analyze}>Analyze dataset</button>
+          <label style=${{margin:0,display:'flex',gap:'7px',alignItems:'center',fontSize:'12.5px'}}>UMAP neighbors
+            <select style=${{width:'auto',padding:'6px 26px 6px 10px'}} value=${nNbr} onChange=${e=>{setNNbr(e.target.value);}}>
+              <option value="auto">auto (√features)</option><option>2</option><option>5</option><option>8</option><option>10</option><option>15</option></select></label></div>
+        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>analyzing…</div>`:
+          analytics&&analytics.note?html`<div className="empty">${analytics.note}</div>`:
+          analytics&&html`<div style=${{marginTop:'12px'}}>
+            <div className="mono" style=${{fontSize:'13px'}}>${analytics.n_molecules} molecules × ${analytics.n_features} features ·
+              pruned to <span className="energy">${analytics.pruned.kept.length}</span> (dropped ${analytics.pruned.dropped.length}) ·
+              ${analytics.near_constant.length} near-constant · <span className="energy">${analytics.clusters.n_clusters}</span> clusters
+              via silhouette${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''} · ${(analytics.clusters.embedding||'').toUpperCase()}</div>
+            <div style=${{display:'flex',gap:'28px',flexWrap:'wrap',marginTop:'12px'}}>
+              <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/>
+              <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}
+                mols=${analytics.molecules} embedding=${analytics.clusters.embedding}
+                medoids=${Object.values(analytics.clusters.medoids||{})}/>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Cluster-count selection</div>
+                <${Silhouette} curve=${analytics.clusters.silhouette_curve} chosen=${analytics.clusters.n_clusters}/></div>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Hierarchical clustering</div>
+                <${Dendrogram} data=${analytics.clusters.dendrogram}/></div>
+            </div>
+            ${analytics.clusters.medoids&&Object.keys(analytics.clusters.medoids).length?html`<div style=${{marginTop:'14px'}}>
+              <div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Cluster representatives (medoids)</div>
+              <div className="grid">${Object.entries(analytics.clusters.medoids).map(([lab,idx])=>{const ik=analytics.molecules&&analytics.molecules[idx];
+                return html`<div key=${lab} className="molcard" style=${{width:'130px',cursor:ik?'pointer':'default'}}
+                  onClick=${()=>{if(ik){const m=dataset.find(d=>d.inchikey===ik);if(m){drawMol(m);if(m.calc_id)openDetail(m.calc_id);}}}}>
+                  <div className="thumb" style=${{height:'80px'}}>${ik?html`<img src=${`/molecules/${ik}/svg?t=${Date.now()}`}/>`:''}</div>
+                  <div className="mono" style=${{fontSize:'11.5px',marginTop:'6px'}}>cluster ${lab}</div></div>`;})}</div></div>`:''}
+            <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:'18px',marginTop:'16px',borderTop:'1px dashed var(--line)',paddingTop:'14px'}}>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Feature pruning — why each was dropped</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>kept <span className="energy">${analytics.pruned.kept.length}</span> of ${analytics.n_features} · dropped ${(analytics.dropped_reasons||[]).length}</div>
+                ${(analytics.dropped_reasons||[]).length?html`<div style=${{marginTop:'6px'}}>
+                  ${[['missing','missing (NaN)'],['non_finite','non-finite (inf)'],['zero_variance','zero variance'],['correlated','correlated (|r|>0.95)']].map(([reason,label])=>{
+                    const items=(analytics.dropped_reasons||[]).filter(d=>d.reason===reason);
+                    return items.length?html`<div key=${reason} className="mut" style=${{fontSize:'11.5px',marginTop:'5px',lineHeight:1.5}}>
+                      <b style=${{color:'var(--ink)'}}>${label}</b> ×${items.length}: ${items.slice(0,10).flatMap((d,i)=>[i?', ':'',html`<span key=${i} title=${d.detail} style=${{cursor:'help'}}>${d.name}</span>`])}${items.length>10?` +${items.length-10}`:''}</div>`:'';})}
+                </div>`:html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>no features dropped</div>`}</div>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'5px'}}>Dimensionality reduction</div>
+                <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()} → 2D${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
+                <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>KMeans k = ${analytics.clusters.n_clusters}, chosen at the silhouette peak${analytics.clusters.silhouette!=null?` (score ${analytics.clusters.silhouette})`:''} over k = 2…${(analytics.clusters.silhouette_curve&&analytics.clusters.silhouette_curve.length)?analytics.clusters.silhouette_curve[analytics.clusters.silhouette_curve.length-1].k:'?'}</div></div>
+            </div></div>`}
       </div>
     </section>${detail&&detailCard}</div>`,
 
@@ -644,14 +712,36 @@ function App(){
     predict:html`<div>
       <section className="card">
         <div className="card-h"><h2>Train a property model</h2>${mlCols.length?html`<span className="ct">${mlCols.length} descriptors</span>`:''}</div>
-        <div className="row" style=${{alignItems:'flex-end'}}>
-          <div><label>Target property</label><select value=${mlTarget} onChange=${e=>setMlTarget(e.target.value)}>${mlCols.map(c=>html`<option key=${c}>${c}</option>`)}</select></div>
+        <div className="fchips" style=${{marginBottom:'14px'}}>
+          <button className=${'fchip'+(predMode==='column'?' on':'')} onClick=${()=>setPredMode('column')}>Predict a descriptor</button>
+          <button className=${'fchip'+(predMode==='custom'?' on':'')} onClick=${()=>setPredMode('custom')}>Model my values (e.g. yield)</button>
+        </div>
+        ${predMode==='column'?html`<div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Target property</label><select value=${mlTarget} onChange=${e=>setMlTarget(e.target.value)}>${mlTargets.map(c=>html`<option key=${c}>${c}</option>`)}</select></div>
           <div style=${{flex:'0 0 150px'}}><label>Split</label><select value=${mlSplit} onChange=${e=>setMlSplit(e.target.value)}><option value="scaffold">scaffold</option><option value="random">random</option></select></div>
           <div style=${{flex:'0 0 120px'}}><label>Test fraction</label><input type="number" step="0.05" min="0.1" max="0.5" value=${mlTestFrac} onInput=${e=>setMlTestFrac(e.target.value)}/></div>
           <div style=${{flex:'0 0 110px'}}><label>CV folds</label><input type="number" step="1" min="2" max="10" value=${mlCv} onInput=${e=>setMlCv(e.target.value)}/></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} disabled=${training} onClick=${trainModel}>${training?'Training…':'Train model'}</button></div>
         </div>
-        <div className="hint">Learns the target descriptor from the other ${Math.max(0,mlCols.length-1)} features. A held-out <b>${mlSplit}</b> split scores generalization; <b>${mlCv}-fold</b> CV scores stability.</div>
+        <div className="hint">Predicts a physical property from the other descriptors (structural counts are excluded as targets). A held-out <b>${mlSplit}</b> split scores generalization; <b>${mlCv}-fold</b> CV scores stability.</div>`
+        :html`<div>
+          <div className="row" style=${{alignItems:'flex-end'}}>
+            <div style=${{flex:'0 0 180px'}}><label>Target name</label><input value=${targetLabel} placeholder="yield" onInput=${e=>setTargetLabel(e.target.value)}/></div>
+            <div style=${{flex:'0 0 150px'}}><label>Split</label><select value=${mlSplit} onChange=${e=>setMlSplit(e.target.value)}><option value="scaffold">scaffold</option><option value="random">random</option></select></div>
+            <div style=${{flex:'0 0 110px'}}><label>CV folds</label><input type="number" step="1" min="2" max="10" value=${mlCv} onInput=${e=>setMlCv(e.target.value)}/></div>
+            <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} disabled=${training} onClick=${trainModel}>${training?'Training…':`Train on ${Object.values(targetVals).filter(v=>v!=null&&v!==''&&!isNaN(v)).length} values`}</button></div>
+          </div>
+          <div className="hint" style=${{marginBottom:'8px'}}>Enter a measured value (e.g. yield) for each molecule — at least 6 — and the model learns it from all ${mlCols.length} descriptors.</div>
+          <div style=${{maxHeight:'300px',overflow:'auto',border:'1px solid var(--line)',borderRadius:'10px'}}>
+            <table><thead><tr><th>molecule</th><th>SMILES</th><th style=${{width:'140px'}}>${targetLabel||'value'}</th></tr></thead>
+              <tbody>${dataset.slice(0,120).map(m=>html`<tr key=${m.inchikey}>
+                <td className="mono">${m.formula||m.inchikey.slice(0,10)}</td>
+                <td className="mono mut" style=${{fontSize:'12px'}}>${m.canonical_smiles}</td>
+                <td><input type="number" step="0.1" style=${{padding:'6px 9px'}} value=${targetVals[m.inchikey]!=null?targetVals[m.inchikey]:''}
+                  onInput=${e=>setTargetVals(v=>({...v,[m.inchikey]:e.target.value}))}/></td></tr>`)}</tbody></table>
+          </div>
+          ${dataset.length>120?html`<div className="hint">Showing 120 of ${dataset.length} — filter by tag in the dataset browser to narrow.</div>`:''}
+        </div>`}
       </section>
       ${trained&&html`
         <section className="card">

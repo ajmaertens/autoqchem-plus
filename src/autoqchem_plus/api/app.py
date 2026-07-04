@@ -175,7 +175,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
               dependencies=[Depends(require_api_key)])
     def submit_calculation(calc: CalculationIn):
         try:
-            record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow)
+            record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow,
+                                                 conformer_source=calc.conformer_source,
+                                                 options=calc.options)
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {calc.inchikey} not found")
         except ValueError as exc:
@@ -207,13 +209,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/analytics/dataset")
     def analytics_dataset(tag: Optional[str] = None, substructure: Optional[str] = None,
                           smiles: Optional[str] = None, preset: str = "all",
-                          aggregation: str = "mean", corr_threshold: float = 0.95):
+                          aggregation: str = "mean", corr_threshold: float = 0.95,
+                          n_neighbors: Optional[int] = None):
         try:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
-                                        corr_threshold=corr_threshold)
+                                        corr_threshold=corr_threshold, n_neighbors=n_neighbors)
 
     @app.get("/analytics/substructure")
     def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):
@@ -239,7 +242,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        return {"columns": services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)}
+        return services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)
 
     @app.get("/export/descriptors.csv", include_in_schema=False)
     def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
@@ -336,7 +339,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             mols = services.browse_molecules(tag=req.tag, substructure=req.substructure,
                                              smiles=req.smiles)
             return services.train_dataset_model(
-                mols, target=req.target, preset=req.preset, aggregation=req.aggregation,
+                mols, target=req.target, target_values=req.target_values,
+                preset=req.preset, aggregation=req.aggregation,
                 split=req.split, test_frac=req.test_frac, cv_folds=req.cv_folds, alpha=req.alpha)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))

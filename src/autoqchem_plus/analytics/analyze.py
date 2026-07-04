@@ -87,14 +87,47 @@ def choose_k_silhouette(Xs: np.ndarray, k_max: int = 10) -> "tuple[int, Optional
     return (*best, curve)
 
 
-def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
+def cluster_medoids(Xs: np.ndarray, labels: Sequence[int]) -> dict:
+    """The most-central member (medoid) of each cluster -- the point closest to
+    its cluster centroid in standardized feature space (doyle-lab representative)."""
+    med = {}
+    for lab in sorted({int(v) for v in labels}):
+        idx = [i for i, v in enumerate(labels) if int(v) == lab]
+        if not idx:
+            continue
+        sub = Xs[idx]
+        d = np.linalg.norm(sub - sub.mean(axis=0), axis=1)
+        med[str(lab)] = int(idx[int(np.argmin(d))])
+    return med
+
+
+def hierarchical_dendrogram(Xs: np.ndarray, max_leaves: int = 60) -> Optional[dict]:
+    """Ward-linkage dendrogram coordinates (SciPy) for the diversity panel. Large
+    sets are truncated (``lastp``) so the plot stays legible."""
+    n = Xs.shape[0]
+    if n < 3:
+        return None
+    try:
+        from scipy.cluster.hierarchy import dendrogram, linkage
+    except Exception:
+        return None
+    Z = linkage(Xs, method="ward")
+    truncated = n > max_leaves
+    kw = {"truncate_mode": "lastp", "p": min(30, n - 1)} if truncated else {}
+    d = dendrogram(Z, no_plot=True, **kw)
+    return {"icoord": d["icoord"], "dcoord": d["dcoord"],
+            "leaves": d["leaves"], "ivl": d["ivl"], "truncated": truncated}
+
+
+def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None,
+                      n_neighbors: Optional[int] = None) -> dict:
     """2D embedding + cluster labels for the diversity scatter.
 
-    Standardizes features, embeds to 2D with **UMAP** (n_neighbors ~ sqrt(n_features),
-    per the doyle-lab clustering workflow) falling back to PCA(2) when UMAP is not
-    installed, then clusters with **KMeans whose k is chosen by silhouette score**
-    (``n_clusters`` overrides the auto choice when given). Returns coords (n x 2),
-    integer labels, the chosen k and its silhouette.
+    Standardizes features, embeds to 2D with **UMAP** (``n_neighbors`` defaults to
+    ~sqrt(n_features) per the doyle-lab workflow; override to explore 2/5/8/10…),
+    falling back to PCA(2) when UMAP is absent, then clusters with **KMeans whose k
+    is chosen by silhouette** (``n_clusters`` overrides). Also returns per-cluster
+    **medoids** (representative molecules) and a Ward **dendrogram**.
     """
     n = X.shape[0]
     if n < 2:
@@ -105,18 +138,18 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
     from sklearn.preprocessing import StandardScaler
 
     Xs = StandardScaler().fit_transform(X)
-    n_neighbors = None
     explained_variance = None
     try:
         import umap  # type: ignore
 
-        n_neighbors = int(max(2, min(np.sqrt(max(Xs.shape[1], 1)), n - 1)))
-        coords = umap.UMAP(n_components=2, n_neighbors=n_neighbors,
-                           random_state=0).fit_transform(Xs)
+        nn = n_neighbors or int(max(2, min(np.sqrt(max(Xs.shape[1], 1)), n - 1)))
+        nn = int(max(2, min(nn, n - 1)))
+        coords = umap.UMAP(n_components=2, n_neighbors=nn, random_state=0).fit_transform(Xs)
         embed = "umap"
     except Exception:
         from sklearn.decomposition import PCA
 
+        nn = None
         pca = PCA(n_components=min(2, Xs.shape[1]), random_state=0)
         coords = pca.fit_transform(Xs)
         explained_variance = [round(float(v), 4) for v in pca.explained_variance_ratio_]
@@ -137,28 +170,90 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None) -> dict:
             "labels": [int(v) for v in labels],
             "method": f"{embed}+kmeans", "embedding": embed,
             "n_clusters": int(k), "silhouette": (round(sil, 3) if sil is not None else None),
-            "silhouette_curve": curve, "n_neighbors": n_neighbors,
-            "explained_variance": explained_variance}
+            "silhouette_curve": curve, "n_neighbors": nn,
+            "explained_variance": explained_variance,
+            "medoids": cluster_medoids(Xs, labels),
+            "dendrogram": hierarchical_dendrogram(Xs)}
+
+
+def _impute(X: np.ndarray) -> np.ndarray:
+    """Column-mean impute NaN / non-finite entries (for correlation & clustering)."""
+    X = np.array(X, dtype=float)
+    for j in range(X.shape[1]):
+        col = X[:, j]
+        finite = np.isfinite(col)
+        col[~finite] = float(np.mean(col[finite])) if finite.any() else 0.0
+        X[:, j] = col
+    return X
+
+
+def feature_diagnostics(X: np.ndarray, names: Sequence[str], corr_threshold: float = 0.95,
+                        var_threshold: float = 1e-4) -> dict:
+    """Explain why every feature is kept or dropped, with a reason per drop:
+    ``missing`` (all NaN), ``non_finite`` (inf), ``zero_variance``, or
+    ``correlated`` (naming the retained partner). Returns kept names, the
+    structured drop list, and the cleaned (imputed, kept-only) matrix."""
+    X = np.asarray(X, dtype=float)
+    n = X.shape[0]
+    dropped: List[dict] = []
+    survivors: List["tuple[str, np.ndarray]"] = []
+    for j, name in enumerate(names):
+        col = X[:, j]
+        if np.isinf(col).any():
+            dropped.append({"name": name, "reason": "non_finite", "detail": "contains inf"})
+            continue
+        finite = np.isfinite(col)
+        if not finite.any():
+            dropped.append({"name": name, "reason": "missing", "detail": "all values NaN"})
+            continue
+        if finite.sum() < n:
+            col = np.where(finite, col, float(np.mean(col[finite])))
+        spread = float(np.std(col))
+        scale = abs(float(np.mean(col))) + 1e-12
+        if np.ptp(col) == 0 or spread / scale < var_threshold:
+            dropped.append({"name": name, "reason": "zero_variance", "detail": f"std {spread:.2e}"})
+            continue
+        survivors.append((name, col))
+    kept: List[str] = []
+    kept_cols: List[np.ndarray] = []
+    for name, col in survivors:
+        partner = None
+        for kname, kcol in zip(kept, kept_cols):
+            r = abs(float(np.corrcoef(col, kcol)[0, 1]))
+            if r > corr_threshold:
+                partner = (kname, r)
+                break
+        if partner:
+            dropped.append({"name": name, "reason": "correlated",
+                            "detail": f"|r| {partner[1]:.2f} with {partner[0]}"})
+        else:
+            kept.append(name)
+            kept_cols.append(col)
+    X_clean = np.vstack(kept_cols).T if kept_cols else np.zeros((n, 0))
+    return {"kept": kept, "dropped": dropped, "X_clean": X_clean}
 
 
 def analyze_matrix(X: np.ndarray, names: Sequence[str], *,
                    corr_threshold: float = 0.95, var_threshold: float = 1e-4,
-                   n_clusters: Optional[int] = None, y: Optional[Sequence[float]] = None) -> dict:
-    """Full analysis of a molecules x features matrix."""
+                   n_clusters: Optional[int] = None, n_neighbors: Optional[int] = None,
+                   y: Optional[Sequence[float]] = None) -> dict:
+    """Full analysis of a molecules x features matrix (accepts raw X with NaN/inf)."""
     X = np.asarray(X, dtype=float)
     names = list(names)
-    corr = correlation_matrix(X)
-    near_const = near_constant_features(X, names, var_threshold)
-    kept, dropped = prune_correlated(X, names, corr_threshold)
+    Ximp = _impute(X)
+    corr = correlation_matrix(Ximp)
+    diag = feature_diagnostics(X, names, corr_threshold, var_threshold)
+    cluster_input = diag["X_clean"] if diag["X_clean"].shape[1] else Ximp
     result = {
         "n_molecules": int(X.shape[0]),
         "n_features": int(X.shape[1]),
         "feature_names": names,
         "correlation": corr.tolist(),
-        "near_constant": near_const,
-        "pruned": {"kept": kept, "dropped": dropped},
-        "clusters": cluster_molecules(X, n_clusters),
+        "near_constant": [d["name"] for d in diag["dropped"] if d["reason"] == "zero_variance"],
+        "pruned": {"kept": diag["kept"], "dropped": [d["name"] for d in diag["dropped"]]},
+        "dropped_reasons": diag["dropped"],
+        "clusters": cluster_molecules(cluster_input, n_clusters, n_neighbors),
     }
     if y is not None and len(y) == X.shape[0]:
-        result["importance"] = feature_importance(X, y, names)
+        result["importance"] = feature_importance(Ximp, y, names)
     return result

@@ -25,12 +25,22 @@ def parse_energy(log_text: str) -> Optional[float]:
     return float(matches[-1].group(1)) if matches else None
 
 
+def _scrf(solvent: Optional[str], solvation: Optional[str]) -> str:
+    """SCRF keyword for implicit solvation, e.g. ' scrf=(SMD,solvent=Water)'."""
+    if not solvent:
+        return ""
+    model = (solvation or "SMD").upper()
+    return f" scrf=({model},solvent={solvent})"
+
+
 def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = False,
-                nmr: bool = False, pop: Optional[str] = None) -> str:
+                nmr: bool = False, pop: Optional[str] = None,
+                solvent: Optional[str] = None, solvation: Optional[str] = None) -> str:
     """Gaussian route line. ``pop`` is a comma-list, e.g. 'nbo,chelpg,hirshfeld'.
 
     A property job is typically ``Opt Freq pop=(nbo,chelpg,hirshfeld)`` (optimized
-    geometry + thermochemistry + IR + all charge schemes); NMR=GIAO adds shielding.
+    geometry + thermochemistry + IR + all charge schemes); NMR=GIAO adds shielding;
+    ``solvent``/``solvation`` add an implicit-solvent SCRF model.
     """
     parts = [f"#p {method}/{basis}", "Opt" if opt else "SP"]
     if freq:
@@ -40,7 +50,8 @@ def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = Fals
     if pop:
         schemes = ",".join(s.strip() for s in pop.split(",") if s.strip())
         parts.append(f"pop=({schemes})")
-    return " ".join(parts)
+    scrf = _scrf(solvent, solvation)
+    return " ".join(parts) + scrf
 
 
 def write_gaussian_input(path: str, atoms, method: str, basis: str,
@@ -60,7 +71,8 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
                                 opt_basis: str = "6-31G(d)", sp_basis: str = "6-311+G(d,p)",
                                 charge: int = 0, mult: int = 1, mem: str = "4GB", nproc: int = 4,
                                 pop: str = "nbo,chelpg,hirshfeld", tddft: bool = True,
-                                nmr: bool = True, nstates: int = 10) -> None:
+                                nmr: bool = True, nstates: int = 10,
+                                solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
     """A chained (``--Link1--``) Gaussian job, like the original auto-qchem workflow:
 
     1. **Opt + Freq** at ``opt_basis`` -> optimized geometry, thermochemistry, IR;
@@ -74,9 +86,10 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
     is repeated; TD/NMR ``guess=read`` reuse the SP wavefunction (same basis)."""
     def hdr():
         return [f"%chk=mol.chk", f"%mem={mem}", f"%nprocshared={nproc}"]
+    scrf = _scrf(solvent, solvation)
 
     blocks = []
-    step1 = hdr() + [f"#p {method}/{opt_basis} Opt Freq pop=({pop})",
+    step1 = hdr() + [f"#p {method}/{opt_basis} Opt Freq pop=({pop}){scrf}",
                      "", "auto-qchem+ linked job", "", f"{charge} {mult}"]
     step1 += [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}" for sym, x, y, z in atoms]
     step1.append("")                              # blank line terminates the section
@@ -84,13 +97,13 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
 
     # SP at the larger basis: fresh SCF (basis changed) using the optimized geometry
     blocks.append("\n".join(["--Link1--"] + hdr() +
-                            [f"#p {method}/{sp_basis} SP geom=allcheck pop=({pop})", ""]))
+                            [f"#p {method}/{sp_basis} SP geom=allcheck pop=({pop}){scrf}", ""]))
     if tddft:
         blocks.append("\n".join(["--Link1--"] + hdr() +
-                                [f"#p {method}/{sp_basis} TD(NStates={nstates}) geom=allcheck guess=read", ""]))
+                                [f"#p {method}/{sp_basis} TD(NStates={nstates}) geom=allcheck guess=read{scrf}", ""]))
     if nmr:
         blocks.append("\n".join(["--Link1--"] + hdr() +
-                                [f"#p {method}/{sp_basis} NMR=GIAO geom=allcheck guess=read", ""]))
+                                [f"#p {method}/{sp_basis} NMR=GIAO geom=allcheck guess=read{scrf}", ""]))
     with open(path, "w") as f:
         f.write("\n".join(blocks) + "\n")
 
@@ -130,7 +143,9 @@ class GaussianEngine(Engine):
     def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
                       basis: Optional[str] = None, charge: int = 0, mult: int = 1,
                       opt: Optional[bool] = None, freq: Optional[bool] = None,
-                      nmr: Optional[bool] = None, pop: Optional[str] = None, **_) -> JobSpec:
+                      nmr: Optional[bool] = None, pop: Optional[str] = None,
+                      solvent: Optional[str] = None, solvation: Optional[str] = None,
+                      **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
         gjf = os.path.join(workdir, "mol.gjf")
         if self.linked:
@@ -138,7 +153,8 @@ class GaussianEngine(Engine):
                 gjf, read_xyz(input_xyz), method=method or self.method,
                 opt_basis=basis or self.basis, sp_basis=self.sp_basis,
                 charge=charge, mult=mult, mem=self.mem, nproc=self.nproc,
-                pop="nbo,chelpg,hirshfeld", tddft=self.tddft, nmr=True)
+                pop="nbo,chelpg,hirshfeld", tddft=self.tddft, nmr=True,
+                solvent=solvent, solvation=solvation)
             # multi-core shared-memory job: give SGE enough slots x per-slot memory
             return JobSpec(name="g16_linked", command=[self.binary, "mol.gjf"], workdir=workdir,
                            metadata={"engine": self.name, "method": method or self.method,

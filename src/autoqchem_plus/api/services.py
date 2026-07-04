@@ -162,7 +162,8 @@ class Services:
         }
 
     # --- calculations ---
-    def submit_calculation(self, inchikey: str, engine: str, workflow: str) -> JobRecord:
+    def submit_calculation(self, inchikey: str, engine: str, workflow: str,
+                           conformer_source: str = "rdkit", options: Optional[dict] = None) -> JobRecord:
         if inchikey not in self._molecules:
             raise MoleculeNotFound(inchikey)
         if engine not in self.known_engines:
@@ -170,7 +171,8 @@ class Services:
         self._counter += 1
         calc_id = f"calc-{self._counter}"
         spec = JobSpec(name=calc_id, command=[engine],  # placeholder; real cmd built by the engine
-                       metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow})
+                       metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow,
+                                 "conformer_source": conformer_source, "options": dict(options or {})})
         record = JobRecord(spec=spec, status=JobStatus.CREATED,
                            executor=(self.executor.name if self.executor else "local"),
                            n_submissions=1)
@@ -202,7 +204,14 @@ class Services:
             smiles_to_xyz(self._molecules[inchikey]["canonical_smiles"], xyz, calc_id)
 
             engine_obj = self._engines[engine]
-            spec = engine_obj.build_jobspec(xyz, workdir)
+            opts = (record.spec.metadata.get("options") or {})
+            bkw = {}
+            if opts.get("functional"): bkw["method"] = opts["functional"]
+            if opts.get("basis"): bkw["basis"] = opts["basis"]
+            if opts.get("solvent"): bkw["solvent"] = opts["solvent"]
+            if opts.get("solvation_model"): bkw["solvation"] = opts["solvation_model"]
+            if opts.get("mlip_model"): bkw["model"] = opts["mlip_model"]
+            spec = engine_obj.build_jobspec(xyz, workdir, **bkw)
             handle = self.executor.submit(spec)
             record.remote_job_id = handle.job_id
             record.status = _JS.SUBMITTED
@@ -384,7 +393,7 @@ class Services:
 
     # --- descriptor-matrix export (preset x conformer aggregation) ---
     def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
-                                 aggregation: str = "boltzmann"):
+                                 aggregation: str = "boltzmann", include_substructure: bool = False):
         """Assemble a molecules x descriptors matrix for the queried set.
 
         Reuses model.features.molecule_features (global cols + atomic min/max/mean)
@@ -416,7 +425,54 @@ class Services:
 
         columns = sorted(cols)
         rows = [{"molecule": ik, **{c: feats.get(c) for c in columns}} for ik, feats in per_mol]
+        if include_substructure:
+            sub, _ = self.substructure_feature_columns(molecules)
+            if sub:
+                subcols = sorted({c for d in sub.values() for c in d})
+                for r in rows:
+                    per = sub.get(r["molecule"], {})
+                    for c in subcols:
+                        r[c] = per.get(c)
+                columns = columns + subcols
         return columns, rows
+
+    def substructure_feature_columns(self, molecules: list):
+        """Per-molecule MCS-core atomic features aligned to shared core positions:
+        returns ({inchikey: {col: value}}, smarts). Column names are
+        ``core{pos}_{element}_{descriptor}`` so the same core atom lines up across
+        molecules (roadmap: fold common-substructure features into the pool)."""
+        from rdkit import Chem
+
+        from ..analytics.substructure import find_mcs
+
+        pairs = [(m, self._molecules[m["inchikey"]]["canonical_smiles"])
+                 for m in molecules if m["inchikey"] in self._molecules]
+        if len(pairs) < 2:
+            return {}, None
+        smarts = find_mcs([s for _, s in pairs])
+        if not smarts:
+            return {}, None
+        query = Chem.MolFromSmarts(smarts)
+        out: dict = {}
+        for m, smi in pairs:
+            rdmol = Chem.MolFromSmiles(smi)
+            if rdmol is None:
+                continue
+            match = rdmol.GetSubstructMatch(query)
+            if not match:
+                continue
+            by_atom: dict = {}
+            for r in (self._descriptors.get(m.get("calc_id")) or []):
+                if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
+                    by_atom.setdefault(r["atom_index"], {})[r["name"]] = r["value"]
+            cols = {}
+            for pos, ai in enumerate(match):
+                el = rdmol.GetAtomWithIdx(ai).GetSymbol()
+                for name, val in by_atom.get(ai, {}).items():
+                    cols[f"core{pos}_{el}_{name}"] = val
+            if cols:
+                out[m["inchikey"]] = cols
+        return out, smarts
 
     @staticmethod
     def _aggregate_features(feat_dicts: list, energies: list, aggregation: str) -> dict:
@@ -533,14 +589,15 @@ class Services:
         return d.GetDrawingText()
 
     def analyze_dataset(self, molecules: list, preset: str = "all",
-                        aggregation: str = "mean", corr_threshold: float = 0.95) -> dict:
+                        aggregation: str = "mean", corr_threshold: float = 0.95,
+                        n_neighbors: Optional[int] = None) -> dict:
         """Feature analytics over the queried molecules' descriptor matrix."""
         import numpy as np
 
         from ..analytics import analyze_matrix
 
         columns, rows = self.export_descriptor_matrix(molecules, preset=preset,
-                                                      aggregation=aggregation)
+                                                      aggregation=aggregation, include_substructure=True)
         data_rows = [r for r in rows if any(r.get(c) is not None for c in columns)]
         mol_ids = [r["molecule"] for r in data_rows]
         if not columns or len(data_rows) < 2:
@@ -548,11 +605,10 @@ class Services:
                     "molecules": mol_ids,
                     "note": "need >= 2 molecules with descriptors for analytics"}
 
+        # pass the RAW matrix (with any NaN/inf) so analyze_matrix can report why
+        # each feature is dropped; it imputes internally for correlation/clustering.
         X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
-        col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
-        nan = np.isnan(X)
-        X[nan] = np.take(col_mean, np.where(nan)[1])
-        result = analyze_matrix(X, columns, corr_threshold=corr_threshold)
+        result = analyze_matrix(X, columns, corr_threshold=corr_threshold, n_neighbors=n_neighbors)
         result["molecules"] = mol_ids
         return result
 
@@ -664,21 +720,39 @@ class Services:
                         "metrics": dict(fitted.record.metrics)})
         return sorted(out, key=lambda m: m["target"])
 
+    # topological/count descriptors that aren't meaningful regression *targets*
+    # (they can still be model inputs) -- roadmap item: predict physical properties
+    _NON_TARGET = {"num_h_donors", "num_h_acceptors", "num_rot_bonds", "aromatic_rings",
+                   "fraction_csp3", "n_imaginary_freq"}
+
+    @classmethod
+    def _is_modelable_target(cls, name: str) -> bool:
+        base = name
+        for suf in ("_min", "_max", "_mean", "_std"):
+            if base.endswith(suf):
+                base = base[: -len(suf)]
+                break
+        return name not in cls._NON_TARGET and base not in cls._NON_TARGET
+
     def dataset_feature_columns(self, molecules: list, preset: str = "all",
-                                aggregation: str = "mean") -> list:
-        columns, _ = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
-        return columns
+                                aggregation: str = "mean") -> dict:
+        columns, _ = self.export_descriptor_matrix(molecules, preset=preset,
+                                                   aggregation=aggregation, include_substructure=True)
+        return {"columns": columns,
+                "targets": [c for c in columns if self._is_modelable_target(c)]}
 
     def train_dataset_model(self, molecules: list, *, target: str, preset: str = "all",
                             aggregation: str = "mean", split: str = "scaffold",
                             test_frac: float = 0.25, cv_folds: int = 5, alpha: float = 1.0,
-                            n_estimators: int = 25, seed: int = 0) -> dict:
+                            n_estimators: int = 25, seed: int = 0,
+                            target_values: Optional[dict] = None) -> dict:
         """Train a property model on the dataset descriptor matrix.
 
-        The target is one descriptor column; the model learns it from the others.
-        Produces a scaffold/random held-out split, k-fold out-of-fold predictions,
-        parity points, feature importance, and registers the fitted model so the
-        single-point ``/predict`` uses this exact feature set."""
+        Target is either a descriptor column (learned from the other columns) or a
+        user-supplied value per molecule (``target_values`` keyed by inchikey, e.g.
+        experimental yield) learned from *all* descriptor columns. Produces a
+        scaffold/random held-out split, k-fold out-of-fold predictions, parity
+        points, and feature importance, and registers the fitted model."""
         import numpy as np
         from sklearn.model_selection import KFold
 
@@ -688,18 +762,28 @@ class Services:
         from ..model.split import scaffold_split
         from ..model.train import dataset_hash
 
-        columns, rows = self.export_descriptor_matrix(molecules, preset=preset, aggregation=aggregation)
-        if target not in columns:
-            raise ValueError(f"target {target!r} is not a descriptor column in this dataset")
-        feat_cols = [c for c in columns if c != target]
+        columns, rows = self.export_descriptor_matrix(molecules, preset=preset,
+                                                      aggregation=aggregation, include_substructure=True)
+        if target_values:
+            # supervised on external values (yield etc.): all columns are features
+            feat_cols = list(columns)
+            data = [r for r in rows if r["molecule"] in target_values
+                    and target_values[r["molecule"]] is not None]
+            if len(data) < 6:
+                raise ValueError("need >= 6 molecules with a target value to train")
+            y = np.array([float(target_values[r["molecule"]]) for r in data], dtype=float)
+        else:
+            if target not in columns:
+                raise ValueError(f"target {target!r} is not a descriptor column in this dataset")
+            feat_cols = [c for c in columns if c != target]
+            data = [r for r in rows if r.get(target) is not None]
+            if len(data) < 6:
+                raise ValueError("need >= 6 molecules with the target descriptor to train")
+            y = np.array([r.get(target) for r in data], dtype=float)
         if not feat_cols:
-            raise ValueError("need at least one feature column besides the target")
-        data = [r for r in rows if r.get(target) is not None]
-        if len(data) < 6:
-            raise ValueError("need >= 6 molecules with the target descriptor to train")
+            raise ValueError("need at least one feature column")
 
         X = np.array([[r.get(c) for c in feat_cols] for r in data], dtype=float)
-        y = np.array([r.get(target) for r in data], dtype=float)
         col_mean = np.nan_to_num(np.nanmean(X, axis=0), nan=0.0)
         nan = np.isnan(X)
         X[nan] = np.take(col_mean, np.where(nan)[1])

@@ -36,9 +36,13 @@ class DatasetMolecule(BaseModel):
 
 class CalculationIn(BaseModel):
     inchikey: str
-    engine: str = Field(description="engine name, e.g. 'xtb' | 'orca' | 'crest'")
+    engine: str = Field(description="QM engine, e.g. 'xtb' | 'orca' | 'gaussian' | 'mlip'")
     workflow: str = Field(default="single_point",
                           description="equilibrium | transition_state | single_point")
+    conformer_source: str = Field(default="rdkit", description="rdkit | crest — how conformers are generated")
+    options: Dict[str, str] = Field(
+        default_factory=dict,
+        description="engine options: functional, basis, solvent, solvation_model, mlip_model")
 
 
 class CalculationOut(BaseModel):
@@ -97,7 +101,9 @@ class GeometryMeasureIn(BaseModel):
 
 
 class TrainIn(BaseModel):
-    target: str = Field(description="descriptor column to predict from the others")
+    target: str = Field(description="descriptor column to predict, or a label for target_values")
+    target_values: Optional[Dict[str, float]] = Field(
+        default=None, description="optional inchikey -> value (e.g. yield); learned from all descriptors")
     tag: Optional[str] = None
     substructure: Optional[str] = None
     smiles: Optional[str] = None

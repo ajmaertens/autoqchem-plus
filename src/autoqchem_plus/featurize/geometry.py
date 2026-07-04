@@ -133,14 +133,20 @@ def pyramidalization(symbols: Sequence[str], coords) -> List[Descriptor]:
     return out
 
 
-def sterimol(symbols: Sequence[str], coords, dummy_index: int, attached_index: int) -> dict:
-    """Sterimol L / B1 / B5 along the dummy->attached axis (0-based indices)."""
+def sterimol(symbols: Sequence[str], coords, dummy_index: int, attached_index: int,
+             buried: bool = False, sphere_radius: float = 5.5) -> dict:
+    """Sterimol L / B1 / B5 along the dummy->attached axis (0-based indices).
+
+    ``buried=True`` returns the buried Sterimol (values within ``sphere_radius``)."""
     from morfeus import Sterimol
 
     s = Sterimol(list(symbols), coords, dummy_index + 1, attached_index + 1)
-    return {"sterimol_L": float(s.L_value),
-            "sterimol_B1": float(s.B_1_value),
-            "sterimol_B5": float(s.B_5_value)}
+    if buried:
+        s.bury(sphere_radius=sphere_radius)
+    prefix = "buried_sterimol" if buried else "sterimol"
+    return {f"{prefix}_L": float(s.L_value),
+            f"{prefix}_B1": float(s.B_1_value),
+            f"{prefix}_B5": float(s.B_5_value)}
 
 
 def buried_volume_scan(symbols: Sequence[str], coords, center_index: int,
@@ -194,6 +200,13 @@ def measure(symbols: Sequence[str], coords, kind: str, atoms: Sequence[int],
     if kind == "dihedral":
         return {"kind": "dihedral", "atoms": list(atoms),
                 "value": dihedral(coords, atoms[0], atoms[1], atoms[2], atoms[3]), "units": "deg"}
+    if kind == "plane_angle":               # angle between planes (a,b,c) and (d,e,f)
+        c = np.asarray(coords, dtype=float)
+        n1 = np.cross(c[atoms[1]] - c[atoms[0]], c[atoms[2]] - c[atoms[0]])
+        n2 = np.cross(c[atoms[4]] - c[atoms[3]], c[atoms[5]] - c[atoms[3]])
+        cos = abs(float(np.dot(n1, n2) / (np.linalg.norm(n1) * np.linalg.norm(n2) + 1e-12)))
+        return {"kind": "plane_angle", "atoms": list(atoms),
+                "value": float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))), "units": "deg"}
     if kind in ("buried_volume", "vbur"):
         return {"kind": "buried_volume", "atoms": list(atoms), "units": "%",
                 "scan": buried_volume_scan(symbols, coords, atoms[0],
@@ -201,6 +214,10 @@ def measure(symbols: Sequence[str], coords, kind: str, atoms: Sequence[int],
     if kind == "sterimol":
         return {"kind": "sterimol", "atoms": list(atoms),
                 **sterimol(symbols, coords, atoms[0], atoms[1])}
+    if kind == "buried_sterimol":
+        return {"kind": "buried_sterimol", "atoms": list(atoms),
+                **sterimol(symbols, coords, atoms[0], atoms[1], buried=True,
+                           sphere_radius=radius or 5.5)}
     raise ValueError(f"unknown measurement kind: {kind!r}")
 
 

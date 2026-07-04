@@ -62,6 +62,20 @@ def test_cluster_molecules_returns_labels_and_coords():
     assert len(set(res["labels"])) >= 2
 
 
+def test_cluster_molecules_medoids_and_dendrogram():
+    rng = np.random.default_rng(3)
+    X = np.vstack([rng.normal(0, 0.3, (12, 4)), rng.normal(6, 0.3, (12, 4))])
+    res = cluster_molecules(X, n_clusters=2, n_neighbors=5)
+    # one medoid per cluster, indexing valid points in the right cluster
+    med = res["medoids"]
+    assert set(med) == {"0", "1"}
+    for lab, idx in med.items():
+        assert 0 <= idx < 24 and res["labels"][idx] == int(lab)
+    # dendrogram coordinates present for the diversity panel
+    d = res["dendrogram"]
+    assert d and len(d["icoord"]) == len(d["dcoord"]) and len(d["icoord"]) > 0
+
+
 def test_analyze_matrix_full():
     X, names = _matrix()
     res = analyze_matrix(X, names, corr_threshold=0.95)
@@ -70,6 +84,31 @@ def test_analyze_matrix_full():
     assert "f1" in res["pruned"]["dropped"]
     assert len(res["clusters"]["labels"]) == 40
     assert len(res["correlation"]) == 4
+
+
+def test_feature_diagnostics_categorizes_drops():
+    from autoqchem_plus.analytics import feature_diagnostics
+    n = 20
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=n)
+    X = np.column_stack([a, 2 * a, np.full(n, 3.0), a.copy(), a.copy()])
+    X[:, 3] = np.nan            # all missing
+    X[0, 4] = np.inf            # non-finite
+    names = ["a", "a2", "const", "allnan", "hasinf"]
+    diag = feature_diagnostics(X, names, corr_threshold=0.95)
+    reasons = {d["name"]: d["reason"] for d in diag["dropped"]}
+    assert reasons["a2"] == "correlated" and "with a" in next(d["detail"] for d in diag["dropped"] if d["name"] == "a2")
+    assert reasons["const"] == "zero_variance"
+    assert reasons["allnan"] == "missing"
+    assert reasons["hasinf"] == "non_finite"
+    assert "a" in diag["kept"]
+
+
+def test_analyze_matrix_reports_dropped_reasons():
+    X, names = _matrix()
+    res = analyze_matrix(X, names, corr_threshold=0.95)
+    reasons = {d["name"]: d["reason"] for d in res["dropped_reasons"]}
+    assert reasons["f1"] == "correlated" and reasons["f3"] == "zero_variance"
 
 
 def test_analyze_matrix_with_target_adds_importance():

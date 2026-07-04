@@ -45,15 +45,16 @@ class MLIPEngine(Engine):
         self.nnp_dir = nnp_dir or os.environ.get("AQP_NNP_DIR", "")
 
     def build_jobspec(self, input_xyz: str, workdir: str, *, optimize: bool = False,
-                      charge: int = 0, spin: int = 1, **_) -> JobSpec:
-        cmd = [self.python, _RUNNER, os.path.abspath(input_xyz), "--model", self.model,
+                      charge: int = 0, spin: int = 1, model: Optional[str] = None, **_) -> JobSpec:
+        mdl = model or self.model                 # allow a per-calculation model override
+        cmd = [self.python, _RUNNER, os.path.abspath(input_xyz), "--model", mdl,
                "--charge", str(charge), "--spin", str(spin)]
         if self.nnp_dir:
             cmd += ["--nnp-dir", self.nnp_dir]
         if optimize:
             cmd.append("--opt")
-        return JobSpec(name=f"mlip_{self.model}", command=cmd, workdir=workdir,
-                       metadata={"engine": self.name, "model": self.model})
+        return JobSpec(name=f"mlip_{mdl}", command=cmd, workdir=workdir,
+                       metadata={"engine": self.name, "model": mdl})
 
     def parse(self, result: JobResult, workdir: str) -> EngineOutput:
         stdout = ""

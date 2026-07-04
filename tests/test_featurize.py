@@ -204,6 +204,83 @@ def test_descriptors_electronic_spectroscopic_thermo():
     assert units["enthalpy"] == "Hartree" and units["nmr_shielding"] == "ppm"
 
 
+def test_gaussian_log_extended_descriptors():
+    """auto-qchem parity: APT charges, NBO decomposition, NMR anisotropy."""
+    from autoqchem_plus.featurize.gaussian_log import (
+        parse_apt_charges, parse_nmr_anisotropy, parse_npa_decomposition)
+    apt = parse_apt_charges(" APT charges:\n               1\n"
+                            "     1  C    0.500943\n     2  O   -0.584564\n")
+    assert apt[0] == ("C", pytest.approx(0.500943))
+    npa = parse_npa_decomposition(
+        " Summary of Natural Population Analysis:\n"
+        "    Atom  No    Charge      Core      Valence   Rydberg    Total\n"
+        " ----------------------------------------------------------------\n"
+        "      C    1   -0.33296      1.99954     4.31863    0.01480     6.33296\n"
+        "      O    2   -0.74641      1.99984     6.73301    0.01356     8.74641\n")
+    assert npa[0]["npa_core"] == pytest.approx(1.99954)
+    assert npa[1]["npa_valence"] == pytest.approx(6.73301)
+    ani = parse_nmr_anisotropy("      1  C    Isotropic =   136.1719   Anisotropy =    75.6375\n")
+    assert ani[0] == ("C", pytest.approx(75.6375))
+
+
+def test_buried_sterimol_measure():
+    pytest.importorskip("morfeus")
+    import numpy as np
+    from autoqchem_plus.featurize.geometry import measure
+    sym = ["C", "C", "H", "H", "H", "H", "H", "H"]
+    c = np.array([[0, 0, 0], [1.53, 0, 0], [-0.4, 1.0, 0], [-0.4, -0.5, 0.87],
+                  [-0.4, -0.5, -0.87], [1.93, 1.0, 0], [1.93, -0.5, 0.87], [1.93, -0.5, -0.87]])
+    m = measure(sym, c, "buried_sterimol", [0, 1], radius=5.5)
+    assert m["kind"] == "buried_sterimol"
+    assert m["buried_sterimol_L"] > 0 and m["buried_sterimol_B5"] > 0
+
+
+def test_plane_angle_measurement():
+    import numpy as np
+    from autoqchem_plus.featurize.geometry import measure
+    # xy-plane (0,1,2) vs xz-plane (3,4,5) -> 90 degrees
+    coords = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0],
+                       [0, 0, 0], [1, 0, 0], [0, 0, 1]], dtype=float)
+    m = measure(["C"] * 6, coords, "plane_angle", [0, 1, 2, 3, 4, 5])
+    assert m["value"] == pytest.approx(90.0, abs=1e-6)
+
+
+def test_orca_log_parser():
+    """ORCA descriptors regex-parsed (cclib fails on ORCA 6 multi-step logs)."""
+    from autoqchem_plus.featurize.orca_log import descriptors_from_orca_text
+    text = (
+        "O   R   C   A\n"
+        "FINAL SINGLE POINT ENERGY       -95.824296164748\n"
+        "ORBITAL ENERGIES\n"
+        "   7   2.0000      -0.319747        -8.7008 \n"
+        "   8   2.0000      -0.196679        -5.3519 \n"
+        "   9   0.0000       0.020664         0.5623 \n"
+        "  10   0.0000       0.105754         2.8777 \n"
+        "Magnitude (Debye)      :      1.341691534\n"
+        "Zero point energy                ...      0.06301360 Eh      39.54 kcal/mol\n"
+        "Total enthalpy                    ...    -95.64454970 Eh \n"
+        "Final Gibbs free energy         ...    -95.67181282 Eh\n"
+        "ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS\n"
+        "  0-1A  ->  1-1A    5.974061   48184.1   207.5   0.004995388   0.03413\n"
+        "CHELPG Charges\n--------------------------------\n"
+        "  0   C   :       0.241743\n  1   N   :      -0.829977\n"
+        "--------------------------------\nTotal charge:     0.000000\n"
+        "HIRSHFELD ANALYSIS\n  ATOM     CHARGE      SPIN    \n"
+        "   0 C   -0.028012    0.000000\n   1 N   -0.230684    0.000000\n"
+    )
+    ds = descriptors_from_orca_text(text)
+    g = {d.name: d.value for d in ds if d.scope == "global"}
+    assert g["homo_energy"] == pytest.approx(-5.3519) and g["lumo_energy"] == pytest.approx(0.5623)
+    assert g["homo_lumo_gap"] == pytest.approx(5.9142)
+    assert g["dipole"] == pytest.approx(1.341691534)
+    assert g["enthalpy"] == pytest.approx(-95.64454970) and g["free_energy"] == pytest.approx(-95.67181282)
+    assert g["first_excitation_energy"] == pytest.approx(5.974061)
+    chelpg = {d.atom_label: d.value for d in ds if d.name == "chelpg_charge"}
+    assert chelpg["N"] == pytest.approx(-0.829977)
+    hirsh = {d.atom_label: d.value for d in ds if d.name == "hirshfeld_charge"}
+    assert hirsh["C"] == pytest.approx(-0.028012)
+
+
 def test_gaussian_log_chelpg_nmr_fallback():
     """CHelpG + GIAO NMR recovered by regex when cclib drops them (chained logs)."""
     from autoqchem_plus.featurize.gaussian_log import (
