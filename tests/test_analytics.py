@@ -62,6 +62,19 @@ def test_cluster_molecules_returns_labels_and_coords():
     assert len(set(res["labels"])) >= 2
 
 
+def test_cluster_molecules_sweeps_umap_dimensions():
+    rng = np.random.default_rng(4)
+    X = np.vstack([rng.normal(0, 0.3, (15, 6)), rng.normal(6, 0.3, (15, 6)),
+                   rng.normal(-6, 0.3, (15, 6))])
+    res = cluster_molecules(X)
+    assert res["dim_sweep"] and all(set(d) == {"dim", "k", "score"} for d in res["dim_sweep"])
+    assert len(res["coords"][0]) == 2                 # scatter is always 2D
+    # the winning (dim, k) is the best silhouette across the sweep
+    best = max(res["dim_sweep"], key=lambda d: d["score"])
+    assert res["embedding_dims"] == best["dim"] and res["n_clusters"] == best["k"]
+    assert res["silhouette"] == round(best["score"], 3)
+
+
 def test_cluster_molecules_medoids_and_dendrogram():
     rng = np.random.default_rng(3)
     X = np.vstack([rng.normal(0, 0.3, (12, 4)), rng.normal(6, 0.3, (12, 4))])
