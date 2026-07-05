@@ -121,52 +121,93 @@ def _descriptors(engine, out_dir):
         return []
 
 
-def run_batch(tasks, executor, poll_s=20, max_cores=None):
-    """Continuous rolling-window submitter. Keeps the cluster filled up to a core
-    budget and lets the SGE scheduler queue the rest -- no chunk barrier that idles
-    while one slow job finishes. Submit until the budget is full; poll everything
-    in flight with a single ``qstat`` (poll_many); the instant a job finishes, fetch
-    it and submit the next. Core budget via ``AQP_MAX_CORES`` (default 400 = ~100
-    four-core jobs, comfortably under a typical 300-500 slot user limit).
+def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None):
+    """Continuous rolling-window submitter with **parallel submit + fetch**.
+
+    Keeps the cluster filled up to a core budget and lets SGE queue the rest -- no
+    chunk barrier. The slow, per-job SSH work (staging inputs on submit, SCP-ing
+    results back on completion) runs in a bounded thread pool instead of serially,
+    so the window fills in seconds and completions drain in parallel -- the throughput
+    lever for thousand-molecule campaigns. Cluster state is still one ``qstat`` per
+    poll (poll_many). Budget via ``AQP_MAX_CORES`` (default 400); I/O concurrency via
+    ``AQP_IO_WORKERS`` (default 12).
 
     tasks: [{id, engine, xyz, wd, opts}]. Returns {id: (EngineOutput, JobResult, task)}."""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
     from autoqchem_plus.execute import JobStatus
     if max_cores is None:
         max_cores = int(os.environ.get("AQP_MAX_CORES", "400"))
+    if io_workers is None:
+        io_workers = int(os.environ.get("AQP_IO_WORKERS", "12"))
 
-    pending = list(tasks)
+    pending = deque(tasks)
     inflight = {}                    # handle -> (task, cores)
-    cores = 0
+    committed = 0                    # cluster cores held by inflight + in-progress submits
     results = {}
     n_total = len(tasks)
-    while pending or inflight:
-        # fill the pipeline up to the core budget (always submit at least one)
+    pool = ThreadPoolExecutor(max_workers=io_workers)
+    submitting = {}                  # future -> (task, cores)
+    fetching = set()                 # futures returning (id, out, res, task)
+    last_poll = 0.0
+
+    def _do_submit(spec):
+        return executor.submit(spec)                       # SSH staging + qsub (slow)
+
+    def _do_fetch(h, task):
+        res = executor.result(h, local_dir=os.path.join(task["wd"], "out"))  # SCP back
+        out = task["engine"].parse(res, res.output_dir or task["wd"])
+        return task["id"], out, res, task
+
+    while pending or inflight or submitting or fetching:
+        # dispatch submissions up to the core budget (parallel staging)
         while pending:
             t = pending[0]
             spec = t.get("_spec") or t["engine"].build_jobspec(t["xyz"], t["wd"], **t.get("opts", {}))
             c = int(spec.resources.get("pe_shared") or 1)
-            if inflight and cores + c > max_cores:
-                t["_spec"] = spec    # keep the built inputs; submit when the budget frees
+            if (inflight or submitting) and committed + c > max_cores:
+                t["_spec"] = spec
                 break
-            h = executor.submit(spec)
-            inflight[h] = (t, c)
-            cores += c
+            fut = pool.submit(_do_submit, spec)
+            submitting[fut] = (t, c)
+            committed += c
             t.pop("_spec", None)
-            pending.pop(0)
-        # one qstat for everything in flight
-        states = executor.poll_many(list(inflight.keys())) if inflight else {}
-        finished = [h for h, st in states.items() if st in (JobStatus.DONE, JobStatus.FAILED)]
-        for h in finished:
-            t, c = inflight.pop(h)
-            cores -= c
-            res = executor.result(h, local_dir=os.path.join(t["wd"], "out"))
-            out = t["engine"].parse(res, res.output_dir or t["wd"])
-            results[t["id"]] = (out, res, t)
-        if finished:
-            print(f"    {len(results)}/{n_total} done · {len(inflight)} running "
-                  f"(~{cores} cores) · {len(pending)} queued", flush=True)
-        if inflight and not finished:
-            time.sleep(poll_s)
+            pending.popleft()
+        # reap finished submissions -> inflight
+        for fut in [f for f in submitting if f.done()]:
+            t, c = submitting.pop(fut)
+            try:
+                inflight[fut.result()] = (t, c)
+            except Exception as exc:                       # transient SSH failure -> requeue once
+                committed -= c
+                if t.get("_tries", 0) < 2:
+                    t["_tries"] = t.get("_tries", 0) + 1
+                    pending.append(t)
+                else:
+                    print(f"    ! submit gave up on {t['id']}: {exc}", flush=True)
+        # poll cluster state once per interval (single qstat)
+        now = time.time()
+        if inflight and now - last_poll >= poll_s:
+            last_poll = now
+            states = executor.poll_many(list(inflight.keys()))
+            for h in [h for h, st in states.items() if st in (JobStatus.DONE, JobStatus.FAILED)]:
+                t, c = inflight.pop(h)
+                committed -= c                             # cluster cores freed on completion
+                fetching.add(pool.submit(_do_fetch, h, t))
+        # reap finished fetches -> results
+        for fut in [f for f in fetching if f.done()]:
+            fetching.discard(fut)
+            try:
+                tid, out, res, t = fut.result()
+                results[tid] = (out, res, t)
+                if len(results) % 10 == 0 or len(results) == n_total:
+                    print(f"    {len(results)}/{n_total} done · {len(inflight)} running "
+                          f"(~{committed} cores) · {len(pending)} queued", flush=True)
+            except Exception as exc:
+                print(f"    ! fetch failed: {exc}", flush=True)
+        time.sleep(0.5)
+    pool.shutdown(wait=True)
     return results
 
 
