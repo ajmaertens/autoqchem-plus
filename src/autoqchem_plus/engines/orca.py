@@ -85,6 +85,31 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
         f.write("\n\n".join(blocks) + "\n")
 
 
+def write_orca_sp_properties_input(inp_path, atoms, *, method: str = "wB97X-D3",
+                                   sp_basis: str = "def2-TZVPP", charge: int = 0, mult: int = 1,
+                                   nprocs: int = 4, tddft: bool = True, nmr: bool = True,
+                                   nroots: int = 10, nmr_method: str = "PBE0",
+                                   solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
+    """A descriptor single-point on a **fixed** geometry (for MLIP-opt //-composite
+    workflows). Same property suite as the linked job's SP steps -- charges +
+    orbital energies + dipole, then TD-DFT and GIAO NMR -- but no Opt/Freq, so it
+    reads the given (e.g. MLIP-optimized) geometry inline and never moves it.
+    Thermochemistry is absent (no freq); the geometry is not a DFT stationary point."""
+    s = _orca_solv(solvent, solvation)
+    smd = _orca_smd_block(solvent, solvation)
+    hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])
+    geom = [f"* xyz {charge} {mult}"] + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}"
+                                         for sym, x, y, z in atoms] + ["*"]
+    blocks = ["\n".join([f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + geom)]
+    if tddft:
+        blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
+                                [f"%tddft nroots {nroots} end"] + geom))
+    if nmr:
+        blocks.append("\n".join(["$new_job", f"! {nmr_method} {sp_basis} NMR{s}"] + hdr + geom))
+    with open(inp_path, "w") as f:
+        f.write("\n\n".join(blocks) + "\n")
+
+
 class ORCAEngine(Engine):
     name = "orca"
     kind = "dft"
@@ -94,7 +119,8 @@ class ORCAEngine(Engine):
                  opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVPP",
                  solvent: Optional[str] = "CH2Cl2", solvation: Optional[str] = "SMD",
                  nprocs: int = 4, tddft: bool = True, linked: bool = False,
-                 properties: bool = False, slot_mem: str = "6G", walltime: str = "02:00:00"):
+                 properties: bool = False, sp_properties: bool = False,
+                 slot_mem: str = "6G", walltime: str = "02:00:00"):
         self.binary = binary
         self.method = method
         self.opt_basis = opt_basis
@@ -104,6 +130,9 @@ class ORCAEngine(Engine):
         self.nprocs = nprocs
         self.tddft = tddft
         self.linked = linked or properties          # full opt->freq->sp->tddft->nmr chain
+        # descriptor single point on a fixed (e.g. MLIP-optimized) geometry -- the
+        # DFT half of a DFT//MLIP composite; no opt, so it never moves the geometry.
+        self.sp_properties = sp_properties
         self.slot_mem = slot_mem
         self.walltime = walltime
 
@@ -115,6 +144,16 @@ class ORCAEngine(Engine):
         inp_path = os.path.join(workdir, "job.inp")
         solvent = solvent if solvent is not None else self.solvent
         solvation = solvation if solvation is not None else self.solvation
+        if self.sp_properties:
+            write_orca_sp_properties_input(
+                inp_path, read_xyz(input_xyz), method=method or self.method,
+                sp_basis=self.sp_basis, charge=charge, mult=mult, nprocs=self.nprocs,
+                tddft=self.tddft, nmr=True, solvent=solvent, solvation=solvation)
+            return JobSpec(name="orca_sp_props", command=[self.binary, "job.inp"], workdir=workdir,
+                           metadata={"engine": self.name, "method": method or self.method,
+                                     "workflow": "sp_properties"},
+                           resources={"pe_shared": self.nprocs, "mem": self.slot_mem,
+                                      "walltime": self.walltime})
         if self.linked:
             write_orca_linked_input(
                 inp_path, read_xyz(input_xyz), method=method or self.method,
