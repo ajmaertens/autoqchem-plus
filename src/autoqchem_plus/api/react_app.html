@@ -427,15 +427,17 @@ function App(){
   const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
   const [campaigns,setCampaigns]=useState([]); const [campName,setCampName]=useState(''); const [campCsv,setCampCsv]=useState('');
   const [campEngine,setCampEngine]=useState('mlip'); const [campBusy,setCampBusy]=useState(false); const [campOpen,setCampOpen]=useState(null);
+  const [campLive,setCampLive]=useState(null);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
     refreshMols(); loadTags(); browse(); loadCols();
     if(authToken)api('/auth/me').then(m=>setUser(m.username)).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
-    loadProjects(); loadCampaigns(); },[]);
-  useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
+    loadProjects(); loadCampaigns(); loadCampLive(); },[]);
+  useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
   const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
   const loadCampaigns=useCallback(()=>api('/campaigns').then(setCampaigns).catch(()=>{}),[]);
+  const loadCampLive=useCallback(()=>api('/campaigns/live').then(d=>setCampLive(d&&d.active?d:null)).catch(()=>{}),[]);
   const submitCampaign=async()=>{ if(!campCsv.trim())return alert('Paste or upload some SMILES first');
     setCampBusy(true);
     try{ await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -698,6 +700,26 @@ function App(){
     </div>`,
 
     campaigns:html`<div>
+      ${campLive&&(()=>{
+        const L=campLive.live||{}, wf=campLive.workflows||{};
+        const tot=(L.done||0)+(L.running||0)+(L.queued||0), pct=n=>(100*n/(tot||1))+'%';
+        return html`<section className="card" style=${{borderColor:'var(--acc)'}}>
+          <div className="card-h"><h2 style=${{fontSize:'16px'}}><span style=${{color:'#e07a7a'}}>●</span> Live cluster campaign</h2>
+            <span className="ct mono">${L.stage||'running'}</span>
+            <span className="ct" style=${{background:'var(--acc-soft)',color:'var(--acc-l)'}}>~${L.cores||0} cores</span></div>
+          <div className="cbar">
+            <span className="b-done" style=${{width:pct(L.done||0)}}></span>
+            <span className="b-run" style=${{width:pct(L.running||0)}}></span></div>
+          <div className="cstats">
+            <span className="cstat"><span className="dot d-done"></span><b>${L.done||0}</b> done</span>
+            <span className="cstat"><span className="dot d-run"></span><b>${L.running||0}</b> running</span>
+            <span className="cstat"><span className="dot d-queue"></span><b>${L.queued||0}</b> queued</span>
+            <span className="cstat mut">jobs this stage</span></div>
+          ${Object.keys(wf).length?html`<div className="lot" style=${{marginTop:'4px'}}>
+            <span className="lot-k">molecules</span>
+            ${Object.entries(wf).sort().map(([w,s])=>html`<span key=${w} className="mono" style=${{marginRight:'14px'}}>${w} <b style=${{color:'var(--acc-l)'}}>${s.done}</b>/100</span>`)}</div>`:''}
+          <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>Standalone Hoffman2 campaign · updated ${L.updated_at?new Date(L.updated_at).toLocaleTimeString():'—'}</div>
+        </section>`;})()}
       <section className="card">
         <div className="card-h"><h2>New featurization campaign</h2></div>
         <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
