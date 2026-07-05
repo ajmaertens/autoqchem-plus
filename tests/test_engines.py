@@ -238,21 +238,36 @@ def test_orca_linked_chain_input(tmp_path):
     write_orca_linked_input(str(p), [("O", 0, 0, 0), ("H", 0, 0, 0.97)],
                             solvent="Water", solvation="CPCM")
     t = p.read_text()
-    assert t.count("$new_job") == 3                        # SP, TD-DFT, NMR after Opt+Freq
+    # NMR is a separate job now -> 2 $new_job (SP, TD-DFT after Opt+Freq), no NMR here
+    assert t.count("$new_job") == 2
     assert "Opt Freq CHELPG Hirshfeld" in t and "CPCM(Water)" in t
-    assert "%tddft nroots 10 end" in t and " NMR" in t
+    assert "%tddft nroots 10 end" in t and "NMR" not in t
     assert "xyzfile 0 1 job.xyz" in t
 
 
-def test_orca_properties_engine_chains(tmp_path):
+def test_orca_nmr_is_a_separate_job(tmp_path):
+    from autoqchem_plus.engines.orca import write_orca_nmr_input
+    p = tmp_path / "nmr.inp"
+    write_orca_nmr_input(str(p), ["* xyzfile 0 1 job.xyz *"], nmr_method="PBE0",
+                         solvent="CH2Cl2", solvation="SMD")
+    t = p.read_text()
+    assert t.startswith("! PBE0 def2-TZVPP NMR")            # GIAO-capable hybrid, not wB97X
+    assert "%cpcm smd true" in t and "xyzfile 0 1 job.xyz" in t
+
+
+def test_orca_properties_engine_splits_nmr(tmp_path):
     from autoqchem_plus.engines import ORCAEngine
     xyz = tmp_path / "m.xyz"
     xyz.write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
-    eng = ORCAEngine(properties=True)
+    eng = ORCAEngine(properties=True)          # default level wB97X-D3 (range-separated)
     assert eng.linked
     spec = eng.build_jobspec(str(xyz), str(tmp_path))
-    assert spec.name == "orca_linked" and spec.resources.get("pe_shared")
-    assert "$new_job" in (tmp_path / "job.inp").read_text()
+    assert spec.name == "orca_linked" and spec.command == ["bash", "orca_run.sh"]
+    # main job = opt/sp/tddft at wB97X-D3, no NMR; NMR is its own PBE0 job
+    main = (tmp_path / "main.inp").read_text()
+    assert "wB97X-D3" in main and "NMR" not in main
+    assert (tmp_path / "nmr.inp").read_text().startswith("! PBE0")
+    assert "main.inp" in (tmp_path / "orca_run.sh").read_text()
 
 
 def test_mlip_model_override(tmp_path):

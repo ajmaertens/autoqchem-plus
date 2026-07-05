@@ -55,19 +55,20 @@ def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
 def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
                             opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
                             charge: int = 0, mult: int = 1, nprocs: int = 4, tddft: bool = True,
-                            nmr: bool = True, nroots: int = 10, nmr_method: str = "PBE0",
+                            nroots: int = 10,
                             solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
     """A chained ORCA job (`$new_job` steps) mirroring the Gaussian workflow:
 
     1. Opt + Freq at ``opt_basis`` (+ CHELPG / Hirshfeld charges);
     2. SP at ``sp_basis`` reading the optimized geometry (job.xyz) + charges;
-    3. TD-DFT (`%tddft nroots N`); 4. GIAO NMR.
+    3. TD-DFT (`%tddft nroots N`).
 
-    ORCA writes the optimized geometry to ``job.xyz``; later steps read it via
-    ``* xyzfile ... job.xyz *``. The NMR step uses ``nmr_method`` (a GIAO-capable
-    hybrid) because composite methods like B97-3c use XCFun, which cannot form the
-    GIAO XC terms and aborts. (ORCA has no native NBO; charge schemes are
-    Mulliken / Loewdin / Hirshfeld / CHELPG.)"""
+    NMR is deliberately **not** a block here -- in a compound input ORCA applies the
+    ``! NMR`` flag globally, so GIAO would be attempted on the (range-separated,
+    e.g. wB97X-D) SP/opt blocks, which ORCA rejects ("unsupported functional for
+    range-separated exchange"). The engine runs NMR as a *separate* ORCA job on the
+    optimized geometry (see ``write_orca_nmr_input``). ORCA writes ``job.xyz``;
+    later steps read it via ``* xyzfile ... job.xyz *``."""
     s = _orca_solv(solvent, solvation)
     smd = _orca_smd_block(solvent, solvation)
     hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])   # pal + optional SMD block
@@ -79,33 +80,60 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
     if tddft:
         blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
                                 [f"%tddft nroots {nroots} end", xyzref]))
-    if nmr:
-        blocks.append("\n".join(["$new_job", f"! {nmr_method} {sp_basis} NMR{s}"] + hdr + [xyzref]))
     with open(inp_path, "w") as f:
         f.write("\n\n".join(blocks) + "\n")
 
 
+def write_orca_nmr_input(inp_path: str, geom_lines, *, sp_basis: str = "def2-TZVPP",
+                         nmr_method: str = "PBE0", charge: int = 0, mult: int = 1,
+                         nprocs: int = 4, solvent: Optional[str] = None,
+                         solvation: Optional[str] = None) -> None:
+    """Standalone GIAO NMR job at ``nmr_method`` (a GIAO-capable hybrid; composite/
+    range-separated functionals can't form the GIAO XC terms). ``geom_lines`` is the
+    geometry block -- inline ``* xyz ... *`` for a fixed geometry, or a single
+    ``* xyzfile ... job.xyz *`` line to read a prior step's optimized geometry."""
+    s = _orca_solv(solvent, solvation)
+    smd = _orca_smd_block(solvent, solvation)
+    hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])
+    lines = [f"! {nmr_method} {sp_basis} NMR{s}"] + hdr + list(geom_lines)
+    with open(inp_path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def write_orca_run_script(path: str, binary: str) -> None:
+    """Run the property job then the NMR job, keeping each ORCA stdout in its own
+    file (main.out has the property/opt energy; nmr.out the shieldings) and echoing
+    both to this script's stdout so the executor captures the full descriptor text."""
+    with open(path, "w") as f:
+        f.write("#!/bin/bash\n"
+                f"{binary} main.inp > main.out 2>&1\n"
+                f"{binary} nmr.inp > nmr.out 2>&1\n"
+                "cat main.out nmr.out\n")
+
+
+def orca_geom_block(atoms, charge: int = 0, mult: int = 1) -> list:
+    """Inline ORCA coordinate block for a fixed geometry."""
+    return ([f"* xyz {charge} {mult}"]
+            + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}" for sym, x, y, z in atoms] + ["*"])
+
+
 def write_orca_sp_properties_input(inp_path, atoms, *, method: str = "wB97X-D3",
                                    sp_basis: str = "def2-TZVPP", charge: int = 0, mult: int = 1,
-                                   nprocs: int = 4, tddft: bool = True, nmr: bool = True,
-                                   nroots: int = 10, nmr_method: str = "PBE0",
+                                   nprocs: int = 4, tddft: bool = True, nroots: int = 10,
                                    solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
-    """A descriptor single-point on a **fixed** geometry (for MLIP-opt //-composite
-    workflows). Same property suite as the linked job's SP steps -- charges +
-    orbital energies + dipole, then TD-DFT and GIAO NMR -- but no Opt/Freq, so it
-    reads the given (e.g. MLIP-optimized) geometry inline and never moves it.
+    """Descriptor single-point on a **fixed** geometry (for MLIP-opt //-composite
+    workflows): charges + orbital energies + dipole, then TD-DFT. No Opt/Freq, so it
+    reads the given (e.g. MLIP-optimized) geometry inline and never moves it. NMR is
+    a separate job (``write_orca_nmr_input``); see ``write_orca_linked_input`` for why.
     Thermochemistry is absent (no freq); the geometry is not a DFT stationary point."""
     s = _orca_solv(solvent, solvation)
     smd = _orca_smd_block(solvent, solvation)
     hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])
-    geom = [f"* xyz {charge} {mult}"] + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}"
-                                         for sym, x, y, z in atoms] + ["*"]
+    geom = orca_geom_block(atoms, charge, mult)
     blocks = ["\n".join([f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + geom)]
     if tddft:
         blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
                                 [f"%tddft nroots {nroots} end"] + geom))
-    if nmr:
-        blocks.append("\n".join(["$new_job", f"! {nmr_method} {sp_basis} NMR{s}"] + hdr + geom))
     with open(inp_path, "w") as f:
         f.write("\n\n".join(blocks) + "\n")
 
@@ -141,38 +169,47 @@ class ORCAEngine(Engine):
                       solvent: Optional[str] = None, solvation: Optional[str] = None,
                       **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
-        inp_path = os.path.join(workdir, "job.inp")
+        atoms = read_xyz(input_xyz)
+        m = method or self.method
         solvent = solvent if solvent is not None else self.solvent
         solvation = solvation if solvation is not None else self.solvation
-        if self.sp_properties:
-            write_orca_sp_properties_input(
-                inp_path, read_xyz(input_xyz), method=method or self.method,
-                sp_basis=self.sp_basis, charge=charge, mult=mult, nprocs=self.nprocs,
-                tddft=self.tddft, nmr=True, solvent=solvent, solvation=solvation)
-            return JobSpec(name="orca_sp_props", command=[self.binary, "job.inp"], workdir=workdir,
-                           metadata={"engine": self.name, "method": method or self.method,
-                                     "workflow": "sp_properties"},
+        # DFT descriptor workflows: property job + a SEPARATE NMR job (compound-input
+        # `! NMR` would go global and break on range-separated functionals), run in
+        # sequence by orca_run.sh so the fetched stdout carries both descriptor sets.
+        if self.sp_properties or self.linked:
+            main = os.path.join(workdir, "main.inp")
+            if self.sp_properties:
+                write_orca_sp_properties_input(main, atoms, method=m, sp_basis=self.sp_basis,
+                    charge=charge, mult=mult, nprocs=self.nprocs, tddft=self.tddft,
+                    solvent=solvent, solvation=solvation)
+                nmr_geom = orca_geom_block(atoms, charge, mult)       # fixed geometry
+                workflow = "sp_properties"
+            else:
+                write_orca_linked_input(main, atoms, method=m, opt_basis=basis or self.opt_basis,
+                    sp_basis=self.sp_basis, charge=charge, mult=mult, nprocs=self.nprocs,
+                    tddft=self.tddft, solvent=solvent, solvation=solvation)
+                nmr_geom = [f"* xyzfile {charge} {mult} job.xyz *"]   # read the optimized geom
+                workflow = "linked"
+            write_orca_nmr_input(os.path.join(workdir, "nmr.inp"), nmr_geom, sp_basis=self.sp_basis,
+                charge=charge, mult=mult, nprocs=self.nprocs, solvent=solvent, solvation=solvation)
+            write_orca_run_script(os.path.join(workdir, "orca_run.sh"), self.binary)
+            return JobSpec(name=f"orca_{workflow}", command=["bash", "orca_run.sh"], workdir=workdir,
+                           metadata={"engine": self.name, "method": m, "workflow": workflow},
                            resources={"pe_shared": self.nprocs, "mem": self.slot_mem,
                                       "walltime": self.walltime})
-        if self.linked:
-            write_orca_linked_input(
-                inp_path, read_xyz(input_xyz), method=method or self.method,
-                opt_basis=basis or self.opt_basis, sp_basis=self.sp_basis, charge=charge,
-                mult=mult, nprocs=self.nprocs, tddft=self.tddft, nmr=True,
-                solvent=solvent, solvation=solvation)
-            return JobSpec(name="orca_linked", command=[self.binary, "job.inp"], workdir=workdir,
-                           metadata={"engine": self.name, "method": method or self.method,
-                                     "workflow": "linked"},
-                           resources={"pe_shared": self.nprocs, "mem": self.slot_mem,
-                                      "walltime": self.walltime})
-        write_orca_input(inp_path, read_xyz(input_xyz), method or self.method, basis, charge, mult)
-        # ORCA is invoked with the input file's basename from within workdir
+        write_orca_input(os.path.join(workdir, "job.inp"), atoms, m, basis, charge, mult)
         return JobSpec(name="orca_sp", command=[self.binary, "job.inp"], workdir=workdir,
-                       metadata={"engine": self.name, "method": method or self.method, "basis": basis})
+                       metadata={"engine": self.name, "method": m, "basis": basis})
 
     def parse(self, result: JobResult, workdir: str) -> EngineOutput:
-        stdout = ""
-        if result.stdout_path and os.path.isfile(result.stdout_path):
-            with open(result.stdout_path) as f:
-                stdout = f.read()
-        return EngineOutput(engine=self.name, energy_h=parse_energy(stdout))
+        # energy from the property/opt run (main.out) so it isn't shadowed by the
+        # PBE0 NMR job's final energy; descriptors come from the full concatenated log
+        main_out = os.path.join(result.output_dir or workdir, "main.out")
+        if os.path.isfile(main_out):
+            energy = parse_energy(open(main_out, errors="ignore").read())
+        else:
+            stdout = ""
+            if result.stdout_path and os.path.isfile(result.stdout_path):
+                stdout = open(result.stdout_path, errors="ignore").read()
+            energy = parse_energy(stdout)
+        return EngineOutput(engine=self.name, energy_h=energy)
