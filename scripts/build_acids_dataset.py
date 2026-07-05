@@ -4,17 +4,16 @@ Composite level-of-theory: an MLIP (eSEN-sm) provides the geometry (RDKit-genera
 conformer ensemble, each MLIP-optimized) and a cheaper-or-DFT single point provides
 the descriptors -- the SP//opt idea with the MLIP in the opt slot.
 
-  * xtb_mlip   GFN2-xTB // eSEN-sm            (fast, xtb-level electronic descriptors)
-  * dft_mlip   wB97-XD/def2-TZVPP/SMD(DCM) // eSEN-sm   (ORCA SP on the MLIP geometry)
-  * orca_crest wB97-XD/def2-TZVPP/SMD(DCM) // wB97-XD/def2-SVP  (full ORCA DFT,
-               CREST conformers -- the reference workflow; heaviest)
+  * xtb_mlip   GFN2-xTB // eSEN-sm                              (fast, xtb electronic)
+  * dft_mlip   wB97-XD/def2-TZVPP/SMD(DCM) // eSEN-sm           (ORCA SP on MLIP geom)
+  * orca_crest wB97-XD/def2-TZVPP/SMD(DCM) // wB97-XD/def2-SVP  (full ORCA DFT, CREST)
 
-Staged + resumable: every (molecule, stage) result is checkpointed to a JSON so a
-long campaign survives interruptions. Stage `geom` runs locally (MLIP); the SP/DFT
-stages submit to Hoffman2 (SGE) over SSH.
+Staged + resumable: every (molecule, stage) result is checkpointed so a long
+campaign survives interruptions. Stage `geom` runs locally (MLIP); the SP/DFT
+stages submit to Hoffman2 (SGE) in batches (submit-all -> poll_many -> fetch).
 
-    PYTHONPATH=src AQP_MLIP_PYTHON=.../mlipenv/bin/python AQP_NNP_DIR=.../nnps \
-      python scripts/build_acids_dataset.py --stage geom --limit 100
+    PYTHONPATH=src python scripts/build_acids_dataset.py --stage geom --limit 100
+    AQP_HOFFMAN2_HOST=hoffman2 ... --stage xtb_mlip --limit 100
 """
 from __future__ import annotations
 
@@ -22,24 +21,40 @@ import argparse
 import json
 import os
 import sys
+import time
 
 ACIDS = "scripts/carboxylic_acids_100.json"
-GEOM_CACHE = "scripts/_acids_geometries.json"          # MLIP-opt geometries (stage geom)
+GEOM_CACHE = "scripts/_acids_geometries.json"
+RESULTS = "scripts/_acids_results.json"
 MLIP_MODEL = "esen-sm"
-DCM = ("CH2Cl2", "SMD")                                 # (solvent, solvation) for ORCA
+
+SCRATCH_BASE = "/u/scratch/m/maertens/aqp_acids"
+ORCA_BIN = "/u/local/apps/orca/6.0.0/openmpi-4.1.6/orca"
+CREST_BIN = "/u/home/m/maertens/bin/crest/crest"
+MODULE_MAP = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0", "crest": "xtb/6.4.1"}
+
+LEVELS = {"xtb_mlip": "GFN2-xTB//eSEN-sm",
+          "dft_mlip": "wB97-XD/def2-TZVPP/SMD(DCM)//eSEN-sm",
+          "orca_crest": "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"}
 
 
-def _load_json(path, default):
+def _load(path, default):
     return json.load(open(path)) if os.path.isfile(path) else default
 
 
-def _save_json(path, obj):
+def _save(path, obj):
     tmp = path + ".tmp"
     json.dump(obj, open(tmp, "w"))
     os.replace(tmp, path)
 
 
-# --- stage: MLIP geometry (RDKit ensemble -> MLIP-opt each, lowest = representative) ---
+def _checkpoint(key, value):
+    r = _load(RESULTS, {})
+    r[key] = value
+    _save(RESULTS, r)
+
+
+# --- stage geom: RDKit ensemble -> MLIP-opt each (local) ------------------------
 def mlip_geometry(smiles, work, n_conf, model=MLIP_MODEL):
     from autoqchem_plus.engines import run_engine
     from autoqchem_plus.engines.inputs import generate_conformers
@@ -58,14 +73,14 @@ def mlip_geometry(smiles, work, n_conf, model=MLIP_MODEL):
         if out.status.value == "done" and out.geometry_path and os.path.isfile(out.geometry_path):
             opt.append({"energy_h": out.energy_h, "xyz": open(out.geometry_path).read()})
     opt.sort(key=lambda c: c["energy_h"] if c["energy_h"] is not None else 1e9)
-    return opt      # ascending energy; opt[0] is the representative geometry
+    return opt
 
 
 def stage_geom(mols, limit, n_conf, work):
-    cache = _load_json(GEOM_CACHE, {})
+    cache = _load(GEOM_CACHE, {})
     for i, m in enumerate(mols[:limit]):
         smi = m["canonical_smiles"]
-        if smi in cache and cache[smi].get("conformers"):
+        if cache.get(smi, {}).get("conformers"):
             continue
         try:
             confs = mlip_geometry(smi, os.path.join(work, f"{i:03d}"), n_conf)
@@ -74,31 +89,191 @@ def stage_geom(mols, limit, n_conf, work):
             print(f"[{i+1}/{min(limit,len(mols))}] {smi:32s} {len(confs)} conf"
                   + (f"  E={e:.5f} Eh" if e is not None else "  (failed)"))
         except Exception as exc:
-            cache[smi] = {"model": MLIP_MODEL, "n_conf": 0, "conformers": [], "error": str(exc)}
+            cache[smi] = {"conformers": [], "error": str(exc)}
             print(f"[{i+1}] {smi}  ERROR {exc}")
-        _save_json(GEOM_CACHE, cache)      # checkpoint after every molecule
-    done = sum(1 for v in cache.values() if v.get("conformers"))
-    print(f"geom stage: {done}/{min(limit,len(mols))} molecules have MLIP geometries")
+        _save(GEOM_CACHE, cache)
+    print(f"geom: {sum(1 for v in cache.values() if v.get('conformers'))} molecules ready")
+
+
+# --- cluster helpers ------------------------------------------------------------
+def _sge(walltime="06:00:00", mem="8G"):
+    from autoqchem_plus.execute.remote import SGEExecutor, SSHRemote
+    remote = SSHRemote(os.environ.get("AQP_HOFFMAN2_HOST", "hoffman2"))
+    return SGEExecutor(remote, SCRATCH_BASE, module_map=MODULE_MAP, walltime=walltime, mem=mem)
+
+
+def _descriptors(engine, out_dir):
+    from autoqchem_plus.featurize import extract
+    if getattr(engine, "name", None) == "xtb":     # xtb: multi-file parse (stdout + charges)
+        from autoqchem_plus.featurize.xtb_log import descriptors_from_xtb
+        return descriptors_from_xtb(out_dir)
+    log = getattr(engine, "descriptor_log", None)
+    if not log:
+        return []
+    path = os.path.join(out_dir, log)
+    if not os.path.isfile(path):
+        return []
+    import logging
+    logging.getLogger("cclib").setLevel(logging.CRITICAL)
+    try:
+        return [{**d.to_row(), "units": d.units} for d in extract(path).descriptors]
+    except Exception:
+        return []
+
+
+def run_batch(tasks, executor, poll_s=20, chunk=25):
+    """Submit tasks in chunks, poll_many until terminal, fetch+parse each.
+    tasks: [{id, engine, xyz, wd, opts}]. Returns {id: (EngineOutput, JobResult, task)}."""
+    from autoqchem_plus.execute import JobStatus
+    results = {}
+    for c0 in range(0, len(tasks), chunk):
+        batch = tasks[c0:c0 + chunk]
+        live = {}
+        for t in batch:
+            spec = t["engine"].build_jobspec(t["xyz"], t["wd"], **t.get("opts", {}))
+            h = executor.submit(spec)
+            live[t["id"]] = (h, t)
+        print(f"  submitted {len(batch)} jobs ({c0+1}-{c0+len(batch)})")
+        while live:
+            states = executor.poll_many([h for h, _ in live.values()])
+            for tid in list(live):
+                h, t = live[tid]
+                if states.get(h) in (JobStatus.DONE, JobStatus.FAILED):
+                    res = executor.result(h, local_dir=os.path.join(t["wd"], "out"))
+                    out = t["engine"].parse(res, res.output_dir or t["wd"])
+                    results[tid] = (out, res, t)
+                    live.pop(tid)
+                    print(f"    {tid}: {res.status.value}"
+                          + (f" E={out.energy_h:.5f}" if out.energy_h is not None else ""))
+            if live:
+                time.sleep(poll_s)
+    return results
+
+
+# --- SP-on-MLIP-geometry stages (xtb_mlip, dft_mlip) ----------------------------
+def _sp_engine(kind):
+    from autoqchem_plus.engines.orca import ORCAEngine
+    from autoqchem_plus.engines.xtb import XTBEngine
+    if kind == "xtb_mlip":
+        return XTBEngine(), {}, "xtb"
+    return ORCAEngine(binary=ORCA_BIN, sp_properties=True), {}, "orca"
+
+
+def stage_sp_on_mlip(mols, limit, work, kind):
+    geoms = _load(GEOM_CACHE, {})
+    results = _load(RESULTS, {})
+    engine, opts, ename = _sp_engine(kind)
+    tasks = []
+    for i, m in enumerate(mols[:limit]):
+        smi = m["canonical_smiles"]
+        key = f"{smi}|{kind}"
+        if results.get(key, {}).get("status") == "done":
+            continue
+        g = geoms.get(smi)
+        if not g or not g.get("conformers"):
+            print(f"  skip {smi}: no MLIP geometry")
+            continue
+        rep = g["conformers"][0]
+        wd = os.path.join(work, f"{kind}_{i:03d}")
+        os.makedirs(wd, exist_ok=True)
+        xyz = os.path.join(wd, "geom.xyz")
+        open(xyz, "w").write(rep["xyz"])
+        tasks.append({"id": smi, "engine": engine, "xyz": xyz, "wd": wd, "opts": opts,
+                      "rep": rep})
+    print(f"{kind}: {len(tasks)} to run")
+    if not tasks:
+        return
+    out = run_batch(tasks, _sge())
+    for smi, (eo, res, t) in out.items():
+        descs = _descriptors(engine, res.output_dir) if res.status.value == "done" else []
+        _checkpoint(f"{smi}|{kind}", {
+            "engine": ename, "workflow": kind, "status": res.status.value,
+            "level_of_theory": LEVELS[kind], "conformer_source": "rdkit",
+            "mlip_model": MLIP_MODEL, "energy_h": eo.energy_h,
+            "descriptors": descs,
+            "conformers": [{"energy_h": eo.energy_h, "xyz": t["rep"]["xyz"]}],
+        })
+    print(f"{kind}: done ({sum(1 for _,(_,r,_) in out.items() if r.status.value=='done')} ok)")
+
+
+# --- orca_crest: CREST conformers -> full ORCA DFT ------------------------------
+def stage_orca_crest(mols, limit, work):
+    from autoqchem_plus.engines.crest import CRESTEngine
+    from autoqchem_plus.engines.inputs import parse_xyz_conformers, smiles_to_xyz
+    from autoqchem_plus.engines.orca import ORCAEngine
+
+    results = _load(RESULTS, {})
+    todo = [m for m in mols[:limit]
+            if results.get(f"{m['canonical_smiles']}|orca_crest", {}).get("status") != "done"]
+    print(f"orca_crest: {len(todo)} molecules")
+    if not todo:
+        return
+
+    # step 1: CREST conformer search from an RDKit seed geometry
+    crest = CRESTEngine(binary=CREST_BIN)
+    ctasks = []
+    for i, m in enumerate(todo):
+        smi = m["canonical_smiles"]
+        wd = os.path.join(work, f"crest_{i:03d}")
+        os.makedirs(wd, exist_ok=True)
+        xyz = os.path.join(wd, "seed.xyz")
+        smiles_to_xyz(smi, xyz, "seed")
+        ctasks.append({"id": smi, "engine": crest, "xyz": xyz, "wd": wd,
+                       "opts": {"pe_shared": 4}})
+    print("  [crest] conformer search...")
+    cout = run_batch(ctasks, _sge(walltime="08:00:00", mem="4G"))
+
+    # step 2: full ORCA DFT (opt+freq+sp+tddft+nmr) on the lowest CREST conformer
+    orca = ORCAEngine(binary=ORCA_BIN, properties=True)
+    otasks = []
+    for smi, (eo, res, t) in cout.items():
+        confs = parse_xyz_conformers(eo.ensemble_path) if eo.ensemble_path else []
+        if not confs:
+            _checkpoint(f"{smi}|orca_crest", {"engine": "orca", "workflow": "orca_crest",
+                        "status": "failed", "detail": "no CREST conformers"})
+            continue
+        wd = t["wd"].replace("crest_", "orcacrest_")
+        os.makedirs(wd, exist_ok=True)
+        xyz = os.path.join(wd, "lowest.xyz")
+        open(xyz, "w").write(confs[0]["xyz"] if isinstance(confs[0], dict) else confs[0])
+        otasks.append({"id": smi, "engine": orca, "xyz": xyz, "wd": wd, "opts": {}})
+    print(f"  [orca] full DFT on {len(otasks)} lowest conformers...")
+    oout = run_batch(otasks, _sge(walltime="12:00:00", mem="8G"))
+    for smi, (eo, res, t) in oout.items():
+        descs = _descriptors(orca, res.output_dir) if res.status.value == "done" else []
+        geom = ""
+        gp = os.path.join(res.output_dir or t["wd"], "job.xyz")
+        if os.path.isfile(gp):
+            geom = open(gp).read()
+        _checkpoint(f"{smi}|orca_crest", {
+            "engine": "orca", "workflow": "orca_crest", "status": res.status.value,
+            "level_of_theory": LEVELS["orca_crest"], "conformer_source": "crest",
+            "energy_h": eo.energy_h, "descriptors": descs,
+            "conformers": [{"energy_h": eo.energy_h, "xyz": geom or open(t["xyz"]).read()}],
+        })
+    print(f"orca_crest: done ({sum(1 for _,(_,r,_) in oout.items() if r.status.value=='done')} ok)")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", required=True, choices=["geom", "xtb_mlip", "dft_mlip", "orca_crest"])
+    ap.add_argument("--stage", required=True,
+                    choices=["geom", "xtb_mlip", "dft_mlip", "orca_crest"])
     ap.add_argument("--limit", type=int, default=100)
-    ap.add_argument("--n-conf", type=int, default=5, help="RDKit conformers per molecule")
+    ap.add_argument("--n-conf", type=int, default=5)
     ap.add_argument("--work", default=None)
     args = ap.parse_args()
 
     work = args.work or os.path.join(os.environ.get("TMPDIR", "/tmp"), "aqp_acids")
     os.makedirs(work, exist_ok=True)
     mols = json.load(open(ACIDS))["molecules"]
-    print(f"{len(mols)} acids; stage={args.stage}; n_conf={args.n_conf}; work={work}")
+    print(f"{len(mols)} acids; stage={args.stage}; limit={args.limit}; work={work}")
 
     if args.stage == "geom":
         stage_geom(mols, args.limit, args.n_conf, work)
-    else:
-        print(f"stage {args.stage}: SP/DFT cluster stage -- see next campaign step")
-        return 1
+    elif args.stage in ("xtb_mlip", "dft_mlip"):
+        stage_sp_on_mlip(mols, args.limit, work, args.stage)
+    elif args.stage == "orca_crest":
+        stage_orca_crest(mols, args.limit, work)
     return 0
 
 
