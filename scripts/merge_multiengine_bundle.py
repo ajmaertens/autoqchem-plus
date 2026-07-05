@@ -61,6 +61,8 @@ def main() -> int:
                     "rmsd_vs_dft": r.get("rmsd_vs_dft"),
                     "conformer_source": "rdkit",
                 }
+                if eng == "xtb":
+                    calc["level_of_theory"] = "GFN2-xTB"   # electronic-structure method, no basis
                 if eng == "mlip":
                     calc["mlip_model"] = mlip_model
                 calcs.append(calc)

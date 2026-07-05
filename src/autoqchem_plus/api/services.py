@@ -339,17 +339,21 @@ class Services:
             if opts.get("solvent"): bkw["solvent"] = opts["solvent"]
             if opts.get("solvation_model"): bkw["solvation"] = opts["solvation_model"]
             if opts.get("mlip_model"): bkw["model"] = opts["mlip_model"]
-            # record the DFT level of theory (functional/basis[/solvation]//opt) so
-            # the detail view can show what the descriptors were computed at
+            # record the level of theory so the detail view shows what the
+            # descriptors were computed at. DFT -> functional/basis[/solvation]//opt;
+            # xtb is an electronic-structure method too, just without a basis set.
             if getattr(engine_obj, "kind", None) == "dft":
                 from ..engines import level_of_theory as _lot
                 opt_basis = bkw.get("basis") or getattr(engine_obj, "opt_basis", None) \
                     or getattr(engine_obj, "basis", None)
-                lot = _lot(bkw.get("method") or getattr(engine_obj, "method", ""),
-                           opt_basis or "", sp_basis=getattr(engine_obj, "sp_basis", None),
-                           solvent=bkw.get("solvent"), solvation=bkw.get("solvation"),
-                           linked=getattr(engine_obj, "linked", False))
-                record.spec.metadata["level_of_theory"] = lot
+                record.spec.metadata["level_of_theory"] = _lot(
+                    bkw.get("method") or getattr(engine_obj, "method", ""), opt_basis or "",
+                    sp_basis=getattr(engine_obj, "sp_basis", None),
+                    solvent=bkw.get("solvent") or getattr(engine_obj, "solvent", None),
+                    solvation=bkw.get("solvation") or getattr(engine_obj, "solvation", None),
+                    linked=getattr(engine_obj, "linked", False))
+            elif engine == "xtb":
+                record.spec.metadata["level_of_theory"] = f"GFN{opts.get('gfn', 2)}-xTB"
             smiles = self._molecules[inchikey]["canonical_smiles"]
             n_conf = max(1, int(opts.get("n_conformers", 1) or 1))
 

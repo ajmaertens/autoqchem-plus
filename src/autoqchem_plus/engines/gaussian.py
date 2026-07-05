@@ -33,20 +33,38 @@ def _scrf(solvent: Optional[str], solvation: Optional[str]) -> str:
     return f" scrf=({model},solvent={solvent})"
 
 
+# Canonical display spellings, so Gaussian ('wB97XD', 'def2SVP') and ORCA
+# ('wB97X-D3', 'def2-SVP') keywords render as one consistent level of theory.
+_DISPLAY_METHOD = {"WB97XD": "wB97-XD", "WB97X-D": "wB97-XD", "WB97X-D3": "wB97-XD",
+                   "WB97X-D3BJ": "wB97-XD", "WB97X-D4": "wB97-XD"}
+_DISPLAY_BASIS = {"DEF2SVP": "def2-SVP", "DEF2-SVP": "def2-SVP",
+                  "DEF2TZVPP": "def2-TZVPP", "DEF2-TZVPP": "def2-TZVPP",
+                  "DEF2TZVP": "def2-TZVP", "DEF2-TZVP": "def2-TZVP"}
+_DISPLAY_SOLVENT = {"DICHLOROMETHANE": "DCM", "CH2CL2": "DCM", "DCM": "DCM",
+                    "H2O": "water", "WATER": "water"}
+
+
+def _disp(tok: Optional[str], table: dict) -> Optional[str]:
+    return table.get(tok.upper(), tok) if tok else tok
+
+
 def level_of_theory(method: str, opt_basis: str, *, sp_basis: Optional[str] = None,
                     solvent: Optional[str] = None, solvation: Optional[str] = None,
                     linked: bool = False) -> str:
-    """Human-readable level of theory, e.g. ``PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)``.
+    """Human-readable level of theory, e.g. ``wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP``.
 
     For a linked (chained) job the geometry is optimized at ``opt_basis`` and
     properties are taken from a single point at ``sp_basis`` -> the ``SP//opt``
-    notation. Implicit solvation is appended to the single-point (property) level,
-    e.g. ``B3LYP/def2TZVPP/SMD(water)//B3LYP/def2SVP``.
+    notation. Implicit solvation is appended to the single-point (property) level.
+    Method/basis/solvent tokens are canonicalized to a consistent display spelling
+    regardless of the engine's native keyword.
     """
-    solv = f"/{(solvation or 'SMD').upper()}({solvent})" if solvent else ""
-    if linked and sp_basis and sp_basis != opt_basis:
-        return f"{method}/{sp_basis}{solv}//{method}/{opt_basis}"
-    return f"{method}/{sp_basis or opt_basis}{solv}"
+    m = _disp(method, _DISPLAY_METHOD)
+    opt_d, sp_d = _disp(opt_basis, _DISPLAY_BASIS), _disp(sp_basis, _DISPLAY_BASIS)
+    solv = f"/{(solvation or 'SMD').upper()}({_disp(solvent, _DISPLAY_SOLVENT)})" if solvent else ""
+    if linked and sp_d and sp_d != opt_d:
+        return f"{m}/{sp_d}{solv}//{m}/{opt_d}"
+    return f"{m}/{sp_d or opt_d}{solv}"
 
 
 def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = False,
@@ -73,8 +91,10 @@ def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = Fals
 def write_gaussian_input(path: str, atoms, method: str, basis: str,
                          charge: int = 0, mult: int = 1, mem: str = "2GB", nproc: int = 1,
                          *, opt: bool = False, freq: bool = False, nmr: bool = False,
-                         pop: Optional[str] = None) -> None:
-    route = build_route(method, basis, opt=opt, freq=freq, nmr=nmr, pop=pop)
+                         pop: Optional[str] = None, solvent: Optional[str] = None,
+                         solvation: Optional[str] = None) -> None:
+    route = build_route(method, basis, opt=opt, freq=freq, nmr=nmr, pop=pop,
+                        solvent=solvent, solvation=solvation)
     lines = [f"%mem={mem}", f"%nprocshared={nproc}", route,
              "", "auto-qchem+ job", "", f"{charge} {mult}"]
     lines += [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}" for sym, x, y, z in atoms]
@@ -129,15 +149,18 @@ class GaussianEngine(Engine):
     kind = "dft"
     descriptor_log = "mol.log"      # g16 writes the parseable log here
 
-    def __init__(self, binary: str = "g16", method: str = "PBE1PBE",
-                 basis: str = "6-31G(d)", mem: str = "2GB", nproc: int = 1,
+    def __init__(self, binary: str = "g16", method: str = "wB97XD",
+                 basis: str = "def2SVP", mem: str = "2GB", nproc: int = 1,
                  opt: bool = False, freq: bool = False, nmr: bool = False,
                  pop: Optional[str] = None, properties: bool = False,
-                 linked: bool = False, sp_basis: str = "6-311+G(d,p)",
+                 linked: bool = False, sp_basis: str = "def2TZVPP",
+                 solvent: Optional[str] = "dichloromethane", solvation: Optional[str] = "SMD",
                  tddft: bool = True, slot_mem: str = "6G", walltime: str = "02:00:00"):
         self.binary = binary
         self.method = method
         self.basis = basis
+        self.solvent = solvent
+        self.solvation = solvation
         self.mem = mem
         self.nproc = nproc
         # `properties`/`linked` => the chained opt+freq -> SP -> TD-DFT -> NMR job
@@ -164,6 +187,8 @@ class GaussianEngine(Engine):
                       **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
         gjf = os.path.join(workdir, "mol.gjf")
+        solvent = solvent if solvent is not None else self.solvent
+        solvation = solvation if solvation is not None else self.solvation
         if self.linked:
             write_linked_gaussian_input(
                 gjf, read_xyz(input_xyz), method=method or self.method,
@@ -183,7 +208,8 @@ class GaussianEngine(Engine):
         pop = self.pop if pop is None else pop
         write_gaussian_input(gjf, read_xyz(input_xyz), method or self.method,
                              basis or self.basis, charge, mult, self.mem, self.nproc,
-                             opt=opt, freq=freq, nmr=nmr, pop=pop)
+                             opt=opt, freq=freq, nmr=nmr, pop=pop,
+                             solvent=solvent, solvation=solvation)
         name = "g16_props" if (opt or freq or nmr or pop) else "g16_sp"
         return JobSpec(name=name, command=[self.binary, "mol.gjf"], workdir=workdir,
                        metadata={"engine": self.name, "method": method or self.method})

@@ -544,7 +544,7 @@ function App(){
     let label='Method', text=c.engine;
     if(c.level_of_theory){label='Level of theory';text=c.level_of_theory;}
     else if(c.engine==='mlip'){label='MLIP potential';text=MLIP_NAMES[c.mlip_model]||c.mlip_model||'MLIP';}
-    else if(c.engine==='xtb'){text='GFN2-xTB';}
+    else if(c.engine==='xtb'){label='Level of theory';text='GFN2-xTB';}   // ES method, no basis
     else if(c.engine==='crest'){text='CREST (GFN2-xTB)';}
     const conf=c.conformer_source?(c.conformer_source==='crest'?'CREST':'RDKit')+' conformers':null;
     return {label,text,conf};
