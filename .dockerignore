@@ -24,3 +24,7 @@ aq_sample
 .env.*
 *.db
 *.sqlite
+
+# benchmark artifacts (not needed at runtime)
+benchmarks
+scripts
