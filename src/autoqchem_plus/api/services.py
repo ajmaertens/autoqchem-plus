@@ -40,6 +40,41 @@ class MissingFeatures(ValueError):
         self.missing = sorted(missing)
 
 
+def parse_smiles_csv(text: str) -> List[dict]:
+    """Parse a CSV / newline-delimited list into ``[{smiles, name?, tags?}]``.
+
+    Accepts either a header row with a ``smiles`` column (plus optional ``name`` /
+    ``tags``, tags ``;``-separated) or one SMILES per line. Blank lines and lines
+    starting with ``#`` are ignored. This backs the batch-campaign upload."""
+    import csv
+    import io
+
+    records = [r for r in csv.reader(io.StringIO(text))
+               if r and any(c.strip() for c in r) and not r[0].lstrip().startswith("#")]
+    if not records:
+        return []
+    header = [h.strip().lower() for h in records[0]]
+    rows: List[dict] = []
+    if "smiles" in header:
+        si = header.index("smiles")
+        ni = header.index("name") if "name" in header else None
+        ti = header.index("tags") if "tags" in header else None
+        for r in records[1:]:
+            if len(r) <= si or not r[si].strip():
+                continue
+            row = {"smiles": r[si].strip()}
+            if ni is not None and len(r) > ni and r[ni].strip():
+                row["name"] = r[ni].strip()
+            if ti is not None and len(r) > ti and r[ti].strip():
+                row["tags"] = [t.strip() for t in r[ti].split(";") if t.strip()]
+            rows.append(row)
+    else:                                                # headerless: first column is SMILES
+        for r in records:
+            if r[0].strip():
+                rows.append({"smiles": r[0].strip()})
+    return rows
+
+
 @dataclass
 class _FittedModel:
     model: BootstrapEnsembleRegressor
@@ -75,6 +110,8 @@ class Services:
         self._users = UserStore()
         self._projects: Dict[str, dict] = {}         # project id -> project
         self._project_counter = 0
+        self._campaigns: Dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
+        self._campaign_counter = 0
 
         if self.store is not None:                   # rebuild working set from the DB
             try:
@@ -124,6 +161,9 @@ class Services:
                                     "molecules": set(p.get("molecules", []))}
                               for pid, p in projects.get("projects", {}).items()}
             self._project_counter = projects.get("counter", 0)
+        if (camps := self.store.get_state("campaigns")):
+            self._campaigns = camps.get("campaigns", {})
+            self._campaign_counter = camps.get("counter", 0)
 
     def _persist_users(self) -> None:
         if self.store is not None:
@@ -294,6 +334,163 @@ class Services:
         else:
             record.status = JobStatus.SUBMITTED       # skeleton mode: recorded only
         return record
+
+    # --- campaigns: batch featurization of many molecules -------------------------
+    #: a submitted/running calc older than this (minutes) is flagged as stalled
+    STALL_MINUTES = 180
+    #: max concurrent calcs a campaign worker drives (bounds cluster + thread load)
+    CAMPAIGN_CONCURRENCY = 8
+
+    def submit_campaign(self, name: str, rows: "List[dict]", engine: str,
+                        workflow: str = "single_point", conformer_source: str = "rdkit",
+                        options: Optional[dict] = None, owner: Optional[str] = None) -> dict:
+        """Create a campaign from parsed CSV rows ({smiles, name?, tags?}) and submit a
+        calculation per molecule. Returns the campaign summary. Invalid SMILES are
+        skipped and reported in the summary."""
+        from datetime import datetime
+
+        from ..execute import JobRecord, JobSpec, JobStatus
+        if engine not in self.known_engines:
+            raise ValueError(f"unknown engine {engine!r}; known: {self.known_engines}")
+
+        self._campaign_counter += 1
+        camp_id = f"camp-{self._campaign_counter}"
+        calc_ids, skipped = [], []
+        for row in rows:
+            smi = (row.get("smiles") or "").strip()
+            if not smi:
+                continue
+            try:
+                mol = self.add_molecule({"canonical_smiles": smi, "tags": row.get("tags", [])})
+            except Exception:
+                skipped.append(smi)
+                continue
+            self._counter += 1
+            calc_id = f"calc-{self._counter}"
+            meta = {"inchikey": mol["inchikey"], "engine": engine, "workflow": workflow,
+                    "conformer_source": conformer_source, "options": dict(options or {}),
+                    "campaign_id": camp_id, "created_at": datetime.utcnow().isoformat()}
+            spec = JobSpec(name=calc_id, command=[engine], metadata=meta)
+            self._jobs.put(calc_id, JobRecord(spec=spec, status=JobStatus.CREATED,
+                           executor=(self.executor.name if self.executor else "local"), n_submissions=1))
+            self._energy[calc_id] = None
+            calc_ids.append(calc_id)
+
+        self._campaigns[camp_id] = {"id": camp_id, "name": name or camp_id, "engine": engine,
+                                    "workflow": workflow, "owner": owner, "calc_ids": calc_ids,
+                                    "skipped": skipped, "created_at": datetime.utcnow().isoformat()}
+        self._persist_campaigns()
+        if calc_ids:
+            import threading
+            threading.Thread(target=self._run_campaign, args=(camp_id,), daemon=True).start()
+        return self.campaign_summary(camp_id)
+
+    def _run_campaign(self, camp_id: str) -> None:
+        """Drive a campaign's calcs with bounded concurrency (so thousands of
+        molecules don't spawn thousands of threads or flood the scheduler)."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from ..execute import JobStatus
+        camp = self._campaigns.get(camp_id)
+        if not camp:
+            return
+
+        def run_one(calc_id):
+            rec = self._jobs.get(calc_id)
+            if rec is None or rec.status not in (JobStatus.CREATED, JobStatus.FAILED):
+                return
+            ink, eng = rec.spec.metadata["inchikey"], rec.spec.metadata["engine"]
+            if self.executor and eng in self._engines:
+                self._run_calc(calc_id, ink, eng)         # synchronous here; pool bounds it
+            else:
+                rec.status = JobStatus.SUBMITTED
+        with ThreadPoolExecutor(max_workers=self.CAMPAIGN_CONCURRENCY) as pool:
+            pool.map(run_one, list(camp["calc_ids"]))
+
+    def _persist_campaigns(self) -> None:
+        if self.store is None:
+            return
+        try:
+            self.store.put_state("campaigns", {"campaigns": self._campaigns,
+                                               "counter": self._campaign_counter})
+        except Exception:
+            pass
+
+    def list_campaigns(self, owner: Optional[str] = None) -> "List[dict]":
+        camps = [c for c in self._campaigns.values() if owner is None or c.get("owner") == owner]
+        return [self.campaign_summary(c["id"], attention_limit=0) for c in
+                sorted(camps, key=lambda c: c.get("created_at", ""), reverse=True)]
+
+    def campaign_summary(self, camp_id: str, attention_limit: int = 50) -> dict:
+        """Aggregate progress for a campaign: status counts + a *bounded* list of
+        jobs needing attention (failed / inspect / stalled). Scales to thousands of
+        molecules because the UI polls counts, not per-job rows."""
+        from collections import Counter
+        from datetime import datetime
+
+        from ..execute import JobStatus
+        camp = self._campaigns.get(camp_id)
+        if camp is None:
+            raise KeyError(camp_id)
+        counts: Counter = Counter()
+        attention, n_attention = [], 0
+        terminal_bad = {"failed", "inspect", "incomplete"}
+        for calc_id in camp["calc_ids"]:
+            rec = self._jobs.get(calc_id)
+            if rec is None:
+                continue
+            st = rec.status.value
+            stalled = False
+            if st in ("submitted", "running", "created"):
+                ca = rec.spec.metadata.get("created_at")
+                if ca:
+                    try:
+                        age_min = (datetime.utcnow() - datetime.fromisoformat(ca)).total_seconds() / 60
+                        stalled = age_min > self.STALL_MINUTES
+                    except ValueError:
+                        pass
+            counts[("stalled" if stalled else st)] += 1
+            if st in terminal_bad or stalled:
+                n_attention += 1
+                if len(attention) < attention_limit:
+                    m = rec.spec.metadata
+                    attention.append({
+                        "calc_id": calc_id, "inchikey": m.get("inchikey"),
+                        "smiles": self._molecules.get(m.get("inchikey"), {}).get("canonical_smiles"),
+                        "status": "stalled" if stalled else st,
+                        "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
+                        "detail": getattr(rec, "detail", "")})
+        total = len(camp["calc_ids"])
+        done = counts.get("done", 0) + counts.get("uploaded", 0)
+        return {"id": camp_id, "name": camp["name"], "engine": camp["engine"],
+                "workflow": camp["workflow"], "owner": camp.get("owner"),
+                "created_at": camp.get("created_at"), "total": total, "done": done,
+                "counts": dict(counts), "attention_count": n_attention,
+                "attention": attention, "skipped": camp.get("skipped", [])}
+
+    def retry_campaign(self, camp_id: str) -> dict:
+        """Re-queue a campaign's failed/stalled calcs (resets them to CREATED and
+        re-runs)."""
+        from datetime import datetime
+
+        from ..execute import JobStatus
+        camp = self._campaigns.get(camp_id)
+        if camp is None:
+            raise KeyError(camp_id)
+        n = 0
+        for calc_id in camp["calc_ids"]:
+            rec = self._jobs.get(calc_id)
+            if rec is None:
+                continue
+            if rec.status in (JobStatus.FAILED, JobStatus.INSPECT, JobStatus.INCOMPLETE):
+                rec.status = JobStatus.CREATED
+                rec.failure_kind = None
+                rec.spec.metadata["created_at"] = datetime.utcnow().isoformat()
+                n += 1
+        if n:
+            import threading
+            threading.Thread(target=self._run_campaign, args=(camp_id,), daemon=True).start()
+        return {"retried": n, **self.campaign_summary(camp_id, attention_limit=0)}
 
     def _run_geometry(self, engine_obj, workdir: str, xyz_path: str, bkw: dict, record):
         """Submit one geometry, poll to a terminal state, fetch+parse. Returns

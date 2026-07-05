@@ -45,6 +45,15 @@ class CalculationIn(BaseModel):
         description="engine options: functional, basis, solvent, solvation_model, mlip_model")
 
 
+class CampaignIn(BaseModel):
+    name: Optional[str] = None
+    csv: str = Field(description="CSV or newline SMILES list; optional header 'smiles[,name,tags]'")
+    engine: str = Field(default="mlip", description="engine to featurize every molecule with")
+    workflow: str = Field(default="single_point")
+    conformer_source: str = Field(default="rdkit", description="rdkit | crest")
+    options: Optional[Dict[str, str]] = None
+
+
 class CalculationOut(BaseModel):
     id: str
     inchikey: str
