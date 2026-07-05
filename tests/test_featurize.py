@@ -408,3 +408,21 @@ def test_xtb_descriptor_parser(tmp_path):
     charges = [r for r in rows if r["name"] == "mulliken_charge"]
     assert len(charges) == 3 and charges[0]["atom_label"] == "O"
     assert abs(charges[1]["value"] - 0.33489118) < 1e-9
+
+
+def test_aggregate_descriptors_multi_min_max_boltz_lowe():
+    """Per-conformer rows -> min/max/Boltzmann/lowest-energy variants, suffixed."""
+    from autoqchem_plus.featurize.aggregate import aggregate_descriptors_multi
+    # 2 conformers; conf0 is lower in energy. dipole 1.0 (low-E) and 3.0 (high-E)
+    c0 = [{"name": "dipole", "scope": "global", "atom_index": None, "atom_label": None,
+           "value": 1.0, "units": "D"}]
+    c1 = [{"name": "dipole", "scope": "global", "atom_index": None, "atom_label": None,
+           "value": 3.0, "units": "D"}]
+    rows = aggregate_descriptors_multi([c0, c1], [-100.0, -99.99])  # conf0 lower
+    by = {r["name"]: r["value"] for r in rows}
+    assert by["dipole_min"] == 1.0 and by["dipole_max"] == 3.0
+    assert by["dipole_lowe"] == 1.0                       # value at the lowest-E conformer
+    assert 1.0 < by["dipole_boltz"] < 2.0                 # weighted toward the lower-E conformer
+    # single conformer -> all four variants equal (uniform feature space)
+    solo = aggregate_descriptors_multi([c0], [-100.0])
+    assert {r["value"] for r in solo} == {1.0} and len(solo) == 4

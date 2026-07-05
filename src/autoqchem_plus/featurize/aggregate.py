@@ -76,3 +76,50 @@ def boltzmann_aggregate_descriptors(conformer_rows: "List[list]", energies_h: Se
         out.append({"name": m["name"], "scope": m["scope"], "atom_index": m.get("atom_index"),
                     "atom_label": m.get("atom_label"), "value": value, "units": m.get("units", "")})
     return out
+
+
+#: conformational aggregation variants, name suffix -> label (auto-qchem style)
+AGG_SUFFIX = {"min": "_min", "max": "_max", "boltz": "_boltz", "lowe": "_lowe"}
+
+
+def aggregate_descriptors_multi(conformer_rows: "List[list]", energies_h: Sequence[float],
+                                temperature_k: float = 298.15) -> list:
+    """Aggregate per-conformer descriptor rows into *conformationally dependent*
+    variants -- **min, max, Boltzmann-average, and lowest-energy-conformer** -- for
+    physical-organic ML (a descriptor's spread across conformers is itself signal).
+
+    Each distinct descriptor (name + scope + atom_index) yields up to four rows,
+    name-suffixed (``_min`` / ``_max`` / ``_boltz`` / ``_lowe``) with an
+    ``aggregation`` field. A single conformer gives four equal values, so the feature
+    space stays uniform across molecules regardless of conformer count."""
+    from collections import defaultdict
+
+    n = len(conformer_rows)
+    if n == 0:
+        return []
+    have_e = len(energies_h) == n
+    weights = boltzmann_weights(energies_h, temperature_k) if have_e else [1.0 / n] * n
+    lowest_ci = min(range(n), key=lambda i: energies_h[i]) if have_e else 0
+
+    acc: dict = defaultdict(list)                        # key -> [(ci, value, weight)]
+    meta: dict = {}
+    for ci, rows in enumerate(conformer_rows):
+        for r in rows:
+            if r.get("value") is None:
+                continue
+            key = (r["name"], r["scope"], r.get("atom_index"))
+            acc[key].append((ci, float(r["value"]), weights[ci]))
+            meta[key] = r
+
+    out = []
+    for key, triples in acc.items():
+        vals = [v for _, v, _ in triples]
+        tw = sum(w for _, _, w in triples) or 1.0
+        boltz = sum(v * w for _, v, w in triples) / tw
+        lowe = next((v for ci, v, _ in triples if ci == lowest_ci), vals[0])
+        m = meta[key]
+        for agg, val in (("min", min(vals)), ("max", max(vals)), ("boltz", boltz), ("lowe", lowe)):
+            out.append({"name": m["name"] + AGG_SUFFIX[agg], "scope": m["scope"],
+                        "atom_index": m.get("atom_index"), "atom_label": m.get("atom_label"),
+                        "value": val, "units": m.get("units", ""), "aggregation": agg})
+    return out
