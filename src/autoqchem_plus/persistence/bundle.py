@@ -27,15 +27,27 @@ def seed_services_from_bundle(services, path: str) -> int:
 
 
 def seed_services_from_data(services, data: dict) -> int:
+    """Load a bundle into ``services``. Each molecule is one calculation, unless it
+    carries a ``calcs`` list (one entry per engine) -- then every engine becomes its
+    own completed calculation on the same molecule (the multi-engine benchmark set)."""
     loaded = 0
     for mol in data.get("molecules", []):
         row = services.add_molecule({"canonical_smiles": mol["canonical_smiles"],
                                      "inchikey": mol.get("inchikey"),
                                      "tags": mol.get("tags", [])})
-        services.add_completed_calc(
-            row["inchikey"], mol.get("engine", "gaussian"),
-            descriptors=mol.get("descriptors", []), conformers=mol.get("conformers", []),
-            energy_h=mol.get("energy_h"), workflow=mol.get("workflow", "linked"))
+        calcs = mol.get("calcs")
+        if calcs:
+            for c in calcs:
+                services.add_completed_calc(
+                    row["inchikey"], c.get("engine", "gaussian"),
+                    descriptors=c.get("descriptors", []), conformers=c.get("conformers", []),
+                    energy_h=c.get("energy_h"), workflow=c.get("workflow", "linked"),
+                    rmsd_vs_dft=c.get("rmsd_vs_dft"))
+        else:
+            services.add_completed_calc(
+                row["inchikey"], mol.get("engine", "gaussian"),
+                descriptors=mol.get("descriptors", []), conformers=mol.get("conformers", []),
+                energy_h=mol.get("energy_h"), workflow=mol.get("workflow", "linked"))
         loaded += 1
     return loaded
 

@@ -110,6 +110,39 @@ def test_seed_services_from_bundle():
     assert any(r["name"] == "homo_energy" for r in rows)
 
 
+def test_seed_multiengine_bundle_exposes_per_engine_calcs_and_rmsd():
+    """A molecule with a `calcs` list becomes one calculation per engine, and the
+    xtb/mlip calcs surface their geometry RMSD vs DFT (the multi-engine demo)."""
+    from autoqchem_plus.api.services import Services
+    from autoqchem_plus.persistence.bundle import seed_services_from_data
+
+    services = Services(known_engines=("gaussian", "xtb", "mlip"))
+    data = {"molecules": [{
+        "canonical_smiles": "CCN", "tags": ["amines"], "calcs": [
+            {"engine": "gaussian", "energy_h": -135.1, "workflow": "linked",
+             "descriptors": [{"name": "homo_energy", "scope": "global", "atom_index": None,
+                              "atom_label": None, "value": -6.2, "units": "eV"}],
+             "conformers": [{"energy_h": -135.1, "xyz": "2\n\nC 0 0 0\nN 0 0 1.47\n"}]},
+            {"engine": "xtb", "energy_h": -11.4, "workflow": "opt", "rmsd_vs_dft": 0.051,
+             "descriptors": [], "conformers": [{"energy_h": -11.4, "xyz": "2\n\nC 0 0 0\nN 0 0 1.48\n"}]},
+            {"engine": "mlip", "energy_h": -135.2, "workflow": "opt", "rmsd_vs_dft": 0.005,
+             "descriptors": [], "conformers": [{"energy_h": -135.2, "xyz": "2\n\nC 0 0 0\nN 0 0 1.47\n"}]},
+        ]}]}
+    assert seed_services_from_data(services, data) == 1
+
+    mols = services.browse_molecules(tag="amines")
+    assert len(mols) == 1 and mols[0]["n_calcs"] == 3
+    # representative calc prefers the one with descriptors (Gaussian)
+    assert any(r["name"] == "homo_energy" for r in services.get_descriptors(mols[0]["calc_id"]))
+
+    calcs = {c["engine"]: c for c in services.list_calculations()
+             if c["inchikey"] == mols[0]["inchikey"]}
+    assert set(calcs) == {"gaussian", "xtb", "mlip"}
+    assert calcs["gaussian"]["rmsd_vs_dft"] is None
+    assert calcs["xtb"]["rmsd_vs_dft"] == 0.051
+    assert calcs["mlip"]["rmsd_vs_dft"] == 0.005
+
+
 def test_services_persist_and_hydrate_round_trip(tmp_path):
     from autoqchem_plus.api.services import Services
     from autoqchem_plus.persistence.store import SqlStore

@@ -145,15 +145,19 @@ class Services:
 
     def add_completed_calc(self, inchikey: str, engine: str, *, descriptors: list,
                            conformers: list, energy_h: Optional[float] = None,
-                           workflow: str = "single_point") -> str:
+                           workflow: str = "single_point",
+                           rmsd_vs_dft: Optional[float] = None) -> str:
         """Register a finished calculation (from a bundle / seed) in memory **and**
-        the durable store, so it survives restarts."""
+        the durable store, so it survives restarts. ``rmsd_vs_dft`` (Å), when given,
+        is the cross-engine geometry agreement vs the DFT reference (benchmark)."""
         from ..execute import JobRecord, JobSpec, JobStatus
 
         self._counter += 1
         cid = f"calc-{self._counter}"
-        spec = JobSpec(name=cid, command=[engine],
-                       metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow})
+        meta = {"inchikey": inchikey, "engine": engine, "workflow": workflow}
+        if rmsd_vs_dft is not None:
+            meta["rmsd_vs_dft"] = rmsd_vs_dft
+        spec = JobSpec(name=cid, command=[engine], metadata=meta)
         self._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
         self._descriptors[cid] = descriptors
         self._energy[cid] = energy_h
@@ -496,6 +500,7 @@ class Services:
                 "status": rec.status.value,
                 "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
                 "energy_h": self._energy.get(cid), "remote_job_id": rec.remote_job_id,
+                "rmsd_vs_dft": m.get("rmsd_vs_dft"),
             })
         return list(reversed(rows))
 

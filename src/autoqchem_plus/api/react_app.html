@@ -132,6 +132,16 @@
   .mono{font-family:var(--mono);font-size:12.5px}.mut{color:var(--mut)}.energy{color:var(--acc-l);font-family:var(--mono)}
   .eng{font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;background:var(--surface2);color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
   .clk{cursor:pointer}.clk:hover td{background:var(--hover)}
+  /* multi-engine comparison strip */
+  .engines{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:2px 0 18px}
+  .echip{width:auto;margin:0;display:flex;align-items:center;gap:9px;padding:7px 12px;border:1px solid var(--line);border-radius:9px;
+    background:var(--surface);cursor:pointer;transition:border-color .12s,box-shadow .12s}
+  .echip:hover{border-color:var(--acc)}
+  .echip.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset;background:var(--surface2)}
+  .echip .e-en{color:var(--acc-l);font-size:12px}
+  .echip .e-rmsd{font-size:11px;color:var(--mut);font-family:var(--mono)}
+  .echip .e-rmsd.ref{color:var(--acc)}
+  .e-note{font-size:11.5px;color:var(--mut);flex:1 1 200px;min-width:180px}
   /* batch calculations controls */
   .card-h .calc-search{margin-left:auto;width:210px;padding:8px 11px;font-size:13px}
   .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -423,9 +433,14 @@ function App(){
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
       pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
   const openDetail=async id=>{setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
+    const meta=calcs.find(x=>x.id===id)||{};
     const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
-    setDetail({id,desc:d,confs:c.conformers});};
+    setDetail({id,inchikey:meta.inchikey,desc:d,confs:c.conformers,viewCalc:id,viewEngine:meta.engine});};
+  // switch the 3D viewer to another engine's optimized geometry (keeps DFT descriptors)
+  const showEngine=async c=>{setConfIx(0);
+    const r=await api(`/calculations/${c.id}/conformers`).catch(()=>({conformers:[]}));
+    setDetail(d=>({...d,confs:r.conformers,viewCalc:c.id,viewEngine:c.engine}));};
   const runMeasure=async()=>{if(!detail)return;
     const atoms=measAtoms.split(/[ ,]+/).map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
     if(!atoms.length)return alert('Enter atom indices (from the Atomic table), e.g. 0, 1');
@@ -515,16 +530,29 @@ function App(){
       :html`<div className="empty">No calculations yet — add a molecule and submit one.</div>`}
   </section>`;
 
-  const detailCard=detail&&html`<section className="card">
+  const ENG_ORDER={gaussian:0,orca:1,xtb:2,mlip:3,crest:4};
+  const detailCard=detail&&(()=>{
+   const molCalcs=(detail.inchikey?calcs.filter(c=>c.inchikey===detail.inchikey):[])
+     .slice().sort((a,b)=>(ENG_ORDER[a.engine]??9)-(ENG_ORDER[b.engine]??9));
+   return html`<section className="card">
     <div className="card-h"><h2>Structure & descriptors</h2><span className="ct">${detail.id}</span>
       <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ download CSV</a></div>
+    ${molCalcs.length>1&&html`<div className="engines">
+      ${molCalcs.map(c=>html`<button key=${c.id} style=${{width:'auto'}} className=${'echip'+(detail.viewCalc===c.id?' on':'')} onClick=${()=>showEngine(c)}>
+        <span className="eng">${c.engine}</span>
+        <span className="mono e-en">${c.energy_h!=null?c.energy_h.toFixed(4)+' Eh':'—'}</span>
+        ${c.rmsd_vs_dft!=null?html`<span className="e-rmsd">RMSD ${c.rmsd_vs_dft.toFixed(3)} Å</span>`
+          :c.engine==='gaussian'?html`<span className="e-rmsd ref">DFT reference</span>`:''}
+      </button>`)}
+      <span className="e-note">energies are per-method scales; RMSD is geometry agreement vs DFT · click to view a geometry</span>
+    </div>`}
     <div style=${{display:'flex',gap:'26px',flexWrap:'wrap',alignItems:'flex-start'}}>
       <div style=${{flex:'0 0 auto',width:'420px'}}>
         <${MolstarView} conformers=${detail.confs} index=${confIx}/>
         ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
            style=${{width:'100%',marginTop:'12px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
         <div className="mut mono" style=${{textAlign:'center',marginTop:'6px'}}>
-          ${detail.confs.length?`${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
+          ${detail.confs.length?`${detail.viewEngine?detail.viewEngine+' · ':''}${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
       </div>
       <div style=${{flex:1,minWidth:'340px'}}>
         ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'22px'}}>
@@ -553,7 +581,7 @@ function App(){
           :(m.sterimol_L??m.buried_sterimol_L)!=null?html`<span className="energy">L ${(m.sterimol_L??m.buried_sterimol_L).toFixed(2)} · B1 ${(m.sterimol_B1??m.buried_sterimol_B1).toFixed(2)} · B5 ${(m.sterimol_B5??m.buried_sterimol_B5).toFixed(2)} Å</span>`
           :'—'}</div>`)}</div>`:''}
     </div>
-  </section>`;
+  </section>`;})();
 
   const metricCard=(label,val,suffix,foot)=>html`<div className="card stat">
     <div className="s-label">${label}</div>
