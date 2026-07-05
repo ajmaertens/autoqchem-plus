@@ -160,10 +160,10 @@ def _sp_engine(kind):
 
 
 def stage_sp_on_mlip(mols, limit, work, kind):
-    """One SP per MLIP-optimized conformer, then Boltzmann-average the descriptors
-    over the ensemble (weighted by the SP energies) -- the auto-qchem workflow with
-    the MLIP providing the geometry ensemble."""
-    from autoqchem_plus.featurize.aggregate import boltzmann_aggregate_descriptors
+    """One SP per MLIP-optimized conformer, then aggregate the descriptors over the
+    ensemble into min/max/Boltzmann/lowest-energy variants (weighted by the SP
+    energies) -- the auto-qchem workflow with the MLIP providing the geometry set."""
+    from autoqchem_plus.featurize.aggregate import aggregate_descriptors_multi
 
     geoms = _load(GEOM_CACHE, {})
     results = _load(RESULTS, {})
@@ -208,11 +208,12 @@ def stage_sp_on_mlip(mols, limit, work, kind):
         if not conformers:
             _checkpoint(f"{smi}|{kind}", {"engine": ename, "workflow": kind, "status": "failed"})
             continue
-        # Boltzmann-average descriptors over the ensemble; sort conformers by energy
+        # aggregate descriptors over the ensemble (min/max/Boltzmann/lowest-E);
+        # sort conformers by energy
         order = sorted(range(len(conformers)), key=lambda k: energies[k])
         conformers = [conformers[k] for k in order]
-        descs = boltzmann_aggregate_descriptors([per_conf_rows[k] for k in order],
-                                                [energies[k] for k in order])
+        descs = aggregate_descriptors_multi([per_conf_rows[k] for k in order],
+                                            [energies[k] for k in order])
         _checkpoint(f"{smi}|{kind}", {
             "engine": ename, "workflow": kind, "status": "done",
             "level_of_theory": LEVELS[kind], "conformer_source": "rdkit",
@@ -222,16 +223,24 @@ def stage_sp_on_mlip(mols, limit, work, kind):
     print(f"{kind}: done ({sum(1 for s in by_mol if _load(RESULTS,{}).get(f'{s}|{kind}',{}).get('status')=='done')} ok)")
 
 
-# --- orca_crest: CREST conformers -> full ORCA DFT ------------------------------
-def stage_orca_crest(mols, limit, work):
+# --- orca_crest: CREST conformers -> full ORCA DFT on EACH -----------------------
+HART_PER_KCAL = 627.5094740631
+
+def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
+    """CREST conformer search, then full chained ORCA DFT on **every** Boltzmann-
+    relevant conformer (within ``window_kcal`` of the lowest, capped at ``max_conf``),
+    and aggregate the descriptors min/max/Boltzmann/lowest-E. Running every conformer
+    is what makes the descriptors conformationally dependent; the window+cap bound the
+    (freq-heavy) DFT cost to the conformers with non-negligible Boltzmann weight."""
     from autoqchem_plus.engines.crest import CRESTEngine
     from autoqchem_plus.engines.inputs import parse_xyz_conformers, smiles_to_xyz
     from autoqchem_plus.engines.orca import ORCAEngine
+    from autoqchem_plus.featurize.aggregate import aggregate_descriptors_multi
 
     results = _load(RESULTS, {})
     todo = [m for m in mols[:limit]
             if results.get(f"{m['canonical_smiles']}|orca_crest", {}).get("status") != "done"]
-    print(f"orca_crest: {len(todo)} molecules")
+    print(f"orca_crest: {len(todo)} molecules (<= {max_conf} conf/mol within {window_kcal} kcal/mol)")
     if not todo:
         return
 
@@ -244,42 +253,72 @@ def stage_orca_crest(mols, limit, work):
         os.makedirs(wd, exist_ok=True)
         xyz = os.path.join(wd, "seed.xyz")
         smiles_to_xyz(smi, xyz, "seed")
-        ctasks.append({"id": smi, "engine": crest, "xyz": xyz, "wd": wd,
-                       "opts": {"pe_shared": 4}})
+        ctasks.append({"id": smi, "engine": crest, "xyz": xyz, "wd": wd, "opts": {"pe_shared": 4}})
     print("  [crest] conformer search...")
     cout = run_batch(ctasks, _sge(walltime="08:00:00", mem="4G"))
 
-    # step 2: full ORCA DFT (opt+freq+sp+tddft+nmr) on the lowest CREST conformer
+    # step 2: full ORCA DFT on each selected conformer (one job per conformer)
     orca = ORCAEngine(binary=ORCA_BIN, properties=True)
-    otasks = []
+    otasks, by_mol = [], {}
     for smi, (eo, res, t) in cout.items():
         confs = parse_xyz_conformers(eo.ensemble_path) if eo.ensemble_path else []
         if not confs:
             _checkpoint(f"{smi}|orca_crest", {"engine": "orca", "workflow": "orca_crest",
                         "status": "failed", "detail": "no CREST conformers"})
             continue
-        wd = os.path.join(os.path.dirname(t["wd"]), "orca_" + os.path.basename(t["wd"]))
-        os.makedirs(wd, exist_ok=True)
-        xyz = os.path.join(wd, "lowest.xyz")
-        open(xyz, "w").write(confs[0]["xyz"] if isinstance(confs[0], dict) else confs[0])
-        otasks.append({"id": smi, "engine": orca, "xyz": xyz, "wd": wd, "opts": {}})
+        confs.sort(key=lambda c: c.get("energy_h") if c.get("energy_h") is not None else 0.0)
+        emin = confs[0].get("energy_h")
+        sel = []
+        for c in confs:
+            e = c.get("energy_h")
+            if emin is not None and e is not None and (e - emin) * HART_PER_KCAL > window_kcal:
+                break                                     # sorted -> the rest are higher
+            sel.append(c)
+            if len(sel) >= max_conf:
+                break
+        by_mol[smi] = []
+        base = os.path.join(os.path.dirname(t["wd"]), "orca_" + os.path.basename(t["wd"]))
+        for j, c in enumerate(sel):
+            wd = os.path.join(base, f"c{j}")
+            os.makedirs(wd, exist_ok=True)
+            xyz = os.path.join(wd, "conf.xyz")
+            open(xyz, "w").write(c["xyz"] if isinstance(c, dict) else c)
+            tid = f"{smi}##{j}"
+            otasks.append({"id": tid, "engine": orca, "xyz": xyz, "wd": wd, "opts": {}})
+            by_mol[smi].append(tid)
     # full chained DFT (opt+freq at def2-SVP, SP/TD-DFT at def2-TZVPP) + separate
     # GIAO NMR -> memory/time-heavy, esp. freq + halogens; give it room
-    print(f"  [orca] full DFT on {len(otasks)} lowest conformers...")
+    print(f"  [orca] full DFT on {len(otasks)} conformers across {len(by_mol)} molecules...")
     oout = run_batch(otasks, _sge(walltime="24:00:00", mem="16G"))
-    for smi, (eo, res, t) in oout.items():
-        descs = _descriptors(orca, res.output_dir) if res.status.value == "done" else []
-        geom = ""
-        gp = os.path.join(res.output_dir or t["wd"], "job.xyz")
-        if os.path.isfile(gp):
-            geom = open(gp).read()
+
+    # step 3: aggregate per molecule (min/max/Boltzmann/lowest-E over the conformers)
+    for smi, tids in by_mol.items():
+        per_conf_rows, energies, conformers = [], [], []
+        for tid in tids:
+            if tid not in oout:
+                continue
+            eo, res, t = oout[tid]
+            if res.status.value != "done" or eo.energy_h is None:
+                continue
+            gp = os.path.join(res.output_dir or t["wd"], "job.xyz")
+            geom = open(gp).read() if os.path.isfile(gp) else open(t["xyz"]).read()
+            per_conf_rows.append(_descriptors(orca, res.output_dir))
+            energies.append(eo.energy_h)
+            conformers.append({"energy_h": eo.energy_h, "xyz": geom})
+        if not conformers:
+            _checkpoint(f"{smi}|orca_crest", {"engine": "orca", "workflow": "orca_crest",
+                        "status": "failed"})
+            continue
+        order = sorted(range(len(conformers)), key=lambda k: energies[k])
+        conformers = [conformers[k] for k in order]
+        descs = aggregate_descriptors_multi([per_conf_rows[k] for k in order],
+                                            [energies[k] for k in order])
         _checkpoint(f"{smi}|orca_crest", {
-            "engine": "orca", "workflow": "orca_crest", "status": res.status.value,
+            "engine": "orca", "workflow": "orca_crest", "status": "done",
             "level_of_theory": LEVELS["orca_crest"], "conformer_source": "crest",
-            "energy_h": eo.energy_h, "descriptors": descs,
-            "conformers": [{"energy_h": eo.energy_h, "xyz": geom or open(t["xyz"]).read()}],
-        })
-    print(f"orca_crest: done ({sum(1 for _,(_,r,_) in oout.items() if r.status.value=='done')} ok)")
+            "n_conformers": len(conformers), "energy_h": conformers[0]["energy_h"],
+            "descriptors": descs, "conformers": conformers})
+    print(f"orca_crest: done ({sum(1 for s in by_mol if _load(RESULTS,{}).get(f'{s}|orca_crest',{}).get('status')=='done')} ok)")
 
 
 def main():
@@ -288,6 +327,9 @@ def main():
                     choices=["geom", "xtb_mlip", "dft_mlip", "orca_crest"])
     ap.add_argument("--limit", type=int, default=100)
     ap.add_argument("--n-conf", type=int, default=5)
+    ap.add_argument("--max-conf", type=int, default=10, help="orca_crest: max DFT conformers/mol")
+    ap.add_argument("--window-kcal", type=float, default=3.0,
+                    help="orca_crest: keep CREST conformers within this of the lowest")
     ap.add_argument("--work", default=None)
     args = ap.parse_args()
 
@@ -301,7 +343,8 @@ def main():
     elif args.stage in ("xtb_mlip", "dft_mlip"):
         stage_sp_on_mlip(mols, args.limit, work, args.stage)
     elif args.stage == "orca_crest":
-        stage_orca_crest(mols, args.limit, work)
+        stage_orca_crest(mols, args.limit, work, max_conf=args.max_conf,
+                         window_kcal=args.window_kcal)
     return 0
 
 
