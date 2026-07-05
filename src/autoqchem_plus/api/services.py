@@ -147,11 +147,14 @@ class Services:
                            conformers: list, energy_h: Optional[float] = None,
                            workflow: str = "single_point",
                            rmsd_vs_dft: Optional[float] = None,
-                           level_of_theory: Optional[str] = None) -> str:
+                           level_of_theory: Optional[str] = None,
+                           conformer_source: Optional[str] = None,
+                           mlip_model: Optional[str] = None) -> str:
         """Register a finished calculation (from a bundle / seed) in memory **and**
         the durable store, so it survives restarts. ``rmsd_vs_dft`` (Å), when given,
         is the cross-engine geometry agreement vs the DFT reference (benchmark);
-        ``level_of_theory`` is the DFT method/basis string for the detail view."""
+        ``level_of_theory`` is the DFT method/basis string; ``conformer_source``
+        (rdkit|crest) and ``mlip_model`` describe the method for the detail view."""
         from ..execute import JobRecord, JobSpec, JobStatus
 
         self._counter += 1
@@ -161,6 +164,10 @@ class Services:
             meta["rmsd_vs_dft"] = rmsd_vs_dft
         if level_of_theory:
             meta["level_of_theory"] = level_of_theory
+        if conformer_source:
+            meta["conformer_source"] = conformer_source
+        if mlip_model:
+            meta["mlip_model"] = mlip_model
         spec = JobSpec(name=cid, command=[engine], metadata=meta)
         self._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
         self._descriptors[cid] = descriptors
@@ -517,6 +524,8 @@ class Services:
                 "energy_h": self._energy.get(cid), "remote_job_id": rec.remote_job_id,
                 "rmsd_vs_dft": m.get("rmsd_vs_dft"),
                 "level_of_theory": m.get("level_of_theory"),
+                "conformer_source": m.get("conformer_source"),
+                "mlip_model": m.get("mlip_model") or (m.get("options") or {}).get("mlip_model"),
             })
         return list(reversed(rows))
 

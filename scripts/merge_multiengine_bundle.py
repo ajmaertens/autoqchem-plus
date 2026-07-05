@@ -25,6 +25,7 @@ def main() -> int:
     bundle = json.load(open(BUNDLE))
     report = json.load(open(REPORT))
     by_smiles = {r["smiles"]: r for r in report["results"]}
+    mlip_model = report.get("mlip_model", "esen-sm")
 
     out = []
     added = {"xtb": 0, "mlip": 0}
@@ -45,19 +46,24 @@ def main() -> int:
             "conformers": g.get("conformers", []),
             "workflow": g.get("workflow", "linked"),
             "level_of_theory": DFT_LEVEL,
+            "conformer_source": "rdkit",     # geometries seeded from RDKit (ETKDG)
         }]
         rep = by_smiles.get(smiles, {})
         for eng in ("xtb", "mlip"):
             r = (rep.get("engines") or {}).get(eng) or {}
             if r.get("status") == "done" and r.get("opt_xyz"):
-                calcs.append({
+                calc = {
                     "engine": eng,
                     "energy_h": r.get("energy_h"),
                     "descriptors": [],
                     "conformers": [{"energy_h": r.get("energy_h"), "xyz": r["opt_xyz"]}],
                     "workflow": ENGINE_META[eng]["workflow"],
                     "rmsd_vs_dft": r.get("rmsd_vs_dft"),
-                })
+                    "conformer_source": "rdkit",
+                }
+                if eng == "mlip":
+                    calc["mlip_model"] = mlip_model
+                calcs.append(calc)
                 added[eng] += 1
         out.append({"canonical_smiles": smiles, "tags": mol.get("tags", []), "calcs": calcs})
 
