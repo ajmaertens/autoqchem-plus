@@ -427,7 +427,7 @@ function App(){
   const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
   const [campaigns,setCampaigns]=useState([]); const [campName,setCampName]=useState(''); const [campCsv,setCampCsv]=useState('');
   const [campEngine,setCampEngine]=useState('mlip'); const [campBusy,setCampBusy]=useState(false); const [campOpen,setCampOpen]=useState(null);
-  const [campLive,setCampLive]=useState(null);
+  const [campLive,setCampLive]=useState(null); const [monQ,setMonQ]=useState(''); const [monFilter,setMonFilter]=useState('all');
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
     refreshMols(); loadTags(); browse(); loadCols();
@@ -719,6 +719,28 @@ function App(){
             <span className="lot-k">molecules</span>
             ${Object.entries(wf).sort().map(([w,s])=>html`<span key=${w} className="mono" style=${{marginRight:'14px'}}>${w} <b style=${{color:'var(--acc-l)'}}>${s.done}</b>/100</span>`)}</div>`:''}
           <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>Standalone Hoffman2 campaign · updated ${L.updated_at?new Date(L.updated_at).toLocaleTimeString():'—'}</div>
+        </section>`;})()}
+      ${campLive&&campLive.live&&campLive.live.detail&&campLive.live.detail.length&&(()=>{
+        const rows=campLive.live.detail;
+        const cnt=rows.reduce((a,r)=>{a[r.status]=(a[r.status]||0)+1;return a;},{});
+        const q=monQ.trim().toLowerCase();
+        const shown=rows.filter(r=>(monFilter==='all'||r.status===monFilter)&&(!q||r.smiles.toLowerCase().includes(q)))
+          .sort((a,b)=>({running:0,queued:1,failed:2,done:3}[a.status]??4)-({running:0,queued:1,failed:2,done:3}[b.status]??4));
+        return html`<section className="card">
+          <div className="card-h"><h2>Pipeline monitor</h2><span className="ct">${rows.length} molecules</span>
+            <input className="calc-search" placeholder="filter SMILES…" value=${monQ} onInput=${e=>setMonQ(e.target.value)}/></div>
+          <div className="cstats" style=${{marginTop:0}}>
+            ${['running','queued','done','failed'].filter(s=>cnt[s]).map(s=>html`<button key=${s}
+              className=${'fchip'+(monFilter===s?' on':'')} onClick=${()=>setMonFilter(monFilter===s?'all':s)}>${s} <b>${cnt[s]}</b></button>`)}
+            ${monFilter!=='all'?html`<button className="fchip" onClick=${()=>setMonFilter('all')}>show all</button>`:''}</div>
+          <div className="calc-scroll" style=${{maxHeight:'420px'}}><table><thead><tr>
+            <th>Molecule (SMILES)</th><th>Phase</th><th>Status</th><th>Conformers</th></tr></thead>
+            <tbody>${shown.slice(0,200).map((r,i)=>html`<tr key=${i}>
+              <td className="mono">${r.smiles}</td>
+              <td><span className="eng" style=${r.phase==='DFT'?{background:'var(--acc-soft)',color:'var(--acc-l)'}:{}}>${r.phase}</span></td>
+              <td>${badge(r.status)}</td>
+              <td className="mut mono">${r.detail||''}</td></tr>`)}</tbody></table>
+            ${shown.length>200?html`<div className="mut" style=${{padding:'8px',fontSize:'12px'}}>…and ${shown.length-200} more (refine the filter)</div>`:''}</div>
         </section>`;})()}
       <section className="card">
         <div className="card-h"><h2>New featurization campaign</h2></div>

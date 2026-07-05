@@ -54,17 +54,19 @@ def _checkpoint(key, value):
     _save(RESULTS, r)
 
 
-def _write_live(label, done, running, queued, cores):
+def _write_live(label, done, running, queued, cores, detail=None):
     """Publish a live cluster-activity snapshot the demo app can poll (bridge so a
-    long standalone campaign shows up in the web UI). No-op unless AQP_CAMPAIGN_LIVE
-    names a file."""
+    long standalone campaign shows up in the web UI). ``detail`` is an optional
+    per-molecule row list (capped) for the monitor table. No-op unless
+    AQP_CAMPAIGN_LIVE names a file."""
     path = os.environ.get("AQP_CAMPAIGN_LIVE")
     if not path:
         return
     import datetime
     try:
         _save(path, {"stage": label, "done": done, "running": running, "queued": queued,
-                     "cores": cores, "updated_at": datetime.datetime.utcnow().isoformat() + "Z"})
+                     "cores": cores, "detail": (detail or [])[:500],
+                     "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
     except Exception:
         pass
 
@@ -137,7 +139,7 @@ def _descriptors(engine, out_dir):
 
 
 def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None, on_complete=None,
-              label="batch"):
+              label="batch", detail_fn=None):
     """Continuous rolling-window submitter with **parallel submit + fetch** and
     optional **pipelining**.
 
@@ -216,7 +218,14 @@ def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None, on_co
                 t, c = inflight.pop(h)
                 committed -= c                             # cluster cores freed on completion
                 fetching.add(pool.submit(_do_fetch, h, t))
-            _write_live(label, len(results), len(inflight), len(pending) + len(submitting), committed)
+            detail = None
+            if detail_fn:
+                try:
+                    detail = detail_fn([t for t, _ in inflight.values()], list(pending), results)
+                except Exception:
+                    detail = None
+            _write_live(label, len(results), len(inflight), len(pending) + len(submitting),
+                        committed, detail)
         # reap finished fetches -> results (+ enqueue any dependents they spawn)
         for fut in [f for f in fetching if f.done()]:
             fetching.discard(fut)
@@ -393,8 +402,32 @@ def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
             by_mol[smi].append(tid)
         return dfts
 
+    smiles_list = [m["canonical_smiles"] for m in todo]
+
+    def detail_fn(inflight_tasks, pending_tasks, results):
+        """Per-molecule pipeline status for the live monitor table."""
+        pend = {t["id"] for t in pending_tasks}
+        run = {t["id"] for t in inflight_tasks}
+        rows = []
+        for smi in smiles_list:
+            cid = f"crest:{smi}"
+            if cid in pend:
+                rows.append({"smiles": smi, "phase": "CREST", "status": "queued", "detail": ""})
+            elif cid in run:
+                rows.append({"smiles": smi, "phase": "CREST", "status": "running", "detail": "searching"})
+            elif smi in by_mol:                            # CREST done -> DFT on its conformers
+                tids = by_mol[smi]
+                d = sum(1 for t in tids if t in results and results[t][1].status.value == "done")
+                bad = sum(1 for t in tids if t in results and results[t][1].status.value != "done")
+                n = len(tids)
+                st = ("running" if d + bad < n else ("done" if not bad else "failed"))
+                rows.append({"smiles": smi, "phase": "DFT", "status": st, "detail": f"{d}/{n} conf"})
+            elif cid in results:                           # CREST landed but no usable conformers
+                rows.append({"smiles": smi, "phase": "CREST", "status": "failed", "detail": "no conformers"})
+        return rows
+
     print(f"  pipelined CREST -> full DFT ({len(ctasks)} molecules)...")
-    allout = run_batch(ctasks, executor, on_complete=on_complete,
+    allout = run_batch(ctasks, executor, on_complete=on_complete, detail_fn=detail_fn,
                        label="orca_crest · CREST→DFT (wB97-XD/def2-TZVPP/SMD)")
 
     # aggregate per molecule (min/max/Boltzmann/lowest-E over the DFT conformers)
