@@ -54,6 +54,7 @@ class CalculationOut(BaseModel):
     failure_kind: Optional[str] = None
     energy_h: Optional[float] = None
     remote_job_id: Optional[str] = None
+    rmsd_vs_dft: Optional[float] = None   # geometry agreement vs DFT (Å), if benchmarked
 
 
 class Credentials(BaseModel):
