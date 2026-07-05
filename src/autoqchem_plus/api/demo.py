@@ -127,13 +127,24 @@ def build_offline_services() -> Services:
     _register_toy_model(services)
     # persist by default: seed only once (an empty store); restarts hydrate instead
     if services.store is None or services.store.is_empty():
-        bundle = os.environ.get("AQP_DEMO_DATASET")
-        if bundle and os.path.isfile(bundle):    # precomputed standing dataset (rich descriptors)
+        bundle = _default_dataset()
+        if bundle:                                # precomputed standing dataset (rich descriptors)
             from ..persistence.bundle import seed_services_from_bundle
             seed_services_from_bundle(services, bundle)
         elif int(os.environ.get("AQP_DEMO_SEED", "20")):
             _seed_dataset(services, int(os.environ.get("AQP_DEMO_SEED", "20")))
     return services
+
+
+def _default_dataset():
+    """Standing dataset to seed: AQP_DEMO_DATASET if set, else the bundled 100
+    carboxylic acids (the flagship multi-workflow set) so the Docker/HF demo shows
+    it out of the box. None -> fall back to the lightweight RDKit seed."""
+    ds = os.environ.get("AQP_DEMO_DATASET")
+    if ds:
+        return ds if os.path.isfile(ds) else None
+    acids = os.path.join(os.path.dirname(__file__), "samples", "carboxylic_acids.json")
+    return acids if os.path.isfile(acids) else None
 
 
 def _default_store():
@@ -150,7 +161,7 @@ def _default_store():
     if url == "":
         return None
     if not url:
-        ds = os.environ.get("AQP_DEMO_DATASET")
+        ds = _default_dataset()
         name = f"aqp_{os.path.splitext(os.path.basename(ds))[0]}.db" if ds else "aqp_demo.db"
         data_dir = os.environ.get("AQP_DATA_DIR")
         if data_dir:
