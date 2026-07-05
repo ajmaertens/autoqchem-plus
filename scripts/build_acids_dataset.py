@@ -190,7 +190,9 @@ def stage_sp_on_mlip(mols, limit, work, kind):
     print(f"{kind}: {len(tasks)} SPs across {len(by_mol)} molecules")
     if not tasks:
         return
-    out = run_batch(tasks, _sge())
+    # DFT SP (def2-TZVPP + GIAO NMR, esp. on halogens) needs more memory/walltime
+    executor = _sge(walltime="12:00:00", mem="16G") if kind == "dft_mlip" else _sge()
+    out = run_batch(tasks, executor)
 
     for smi, tids in by_mol.items():
         per_conf_rows, energies, conformers = [], [], []
