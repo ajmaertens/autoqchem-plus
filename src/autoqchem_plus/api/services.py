@@ -146,10 +146,12 @@ class Services:
     def add_completed_calc(self, inchikey: str, engine: str, *, descriptors: list,
                            conformers: list, energy_h: Optional[float] = None,
                            workflow: str = "single_point",
-                           rmsd_vs_dft: Optional[float] = None) -> str:
+                           rmsd_vs_dft: Optional[float] = None,
+                           level_of_theory: Optional[str] = None) -> str:
         """Register a finished calculation (from a bundle / seed) in memory **and**
         the durable store, so it survives restarts. ``rmsd_vs_dft`` (Å), when given,
-        is the cross-engine geometry agreement vs the DFT reference (benchmark)."""
+        is the cross-engine geometry agreement vs the DFT reference (benchmark);
+        ``level_of_theory`` is the DFT method/basis string for the detail view."""
         from ..execute import JobRecord, JobSpec, JobStatus
 
         self._counter += 1
@@ -157,6 +159,8 @@ class Services:
         meta = {"inchikey": inchikey, "engine": engine, "workflow": workflow}
         if rmsd_vs_dft is not None:
             meta["rmsd_vs_dft"] = rmsd_vs_dft
+        if level_of_theory:
+            meta["level_of_theory"] = level_of_theory
         spec = JobSpec(name=cid, command=[engine], metadata=meta)
         self._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
         self._descriptors[cid] = descriptors
@@ -328,6 +332,17 @@ class Services:
             if opts.get("solvent"): bkw["solvent"] = opts["solvent"]
             if opts.get("solvation_model"): bkw["solvation"] = opts["solvation_model"]
             if opts.get("mlip_model"): bkw["model"] = opts["mlip_model"]
+            # record the DFT level of theory (functional/basis[/solvation]//opt) so
+            # the detail view can show what the descriptors were computed at
+            if getattr(engine_obj, "kind", None) == "dft":
+                from ..engines import level_of_theory as _lot
+                opt_basis = bkw.get("basis") or getattr(engine_obj, "opt_basis", None) \
+                    or getattr(engine_obj, "basis", None)
+                lot = _lot(bkw.get("method") or getattr(engine_obj, "method", ""),
+                           opt_basis or "", sp_basis=getattr(engine_obj, "sp_basis", None),
+                           solvent=bkw.get("solvent"), solvation=bkw.get("solvation"),
+                           linked=getattr(engine_obj, "linked", False))
+                record.spec.metadata["level_of_theory"] = lot
             smiles = self._molecules[inchikey]["canonical_smiles"]
             n_conf = max(1, int(opts.get("n_conformers", 1) or 1))
 
@@ -501,6 +516,7 @@ class Services:
                 "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
                 "energy_h": self._energy.get(cid), "remote_job_id": rec.remote_job_id,
                 "rmsd_vs_dft": m.get("rmsd_vs_dft"),
+                "level_of_theory": m.get("level_of_theory"),
             })
         return list(reversed(rows))
 

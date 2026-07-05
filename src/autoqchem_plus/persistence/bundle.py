@@ -42,7 +42,7 @@ def seed_services_from_data(services, data: dict) -> int:
                     row["inchikey"], c.get("engine", "gaussian"),
                     descriptors=c.get("descriptors", []), conformers=c.get("conformers", []),
                     energy_h=c.get("energy_h"), workflow=c.get("workflow", "linked"),
-                    rmsd_vs_dft=c.get("rmsd_vs_dft"))
+                    rmsd_vs_dft=c.get("rmsd_vs_dft"), level_of_theory=c.get("level_of_theory"))
         else:
             services.add_completed_calc(
                 row["inchikey"], mol.get("engine", "gaussian"),
