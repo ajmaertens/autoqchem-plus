@@ -1,0 +1,704 @@
+{
+ "molecules": [
+  {
+   "canonical_smiles": "O=CO",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCCCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCCCCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aliphatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(C)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "branched"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(C)(C)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "branched"
+   ]
+  },
+  {
+   "canonical_smiles": "CCC(C)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "branched"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(C)CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "branched"
+   ]
+  },
+  {
+   "canonical_smiles": "CCCCC(CC)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "branched"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(C)(C)CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "branched"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C1CC1",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C1CCC1",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C1CCCC1",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C1CCCCC1",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C1CCCCCC1",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "CC1CCC(C(=O)O)CC1",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "CC1CCCCC1C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "cyclic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CO",
+   "tags": [
+    "carboxylic_acids",
+    "hydroxy"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(O)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "hydroxy"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(O)CO",
+   "tags": [
+    "carboxylic_acids",
+    "hydroxy"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(=O)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "keto"
+   ]
+  },
+  {
+   "canonical_smiles": "CCC(=O)CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "keto"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(=O)CCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "keto"
+   ]
+  },
+  {
+   "canonical_smiles": "NCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "amino"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(N)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "amino"
+   ]
+  },
+  {
+   "canonical_smiles": "CSCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "thioether"
+   ]
+  },
+  {
+   "canonical_smiles": "COCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "ether"
+   ]
+  },
+  {
+   "canonical_smiles": "COCCOCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "ether"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCl",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(Cl)Cl",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(Cl)(Cl)Cl",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CBr",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CF",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(F)(F)F",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCCl",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(Br)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "halogen"
+   ]
+  },
+  {
+   "canonical_smiles": "C=CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "C=C(C)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "C/C=C/C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "C/C=C/C=C/C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "C#CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "C=CCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)/C=C/c1ccccc1",
+   "tags": [
+    "carboxylic_acids",
+    "unsaturated"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCCCC(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)/C=C\\C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)/C=C/C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccccc1C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "diacid"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccccc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "Cc1ccccc1C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "Cc1cccc(C(=O)O)c1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "Cc1ccc(C(=O)O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "COc1ccc(C(=O)O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "COc1cccc(C(=O)O)c1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc(O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1cccc(O)c1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccccc1O",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "Nc1ccc(C(=O)O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc([N+](=O)[O-])cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1cccc([N+](=O)[O-])c1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc(Cl)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc(Br)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc(F)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc(C(F)(F)F)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "N#Cc1ccc(C(=O)O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "aromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)Cc1ccccc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCc1ccccc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(C(=O)O)c1ccccc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(O)c1ccccc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)Cc1ccc(O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)Cc1ccc(Cl)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "arylalkyl"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccncc1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1cccnc1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccccn1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccco1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1cccs1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1cc[nH]c1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc[nH]1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1cn[nH]c1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc2ccccc2n1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)c1ccc2[nH]ccc2c1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "Cc1nc(C(=O)O)cs1",
+   "tags": [
+    "carboxylic_acids",
+    "heteroaromatic"
+   ]
+  },
+  {
+   "canonical_smiles": "CC(=O)Oc1ccccc1C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CCc1ccc(O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)/C=C/c1ccc(O)cc1",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)Cc1c[nH]c2ccccc12",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C1CCCN1",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)[C@@H]1CCCN1",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)CC(O)(CC(=O)O)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  },
+  {
+   "canonical_smiles": "O=C(O)C(O)C(O)C(=O)O",
+   "tags": [
+    "carboxylic_acids",
+    "bioactive"
+   ]
+  }
+ ]
+}
