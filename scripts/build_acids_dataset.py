@@ -121,8 +121,9 @@ def _descriptors(engine, out_dir):
         return []
 
 
-def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None):
-    """Continuous rolling-window submitter with **parallel submit + fetch**.
+def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None, on_complete=None):
+    """Continuous rolling-window submitter with **parallel submit + fetch** and
+    optional **pipelining**.
 
     Keeps the cluster filled up to a core budget and lets SGE queue the rest -- no
     chunk barrier. The slow, per-job SSH work (staging inputs on submit, SCP-ing
@@ -131,6 +132,11 @@ def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None):
     lever for thousand-molecule campaigns. Cluster state is still one ``qstat`` per
     poll (poll_many). Budget via ``AQP_MAX_CORES`` (default 400); I/O concurrency via
     ``AQP_IO_WORKERS`` (default 12).
+
+    ``on_complete(task, out, res) -> [new tasks]`` lets a finished job enqueue its
+    dependents immediately (e.g. a molecule's DFT jobs the moment its CREST search
+    lands), so dependent work starts as soon as it's ready instead of waiting for a
+    whole stage -- no CREST->DFT barrier, the cluster stays saturated with the mix.
 
     tasks: [{id, engine, xyz, wd, opts}]. Returns {id: (EngineOutput, JobResult, task)}."""
     from collections import deque
@@ -146,7 +152,6 @@ def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None):
     inflight = {}                    # handle -> (task, cores)
     committed = 0                    # cluster cores held by inflight + in-progress submits
     results = {}
-    n_total = len(tasks)
     pool = ThreadPoolExecutor(max_workers=io_workers)
     submitting = {}                  # future -> (task, cores)
     fetching = set()                 # futures returning (id, out, res, task)
@@ -195,15 +200,19 @@ def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None):
                 t, c = inflight.pop(h)
                 committed -= c                             # cluster cores freed on completion
                 fetching.add(pool.submit(_do_fetch, h, t))
-        # reap finished fetches -> results
+        # reap finished fetches -> results (+ enqueue any dependents they spawn)
         for fut in [f for f in fetching if f.done()]:
             fetching.discard(fut)
             try:
                 tid, out, res, t = fut.result()
                 results[tid] = (out, res, t)
-                if len(results) % 10 == 0 or len(results) == n_total:
-                    print(f"    {len(results)}/{n_total} done · {len(inflight)} running "
-                          f"(~{committed} cores) · {len(pending)} queued", flush=True)
+                if on_complete:
+                    followups = on_complete(t, out, res)
+                    if followups:
+                        pending.extend(followups)
+                if len(results) % 10 == 0:
+                    print(f"    {len(results)} done · {len(inflight)} running "
+                          f"(~{committed} cores) · {len(pending)+len(submitting)} queued", flush=True)
             except Exception as exc:
                 print(f"    ! fetch failed: {exc}", flush=True)
         time.sleep(0.5)
@@ -287,14 +296,35 @@ def stage_sp_on_mlip(mols, limit, work, kind):
 # --- orca_crest: CREST conformers -> full ORCA DFT on EACH -----------------------
 HART_PER_KCAL = 627.5094740631
 
+def _select_crest_conformers(ensemble_path, max_conf, window_kcal):
+    from autoqchem_plus.engines.inputs import parse_xyz_conformers
+    confs = parse_xyz_conformers(ensemble_path) if ensemble_path else []
+    confs.sort(key=lambda c: c.get("energy_h") if c.get("energy_h") is not None else 0.0)
+    if not confs:
+        return []
+    emin = confs[0].get("energy_h")
+    sel = []
+    for c in confs:
+        e = c.get("energy_h")
+        if emin is not None and e is not None and (e - emin) * HART_PER_KCAL > window_kcal:
+            break                                          # sorted -> the rest are higher
+        sel.append(c)
+        if len(sel) >= max_conf:
+            break
+    return sel
+
+
 def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
-    """CREST conformer search, then full chained ORCA DFT on **every** Boltzmann-
-    relevant conformer (within ``window_kcal`` of the lowest, capped at ``max_conf``),
-    and aggregate the descriptors min/max/Boltzmann/lowest-E. Running every conformer
-    is what makes the descriptors conformationally dependent; the window+cap bound the
-    (freq-heavy) DFT cost to the conformers with non-negligible Boltzmann weight."""
+    """CREST conformer search PIPELINED into full chained ORCA DFT on **every**
+    Boltzmann-relevant conformer (within ``window_kcal`` of the lowest, capped at
+    ``max_conf``), aggregated min/max/Boltzmann/lowest-E.
+
+    There is no CREST->DFT barrier: the moment a molecule's CREST search lands, its
+    DFT jobs are enqueued (via run_batch's on_complete hook) and start running while
+    other molecules are still searching -- so DFT capacity is never idle waiting on
+    CREST stragglers, and the cluster stays saturated with a CREST+DFT mix."""
     from autoqchem_plus.engines.crest import CRESTEngine
-    from autoqchem_plus.engines.inputs import parse_xyz_conformers, smiles_to_xyz
+    from autoqchem_plus.engines.inputs import smiles_to_xyz
     from autoqchem_plus.engines.orca import ORCAEngine
     from autoqchem_plus.featurize.aggregate import aggregate_descriptors_multi
 
@@ -305,8 +335,13 @@ def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
     if not todo:
         return
 
-    # step 1: CREST conformer search from an RDKit seed geometry
     crest = CRESTEngine(binary=CREST_BIN)
+    # ORCA carries its own 16G/24h in the JobSpec, so one executor serves both stages;
+    # CREST jobs fall back to the executor's lighter 4G/8h defaults.
+    orca = ORCAEngine(binary=ORCA_BIN, properties=True, slot_mem="16G", walltime="24:00:00")
+    executor = _sge(walltime="08:00:00", mem="4G")
+
+    by_mol = {}                                            # smi -> [dft task ids]
     ctasks = []
     for i, m in enumerate(todo):
         smi = m["canonical_smiles"]
@@ -314,51 +349,44 @@ def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
         os.makedirs(wd, exist_ok=True)
         xyz = os.path.join(wd, "seed.xyz")
         smiles_to_xyz(smi, xyz, "seed")
-        ctasks.append({"id": smi, "engine": crest, "xyz": xyz, "wd": wd, "opts": {"pe_shared": 4}})
-    print("  [crest] conformer search...")
-    cout = run_batch(ctasks, _sge(walltime="08:00:00", mem="4G"))
+        ctasks.append({"id": f"crest:{smi}", "kind": "crest", "engine": crest, "xyz": xyz,
+                       "wd": wd, "opts": {"pe_shared": 4}, "smi": smi})
 
-    # step 2: full ORCA DFT on each selected conformer (one job per conformer)
-    orca = ORCAEngine(binary=ORCA_BIN, properties=True)
-    otasks, by_mol = [], {}
-    for smi, (eo, res, t) in cout.items():
-        confs = parse_xyz_conformers(eo.ensemble_path) if eo.ensemble_path else []
-        if not confs:
+    def on_complete(task, out, res):
+        # DFT job finished -> nothing to spawn (aggregation runs after the pipeline)
+        if task.get("kind") != "crest":
+            return None
+        smi = task["smi"]
+        sel = _select_crest_conformers(out.ensemble_path, max_conf, window_kcal)
+        if not sel:
             _checkpoint(f"{smi}|orca_crest", {"engine": "orca", "workflow": "orca_crest",
                         "status": "failed", "detail": "no CREST conformers"})
-            continue
-        confs.sort(key=lambda c: c.get("energy_h") if c.get("energy_h") is not None else 0.0)
-        emin = confs[0].get("energy_h")
-        sel = []
-        for c in confs:
-            e = c.get("energy_h")
-            if emin is not None and e is not None and (e - emin) * HART_PER_KCAL > window_kcal:
-                break                                     # sorted -> the rest are higher
-            sel.append(c)
-            if len(sel) >= max_conf:
-                break
+            return None
+        base = os.path.join(os.path.dirname(task["wd"]), "orca_" + os.path.basename(task["wd"]))
         by_mol[smi] = []
-        base = os.path.join(os.path.dirname(t["wd"]), "orca_" + os.path.basename(t["wd"]))
+        dfts = []
         for j, c in enumerate(sel):
             wd = os.path.join(base, f"c{j}")
             os.makedirs(wd, exist_ok=True)
             xyz = os.path.join(wd, "conf.xyz")
             open(xyz, "w").write(c["xyz"] if isinstance(c, dict) else c)
             tid = f"{smi}##{j}"
-            otasks.append({"id": tid, "engine": orca, "xyz": xyz, "wd": wd, "opts": {}})
+            dfts.append({"id": tid, "kind": "dft", "engine": orca, "xyz": xyz, "wd": wd,
+                         "opts": {}, "smi": smi})
             by_mol[smi].append(tid)
-    # full chained DFT (opt+freq at def2-SVP, SP/TD-DFT at def2-TZVPP) + separate
-    # GIAO NMR -> memory/time-heavy, esp. freq + halogens; give it room
-    print(f"  [orca] full DFT on {len(otasks)} conformers across {len(by_mol)} molecules...")
-    oout = run_batch(otasks, _sge(walltime="24:00:00", mem="16G"))
+        return dfts
 
-    # step 3: aggregate per molecule (min/max/Boltzmann/lowest-E over the conformers)
+    print(f"  pipelined CREST -> full DFT ({len(ctasks)} molecules)...")
+    allout = run_batch(ctasks, executor, on_complete=on_complete)
+
+    # aggregate per molecule (min/max/Boltzmann/lowest-E over the DFT conformers)
+    n_ok = 0
     for smi, tids in by_mol.items():
         per_conf_rows, energies, conformers = [], [], []
         for tid in tids:
-            if tid not in oout:
+            if tid not in allout:
                 continue
-            eo, res, t = oout[tid]
+            eo, res, t = allout[tid]
             if res.status.value != "done" or eo.energy_h is None:
                 continue
             gp = os.path.join(res.output_dir or t["wd"], "job.xyz")
@@ -379,7 +407,8 @@ def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
             "level_of_theory": LEVELS["orca_crest"], "conformer_source": "crest",
             "n_conformers": len(conformers), "energy_h": conformers[0]["energy_h"],
             "descriptors": descs, "conformers": conformers})
-    print(f"orca_crest: done ({sum(1 for s in by_mol if _load(RESULTS,{}).get(f'{s}|orca_crest',{}).get('status')=='done')} ok)")
+        n_ok += 1
+    print(f"orca_crest: done ({n_ok} ok)")
 
 
 def main():
