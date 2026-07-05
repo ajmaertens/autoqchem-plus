@@ -301,8 +301,8 @@ def stage_sp_on_mlip(mols, limit, work, kind):
             d = sum(1 for t in tids if t in results and results[t][1].status.value == "done")
             bad = sum(1 for t in tids if t in results and results[t][1].status.value != "done")
             n = len(tids)
-            if d + bad >= n:
-                st = "done" if not bad else "failed"
+            if d + bad >= n:                              # all conformers terminal
+                st = "done" if d else "failed"            # done if >=1 succeeded (it aggregates)
             elif any(t in run for t in tids):
                 st = "running"
             else:
@@ -442,7 +442,7 @@ def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
                 d = sum(1 for t in tids if t in results and results[t][1].status.value == "done")
                 bad = sum(1 for t in tids if t in results and results[t][1].status.value != "done")
                 n = len(tids)
-                st = ("running" if d + bad < n else ("done" if not bad else "failed"))
+                st = ("running" if d + bad < n else ("done" if d else "failed"))
                 rows.append({"smiles": smi, "phase": "DFT", "status": st, "detail": f"{d}/{n} conf"})
             elif cid in results:                           # CREST landed but no usable conformers
                 rows.append({"smiles": smi, "phase": "CREST", "status": "failed", "detail": "no conformers"})
