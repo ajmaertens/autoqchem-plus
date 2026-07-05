@@ -212,6 +212,37 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def list_campaigns():
         return services.list_campaigns()          # summaries (counts only) -> scales to 1000s
 
+    @app.get("/campaigns/live")
+    def campaign_live():
+        """Live view of a standalone cluster campaign (the dataset-build driver):
+        current job-level activity (AQP_CAMPAIGN_LIVE) + per-workflow molecule
+        completion (AQP_CAMPAIGN_RESULTS). Lets a long batch show up in the web UI."""
+        import json as _json
+        import os as _os
+        from collections import Counter
+
+        live = None
+        lp = _os.environ.get("AQP_CAMPAIGN_LIVE")
+        if lp and _os.path.isfile(lp):
+            try:
+                live = _json.load(open(lp))
+            except Exception:
+                live = None
+        workflows = {}
+        rp = _os.environ.get("AQP_CAMPAIGN_RESULTS")
+        if rp and _os.path.isfile(rp):
+            try:
+                done, total = Counter(), Counter()
+                for k, v in _json.load(open(rp)).items():
+                    wf = k.split("|")[-1]
+                    total[wf] += 1
+                    if v.get("status") == "done":
+                        done[wf] += 1
+                workflows = {wf: {"done": done[wf], "seen": total[wf]} for wf in total}
+            except Exception:
+                workflows = {}
+        return {"active": bool(live or workflows), "live": live, "workflows": workflows}
+
     @app.get("/campaigns/{cid}")
     def get_campaign(cid: str):
         try:
