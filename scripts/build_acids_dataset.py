@@ -288,7 +288,29 @@ def stage_sp_on_mlip(mols, limit, work, kind):
         return
     # DFT SP (def2-TZVPP + GIAO NMR, esp. on halogens) needs more memory/walltime
     executor = _sge(walltime="12:00:00", mem="16G") if kind == "dft_mlip" else _sge()
-    out = run_batch(tasks, executor)
+
+    phase = "DFT" if kind == "dft_mlip" else "xTB"        # SP tier (geometry is the MLIP)
+
+    def detail_fn(inflight_tasks, pending_tasks, results):
+        """Per-molecule status for the live monitor: SP progress over the molecule's
+        MLIP conformer ensemble (single phase -- no CREST search here)."""
+        pend = {t["id"] for t in pending_tasks}
+        run = {t["id"] for t in inflight_tasks}
+        rows = []
+        for smi, tids in by_mol.items():
+            d = sum(1 for t in tids if t in results and results[t][1].status.value == "done")
+            bad = sum(1 for t in tids if t in results and results[t][1].status.value != "done")
+            n = len(tids)
+            if d + bad >= n:
+                st = "done" if not bad else "failed"
+            elif any(t in run for t in tids):
+                st = "running"
+            else:
+                st = "queued"
+            rows.append({"smiles": smi, "phase": phase, "status": st, "detail": f"{d}/{n} conf"})
+        return rows
+
+    out = run_batch(tasks, executor, detail_fn=detail_fn, label=f"{kind} · {LEVELS[kind]}")
 
     for smi, tids in by_mol.items():
         per_conf_rows, energies, conformers = [], [], []
