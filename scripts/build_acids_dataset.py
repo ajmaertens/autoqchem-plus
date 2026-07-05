@@ -121,32 +121,52 @@ def _descriptors(engine, out_dir):
         return []
 
 
-def run_batch(tasks, executor, poll_s=20, chunk=25):
-    """Submit tasks in chunks, poll_many until terminal, fetch+parse each.
+def run_batch(tasks, executor, poll_s=20, max_cores=None):
+    """Continuous rolling-window submitter. Keeps the cluster filled up to a core
+    budget and lets the SGE scheduler queue the rest -- no chunk barrier that idles
+    while one slow job finishes. Submit until the budget is full; poll everything
+    in flight with a single ``qstat`` (poll_many); the instant a job finishes, fetch
+    it and submit the next. Core budget via ``AQP_MAX_CORES`` (default 400 = ~100
+    four-core jobs, comfortably under a typical 300-500 slot user limit).
+
     tasks: [{id, engine, xyz, wd, opts}]. Returns {id: (EngineOutput, JobResult, task)}."""
     from autoqchem_plus.execute import JobStatus
+    if max_cores is None:
+        max_cores = int(os.environ.get("AQP_MAX_CORES", "400"))
+
+    pending = list(tasks)
+    inflight = {}                    # handle -> (task, cores)
+    cores = 0
     results = {}
-    for c0 in range(0, len(tasks), chunk):
-        batch = tasks[c0:c0 + chunk]
-        live = {}
-        for t in batch:
-            spec = t["engine"].build_jobspec(t["xyz"], t["wd"], **t.get("opts", {}))
+    n_total = len(tasks)
+    while pending or inflight:
+        # fill the pipeline up to the core budget (always submit at least one)
+        while pending:
+            t = pending[0]
+            spec = t.get("_spec") or t["engine"].build_jobspec(t["xyz"], t["wd"], **t.get("opts", {}))
+            c = int(spec.resources.get("pe_shared") or 1)
+            if inflight and cores + c > max_cores:
+                t["_spec"] = spec    # keep the built inputs; submit when the budget frees
+                break
             h = executor.submit(spec)
-            live[t["id"]] = (h, t)
-        print(f"  submitted {len(batch)} jobs ({c0+1}-{c0+len(batch)})")
-        while live:
-            states = executor.poll_many([h for h, _ in live.values()])
-            for tid in list(live):
-                h, t = live[tid]
-                if states.get(h) in (JobStatus.DONE, JobStatus.FAILED):
-                    res = executor.result(h, local_dir=os.path.join(t["wd"], "out"))
-                    out = t["engine"].parse(res, res.output_dir or t["wd"])
-                    results[tid] = (out, res, t)
-                    live.pop(tid)
-                    print(f"    {tid}: {res.status.value}"
-                          + (f" E={out.energy_h:.5f}" if out.energy_h is not None else ""))
-            if live:
-                time.sleep(poll_s)
+            inflight[h] = (t, c)
+            cores += c
+            t.pop("_spec", None)
+            pending.pop(0)
+        # one qstat for everything in flight
+        states = executor.poll_many(list(inflight.keys())) if inflight else {}
+        finished = [h for h, st in states.items() if st in (JobStatus.DONE, JobStatus.FAILED)]
+        for h in finished:
+            t, c = inflight.pop(h)
+            cores -= c
+            res = executor.result(h, local_dir=os.path.join(t["wd"], "out"))
+            out = t["engine"].parse(res, res.output_dir or t["wd"])
+            results[t["id"]] = (out, res, t)
+        if finished:
+            print(f"    {len(results)}/{n_total} done · {len(inflight)} running "
+                  f"(~{cores} cores) · {len(pending)} queued", flush=True)
+        if inflight and not finished:
+            time.sleep(poll_s)
     return results
 
 
