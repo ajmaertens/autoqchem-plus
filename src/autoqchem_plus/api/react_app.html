@@ -145,6 +145,7 @@
   .lot{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--acc-l);margin:2px 0 16px}
   .lot-k{font-family:var(--sans,inherit);font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
     color:var(--mut);padding:3px 8px;border-radius:6px;background:var(--surface2)}
+  .lot-conf{color:var(--mut);margin-left:2px}
   /* batch calculations controls */
   .card-h .calc-search{margin-left:auto;width:210px;padding:8px 11px;font-size:13px}
   .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -534,15 +535,30 @@ function App(){
   </section>`;
 
   const ENG_ORDER={gaussian:0,orca:1,xtb:2,mlip:3,crest:4};
+  const MLIP_NAMES={'esen-sm':'eSEN-sm','esen-sm-direct':'eSEN-sm (direct)','esen-md':'eSEN-md',
+    'uma-s':'UMA-s','uma-m':'UMA-m','mace':'MACE-OFF','mock':'mock'};
+  // one-line method description for a calc: level of theory (DFT) / MLIP model / method,
+  // plus how conformers were generated (RDKit vs CREST).
+  const methodInfo=c=>{
+    if(!c) return null;
+    let label='Method', text=c.engine;
+    if(c.level_of_theory){label='Level of theory';text=c.level_of_theory;}
+    else if(c.engine==='mlip'){label='MLIP potential';text=MLIP_NAMES[c.mlip_model]||c.mlip_model||'MLIP';}
+    else if(c.engine==='xtb'){text='GFN2-xTB';}
+    else if(c.engine==='crest'){text='CREST (GFN2-xTB)';}
+    const conf=c.conformer_source?(c.conformer_source==='crest'?'CREST':'RDKit')+' conformers':null;
+    return {label,text,conf};
+  };
   const detailCard=detail&&(()=>{
    const molCalcs=(detail.inchikey?calcs.filter(c=>c.inchikey===detail.inchikey):[])
      .slice().sort((a,b)=>(ENG_ORDER[a.engine]??9)-(ENG_ORDER[b.engine]??9));
-   // level of theory for the DFT calc these descriptors come from (the detail calc)
-   const lot=(calcs.find(c=>c.id===detail.id)||{}).level_of_theory;
+   // method line for the calc currently in focus (the viewed engine), incl. conformers
+   const mi=methodInfo(calcs.find(c=>c.id===detail.viewCalc)||calcs.find(c=>c.id===detail.id));
    return html`<section className="card">
     <div className="card-h"><h2>Structure & descriptors</h2><span className="ct">${detail.id}</span>
       <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ download CSV</a></div>
-    ${lot&&html`<div className="lot mono"><span className="lot-k">Level of theory</span>${lot}</div>`}
+    ${mi&&html`<div className="lot mono"><span className="lot-k">${mi.label}</span>${mi.text}${
+      mi.conf?html`<span className="lot-conf">· ${mi.conf}</span>`:''}</div>`}
     ${molCalcs.length>1&&html`<div className="engines">
       ${molCalcs.map(c=>html`<button key=${c.id} style=${{width:'auto'}} className=${'echip'+(detail.viewCalc===c.id?' on':'')} onClick=${()=>showEngine(c)}>
         <span className="eng">${c.engine}</span>
