@@ -379,3 +379,32 @@ def test_boltzmann_aggregate_descriptors():
     # equal energies -> plain mean
     agg2 = boltzmann_aggregate_descriptors([c1, c2], [-100.0, -100.0])
     assert abs(next(r for r in agg2 if r["name"] == "dipole")["value"] - 2.0) < 1e-9
+
+
+def test_xtb_descriptor_parser(tmp_path):
+    """xtb stdout + charges file -> frontier orbitals, gap, dipole, Mulliken charges.
+    The dipole must come from the molecular-dipole block, not the quadrupole one."""
+    from autoqchem_plus.featurize.xtb_log import descriptors_from_xtb
+
+    (tmp_path / "engine_stdout.txt").write_text(
+        "        9   2.0000   -0.4460475   -12.1376 (HOMO)\n"
+        "       10            -0.2597997    -7.0695 (LUMO)\n"
+        "         :: total energy   -11.282499056578 Eh ::\n"
+        "         :: HOMO-LUMO gap    5.068060272206 eV ::\n"
+        "molecular dipole:\n"
+        "                 x           y           z       tot (Debye)\n"
+        " q only:        0.438      -0.382      -0.134\n"
+        "   full:        0.502      -0.424      -0.151       1.714\n"
+        "molecular quadrupole (traceless):\n"
+        "   full:        1.100      -2.200       0.300       0.581\n")
+    (tmp_path / "charges").write_text("  -0.36212443\n   0.33489118\n  -0.35668187\n")
+    (tmp_path / "geom.xyz").write_text("3\ncomment\nO 0 0 0\nC 1 0 0\nO 2 0 0\n")
+
+    rows = descriptors_from_xtb(str(tmp_path))
+    g = {r["name"]: r["value"] for r in rows if r["scope"] == "global"}
+    assert g["homo_energy"] == -12.1376 and g["lumo_energy"] == -7.0695
+    assert g["homo_lumo_gap"] == 5.068060272206
+    assert g["dipole"] == 1.714                      # dipole block, not quadrupole (0.581)
+    charges = [r for r in rows if r["name"] == "mulliken_charge"]
+    assert len(charges) == 3 and charges[0]["atom_label"] == "O"
+    assert abs(charges[1]["value"] - 0.33489118) < 1e-9
