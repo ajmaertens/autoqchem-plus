@@ -120,6 +120,7 @@ def test_seed_multiengine_bundle_exposes_per_engine_calcs_and_rmsd():
     data = {"molecules": [{
         "canonical_smiles": "CCN", "tags": ["amines"], "calcs": [
             {"engine": "gaussian", "energy_h": -135.1, "workflow": "linked",
+             "level_of_theory": "PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)",
              "descriptors": [{"name": "homo_energy", "scope": "global", "atom_index": None,
                               "atom_label": None, "value": -6.2, "units": "eV"}],
              "conformers": [{"energy_h": -135.1, "xyz": "2\n\nC 0 0 0\nN 0 0 1.47\n"}]},
@@ -141,6 +142,9 @@ def test_seed_multiengine_bundle_exposes_per_engine_calcs_and_rmsd():
     assert calcs["gaussian"]["rmsd_vs_dft"] is None
     assert calcs["xtb"]["rmsd_vs_dft"] == 0.051
     assert calcs["mlip"]["rmsd_vs_dft"] == 0.005
+    # DFT level of theory surfaces on the Gaussian calc; None for the cheap engines
+    assert calcs["gaussian"]["level_of_theory"] == "PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)"
+    assert calcs["xtb"]["level_of_theory"] is None
 
 
 def test_services_persist_and_hydrate_round_trip(tmp_path):

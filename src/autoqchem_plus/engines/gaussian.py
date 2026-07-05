@@ -33,6 +33,22 @@ def _scrf(solvent: Optional[str], solvation: Optional[str]) -> str:
     return f" scrf=({model},solvent={solvent})"
 
 
+def level_of_theory(method: str, opt_basis: str, *, sp_basis: Optional[str] = None,
+                    solvent: Optional[str] = None, solvation: Optional[str] = None,
+                    linked: bool = False) -> str:
+    """Human-readable level of theory, e.g. ``PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)``.
+
+    For a linked (chained) job the geometry is optimized at ``opt_basis`` and
+    properties are taken from a single point at ``sp_basis`` -> the ``SP//opt``
+    notation. Implicit solvation is appended to the single-point (property) level,
+    e.g. ``B3LYP/def2TZVPP/SMD(water)//B3LYP/def2SVP``.
+    """
+    solv = f"/{(solvation or 'SMD').upper()}({solvent})" if solvent else ""
+    if linked and sp_basis and sp_basis != opt_basis:
+        return f"{method}/{sp_basis}{solv}//{method}/{opt_basis}"
+    return f"{method}/{sp_basis or opt_basis}{solv}"
+
+
 def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = False,
                 nmr: bool = False, pop: Optional[str] = None,
                 solvent: Optional[str] = None, solvation: Optional[str] = None) -> str:

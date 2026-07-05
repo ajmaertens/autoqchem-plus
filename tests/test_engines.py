@@ -164,6 +164,18 @@ def test_gaussian_route_builder():
     assert "NMR=GIAO" in r and "pop=(nbo,chelpg,hirshfeld)" in r
 
 
+def test_level_of_theory_notation():
+    from autoqchem_plus.engines import level_of_theory
+    # chained job -> SP//opt, solvation on the single-point (property) level
+    assert level_of_theory("B3LYP", "def2SVP", sp_basis="def2TZVPP",
+                           solvent="water", solvation="SMD", linked=True) \
+        == "B3LYP/def2TZVPP/SMD(water)//B3LYP/def2SVP"
+    assert level_of_theory("PBE1PBE", "6-31G(d)", sp_basis="6-311+G(d,p)", linked=True) \
+        == "PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)"
+    # single-level job (gas phase) -> no '//'
+    assert level_of_theory("PBE1PBE", "6-31G(d)") == "PBE1PBE/6-31G(d)"
+
+
 def test_gaussian_single_step_properties_jobspec(tmp_path):
     from autoqchem_plus.engines import GaussianEngine
     xyz = tmp_path / "m.xyz"

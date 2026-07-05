@@ -16,6 +16,9 @@ BUNDLE = "src/autoqchem_plus/api/samples/amines50.json"
 REPORT = "benchmarks/amines_cross_engine.json"
 ENGINE_META = {"xtb": {"workflow": "opt", "label": "xTB GFN2"},
                "mlip": {"workflow": "opt", "label": "eSEN-sm"}}
+# the chained Gaussian workflow the amines were run at (GaussianEngine linked
+# defaults: PBE1PBE, opt 6-31G(d), SP 6-311+G(d,p), gas phase) -> SP//opt notation
+DFT_LEVEL = "PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)"
 
 
 def main() -> int:
@@ -27,13 +30,21 @@ def main() -> int:
     added = {"xtb": 0, "mlip": 0}
     for mol in bundle["molecules"]:
         smiles = mol["canonical_smiles"]
+        # DFT source: idempotent -- read from the single-engine shape OR a prior
+        # multi-engine `calcs` list (so re-running doesn't wipe the descriptors).
+        if mol.get("calcs"):
+            g = next((c for c in mol["calcs"] if c.get("engine") in ("gaussian", "orca")),
+                     mol["calcs"][0])
+        else:
+            g = mol
         # DFT calc: carries the full descriptor set (the representative calc)
         calcs = [{
-            "engine": mol.get("engine", "gaussian"),
-            "energy_h": mol.get("energy_h"),
-            "descriptors": mol.get("descriptors", []),
-            "conformers": mol.get("conformers", []),
-            "workflow": mol.get("workflow", "linked"),
+            "engine": g.get("engine", "gaussian"),
+            "energy_h": g.get("energy_h"),
+            "descriptors": g.get("descriptors", []),
+            "conformers": g.get("conformers", []),
+            "workflow": g.get("workflow", "linked"),
+            "level_of_theory": DFT_LEVEL,
         }]
         rep = by_smiles.get(smiles, {})
         for eng in ("xtb", "mlip"):

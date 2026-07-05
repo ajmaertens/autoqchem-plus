@@ -55,6 +55,7 @@ class CalculationOut(BaseModel):
     energy_h: Optional[float] = None
     remote_job_id: Optional[str] = None
     rmsd_vs_dft: Optional[float] = None   # geometry agreement vs DFT (Å), if benchmarked
+    level_of_theory: Optional[str] = None  # DFT method/basis, e.g. PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)
 
 
 class Credentials(BaseModel):
