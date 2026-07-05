@@ -166,14 +166,35 @@ def test_gaussian_route_builder():
 
 def test_level_of_theory_notation():
     from autoqchem_plus.engines import level_of_theory
-    # chained job -> SP//opt, solvation on the single-point (property) level
+    # chained job -> SP//opt, solvation on the single-point (property) level;
+    # method/basis/solvent tokens canonicalize to a consistent display spelling
     assert level_of_theory("B3LYP", "def2SVP", sp_basis="def2TZVPP",
                            solvent="water", solvation="SMD", linked=True) \
-        == "B3LYP/def2TZVPP/SMD(water)//B3LYP/def2SVP"
+        == "B3LYP/def2-TZVPP/SMD(water)//B3LYP/def2-SVP"
+    # the house default: Gaussian ('wB97XD'/'def2SVP') and ORCA ('wB97X-D3'/'def2-SVP')
+    # keywords + DCM/CH2Cl2 all render the same canonical string
+    assert level_of_theory("wB97XD", "def2SVP", sp_basis="def2TZVPP",
+                           solvent="dichloromethane", solvation="SMD", linked=True) \
+        == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
+    assert level_of_theory("wB97X-D3", "def2-SVP", sp_basis="def2-TZVPP",
+                           solvent="CH2Cl2", solvation="SMD", linked=True) \
+        == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
     assert level_of_theory("PBE1PBE", "6-31G(d)", sp_basis="6-311+G(d,p)", linked=True) \
         == "PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)"
     # single-level job (gas phase) -> no '//'
     assert level_of_theory("PBE1PBE", "6-31G(d)") == "PBE1PBE/6-31G(d)"
+
+
+def test_dft_engine_defaults_are_the_house_level():
+    from autoqchem_plus.engines import GaussianEngine, ORCAEngine, level_of_theory
+    g = GaussianEngine(properties=True)
+    assert level_of_theory(g.method, g.basis, sp_basis=g.sp_basis, solvent=g.solvent,
+                           solvation=g.solvation, linked=True) \
+        == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
+    o = ORCAEngine(properties=True)
+    assert level_of_theory(o.method, o.opt_basis, sp_basis=o.sp_basis, solvent=o.solvent,
+                           solvation=o.solvation, linked=True) \
+        == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
 
 
 def test_gaussian_single_step_properties_jobspec(tmp_path):

@@ -26,11 +26,20 @@ def parse_energy(stdout: str) -> Optional[float]:
 
 
 def _orca_solv(solvent: Optional[str], solvation: Optional[str]) -> str:
-    """ORCA implicit-solvation keyword, e.g. ' CPCM(Water)'."""
+    """ORCA implicit-solvation keyword, e.g. ' CPCM(Water)'. SMD uses the CPCM
+    cavity with the SMD non-electrostatic terms toggled on via a ``%cpcm`` block
+    (see ``_orca_smd_block``)."""
     if not solvent:
         return ""
     model = (solvation or "CPCM").upper()
-    return f" {'CPCM' if model == 'SMD' else model}({solvent})"   # SMD toggled via %cpcm smd true
+    return f" CPCM({solvent})" if model == "SMD" else f" {model}({solvent})"
+
+
+def _orca_smd_block(solvent: Optional[str], solvation: Optional[str]) -> str:
+    """`%cpcm smd true` block that turns a CPCM job into a proper SMD one."""
+    if solvent and (solvation or "").upper() == "SMD":
+        return f'%cpcm smd true SMDsolvent "{solvent}" end'
+    return ""
 
 
 def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
@@ -60,17 +69,18 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
     GIAO XC terms and aborts. (ORCA has no native NBO; charge schemes are
     Mulliken / Loewdin / Hirshfeld / CHELPG.)"""
     s = _orca_solv(solvent, solvation)
-    pal = f"%pal nprocs {nprocs} end"
+    smd = _orca_smd_block(solvent, solvation)
+    hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])   # pal + optional SMD block
     geom = [f"* xyz {charge} {mult}"] + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}"
                                          for sym, x, y, z in atoms] + ["*"]
-    blocks = ["\n".join([f"! {method} {opt_basis} Opt Freq CHELPG Hirshfeld{s}", pal] + geom)]
+    blocks = ["\n".join([f"! {method} {opt_basis} Opt Freq CHELPG Hirshfeld{s}"] + hdr + geom)]
     xyzref = f"* xyzfile {charge} {mult} job.xyz *"
-    blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} CHELPG Hirshfeld{s}", pal, xyzref]))
+    blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + [xyzref]))
     if tddft:
-        blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}", pal,
-                                 f"%tddft nroots {nroots} end", xyzref]))
+        blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
+                                [f"%tddft nroots {nroots} end", xyzref]))
     if nmr:
-        blocks.append("\n".join(["$new_job", f"! {nmr_method} {sp_basis} NMR{s}", pal, xyzref]))
+        blocks.append("\n".join(["$new_job", f"! {nmr_method} {sp_basis} NMR{s}"] + hdr + [xyzref]))
     with open(inp_path, "w") as f:
         f.write("\n\n".join(blocks) + "\n")
 
@@ -80,14 +90,17 @@ class ORCAEngine(Engine):
     kind = "dft"
     descriptor_log = "engine_stdout.txt"    # ORCA prints to stdout; the executor captures it here
 
-    def __init__(self, binary: str = "orca", method: str = "B97-3c",
-                 opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
+    def __init__(self, binary: str = "orca", method: str = "wB97X-D3",
+                 opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVPP",
+                 solvent: Optional[str] = "CH2Cl2", solvation: Optional[str] = "SMD",
                  nprocs: int = 4, tddft: bool = True, linked: bool = False,
                  properties: bool = False, slot_mem: str = "6G", walltime: str = "02:00:00"):
         self.binary = binary
         self.method = method
         self.opt_basis = opt_basis
         self.sp_basis = sp_basis
+        self.solvent = solvent
+        self.solvation = solvation
         self.nprocs = nprocs
         self.tddft = tddft
         self.linked = linked or properties          # full opt->freq->sp->tddft->nmr chain
@@ -100,6 +113,8 @@ class ORCAEngine(Engine):
                       **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
         inp_path = os.path.join(workdir, "job.inp")
+        solvent = solvent if solvent is not None else self.solvent
+        solvation = solvation if solvation is not None else self.solvation
         if self.linked:
             write_orca_linked_input(
                 inp_path, read_xyz(input_xyz), method=method or self.method,
