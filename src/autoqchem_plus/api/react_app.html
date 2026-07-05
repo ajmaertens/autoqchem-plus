@@ -146,6 +146,21 @@
   .lot-k{font-family:var(--sans,inherit);font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
     color:var(--mut);padding:3px 8px;border-radius:6px;background:var(--surface2)}
   .lot-conf{color:var(--mut);margin-left:2px}
+  /* campaign progress */
+  .cbar{height:10px;border-radius:6px;background:var(--surface2);overflow:hidden;display:flex}
+  .cbar>span{height:100%;display:block}
+  .cbar .b-done{background:var(--acc)}.cbar .b-run{background:#6aa9d8}.cbar .b-fail{background:#d98a8a}
+  .cbar .b-stall{background:#d9c07a}
+  .cstats{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+  .cstat{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
+  .cstat b{color:var(--ink)}
+  .dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+  .d-done{background:var(--acc)}.d-run{background:#6aa9d8}.d-queue{background:var(--mut)}
+  .d-fail{background:#d98a8a}.d-stall{background:#d9c07a}
+  .attn{border:1px solid #d98a8a55;background:#d98a8a11;border-radius:10px;padding:12px;margin-top:12px}
+  .attn-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+  .attn-row:last-child{border-bottom:none}
+  .camp-card{cursor:pointer;transition:border-color .12s}.camp-card:hover{border-color:var(--acc)}
   /* batch calculations controls */
   .card-h .calc-search{margin-left:auto;width:210px;padding:8px 11px;font-size:13px}
   .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -207,6 +222,7 @@ const I={
   dataset:html`<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
   projects:html`<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
   predict:html`<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-5 3 3 5-7"/></svg>`,
+  campaigns:html`<svg viewBox="0 0 24 24"><path d="M4 4h16v4H4z"/><path d="M4 10h10v4H4z"/><path d="M4 16h13v4H4z"/></svg>`,
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
   atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
@@ -409,14 +425,28 @@ function App(){
   const [pfeat,setPfeat]=useState({}); const [pred,setPred]=useState(null);
   const [user,setUser]=useState(null); const [uname,setUname]=useState(''); const [pw,setPw]=useState('');
   const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
+  const [campaigns,setCampaigns]=useState([]); const [campName,setCampName]=useState(''); const [campCsv,setCampCsv]=useState('');
+  const [campEngine,setCampEngine]=useState('mlip'); const [campBusy,setCampBusy]=useState(false); const [campOpen,setCampOpen]=useState(null);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
     refreshMols(); loadTags(); browse(); loadCols();
     if(authToken)api('/auth/me').then(m=>setUser(m.username)).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
-    loadProjects(); },[]);
-  useEffect(()=>{ const t=setInterval(pollCalcs,3000); pollCalcs(); return()=>clearInterval(t); },[]);
+    loadProjects(); loadCampaigns(); },[]);
+  useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
   const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
+  const loadCampaigns=useCallback(()=>api('/campaigns').then(setCampaigns).catch(()=>{}),[]);
+  const submitCampaign=async()=>{ if(!campCsv.trim())return alert('Paste or upload some SMILES first');
+    setCampBusy(true);
+    try{ await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:campName.trim()||null,csv:campCsv,engine:campEngine})});
+      setCampName('');setCampCsv('');loadCampaigns();setView('campaigns');
+    }catch(e){alert('Campaign failed: '+e.message);} setCampBusy(false); };
+  const retryCampaign=async id=>{ try{await api('/campaigns/'+id+'/retry',{method:'POST'});loadCampaigns();
+    if(campOpen)openCampaign(id);}catch(e){alert('Retry failed: '+e.message);} };
+  const openCampaign=id=>api('/campaigns/'+id).then(setCampOpen).catch(()=>{});
+  const onCsvFile=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;
+    const r=new FileReader();r.onload=()=>setCampCsv(String(r.result||''));r.readAsText(f);};
   const refreshMols=()=>api('/molecules').then(m=>{if(m.length)drawMol(m[m.length-1])});
   const loadTags=()=>api('/tags').then(setTagList).catch(()=>{});
   const drawMol=m=>setMol(m);
@@ -497,6 +527,7 @@ function App(){
   const NAV=[
     {group:'Workspace',items:[
       {id:'dashboard',label:'Dashboard',icon:I.dashboard},
+      {id:'campaigns',label:'Campaigns',icon:I.campaigns,count:campaigns.length||null},
       {id:'dataset',label:'Dataset',icon:I.dataset,count:dataset.length||null},
       {id:'projects',label:'Projects',icon:I.projects,count:projects.length||null},
     ]},
@@ -505,6 +536,7 @@ function App(){
     ]},
   ];
   const PAGE={dashboard:['Dashboard','Submit calculations and monitor the cluster'],
+    campaigns:['Campaigns','Batch-featurize thousands of molecules and track them on the cluster'],
     dataset:['Dataset','Browse molecules, export descriptors, run feature analytics'],
     projects:['Projects','Organize and share molecule collections'],
     predict:['Predict','Property prediction with uncertainty']};
@@ -663,6 +695,62 @@ function App(){
         </section>
         <div>${calcCard}${detailCard}</div>
       </div>
+    </div>`,
+
+    campaigns:html`<div>
+      <section className="card">
+        <div className="card-h"><h2>New featurization campaign</h2></div>
+        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
+        <div className="row">
+          <div style=${{flex:'1 1 220px'}}><label>Campaign name</label>
+            <input placeholder="e.g. amide library v1" value=${campName} onInput=${e=>setCampName(e.target.value)}/></div>
+          <div style=${{flex:'0 0 170px'}}><label>Engine</label>
+            <select value=${campEngine} onChange=${e=>setCampEngine(e.target.value)}>
+              ${engines.map(en=>html`<option key=${en} value=${en}>${en}</option>`)}</select></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
+            <label className="sec" style=${{width:'auto',margin:0,padding:'10px 14px',cursor:'pointer'}}>⬆ CSV file
+              <input type="file" accept=".csv,.smi,.txt" style=${{display:'none'}} onChange=${onCsvFile}/></label></div>
+        </div>
+        <div style=${{marginTop:'12px'}}><label>SMILES (CSV or one per line)</label>
+          <textarea rows="5" style=${{width:'100%',fontFamily:'var(--mono)',fontSize:'12.5px'}}
+            placeholder="One SMILES per line — e.g. CC(=O)O — or a smiles[,name,tags] CSV with a header row"
+            value=${campCsv} onInput=${e=>setCampCsv(e.target.value)}></textarea></div>
+        <div style=${{marginTop:'12px',display:'flex',gap:'12px',alignItems:'center'}}>
+          <button style=${{width:'auto'}} disabled=${campBusy} onClick=${submitCampaign}>${campBusy?'Submitting…':'Launch campaign'}</button>
+          <span className="mut" style=${{fontSize:'12px'}}>${campCsv.trim()?`${campCsv.trim().split(/\\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length} line(s)`:''}</span>
+        </div>
+      </section>
+
+      ${campaigns.length?campaigns.map(c=>{
+        const t=c.total||1, k=c.counts||{}, run=(k.running||0)+(k.submitted||0), queued=k.created||0;
+        const pct=n=>(100*n/t)+'%';
+        const open=campOpen&&campOpen.id===c.id;
+        return html`<section key=${c.id} className="card camp-card" onClick=${()=>open?setCampOpen(null):openCampaign(c.id)}>
+          <div className="card-h"><h2 style=${{fontSize:'16px'}}>${c.name}</h2>
+            <span className="eng">${c.engine}</span><span className="ct">${c.done}/${c.total}</span>
+            ${c.attention_count?html`<span className="ct" style=${{background:'#d98a8a22',color:'#d98a8a'}}>${c.attention_count} need attention</span>`:''}</div>
+          <div className="cbar">
+            <span className="b-done" style=${{width:pct(c.done)}}></span>
+            <span className="b-run" style=${{width:pct(run)}}></span>
+            <span className="b-stall" style=${{width:pct(k.stalled||0)}}></span>
+            <span className="b-fail" style=${{width:pct(k.failed||0)}}></span></div>
+          <div className="cstats">
+            <span className="cstat"><span className="dot d-done"></span><b>${c.done}</b> done</span>
+            <span className="cstat"><span className="dot d-run"></span><b>${run}</b> running</span>
+            <span className="cstat"><span className="dot d-queue"></span><b>${queued}</b> queued</span>
+            ${(k.failed||0)?html`<span className="cstat"><span className="dot d-fail"></span><b>${k.failed}</b> failed</span>`:''}
+            ${(k.stalled||0)?html`<span className="cstat"><span className="dot d-stall"></span><b>${k.stalled}</b> stalled</span>`:''}
+            ${(c.skipped&&c.skipped.length)?html`<span className="cstat mut">· ${c.skipped.length} invalid SMILES skipped</span>`:''}</div>
+          ${open&&html`<div className="attn" onClick=${e=>e.stopPropagation()}>
+            <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'8px'}}>
+              <b style=${{fontSize:'13px'}}>Needs attention (${campOpen.attention_count})</b>
+              ${campOpen.attention_count?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',fontSize:'12px'}} onClick=${()=>retryCampaign(c.id)}>↻ Retry all</button>`:''}</div>
+            ${campOpen.attention.length?campOpen.attention.map((a,i)=>html`<div key=${i} className="attn-row">
+              <span className="mono">${a.smiles||a.inchikey}</span>
+              <span>${badge(a.status)} <span className="mut">${a.failure_kind||a.detail||''}</span></span></div>`)
+              :html`<span className="mut" style=${{fontSize:'12.5px'}}>Nothing needs attention — all jobs are queued, running, or done.</span>`}</div>`}
+        </section>`;})
+        :html`<section className="card"><div className="empty">No campaigns yet — upload a SMILES list above to start one.</div></section>`}
     </div>`,
 
     dataset:html`<div><section className="card">

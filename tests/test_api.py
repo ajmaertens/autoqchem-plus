@@ -445,3 +445,41 @@ def test_services_with_sqlstore_persists_molecules(tmp_path):
     # a fresh store on the same file sees the persisted molecule (durable)
     assert SqlStore(url).counts()["molecules"] == 1
     assert SqlStore(url).list_molecules(tag="demo")[0]["canonical_smiles"] == "CCO"
+
+
+def test_campaign_batch_upload_and_progress():
+    """CSV batch upload -> a campaign that submits one calc per molecule, tracks
+    aggregate progress, and surfaces failed jobs for retry."""
+    import sys, time
+    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class StubMLIP(Engine):
+        name, kind, descriptor_log = "mlip", "mlip", None
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="c", workdir=workdir, metadata={"engine": "mlip"},
+                           command=[sys.executable, "-c", "print('ok')"])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="mlip", energy_h=-1.0)
+
+    services = Services(known_engines=("mlip",), executor=LocalExecutor(),
+                        engines={"mlip": StubMLIP()})
+    client = TestClient(create_app(services))
+
+    r = client.post("/campaigns", json={"name": "batch1", "engine": "mlip",
+                                        "csv": "smiles,name\nCCO,ethanol\nCCN,amine\nNOTASMILES\nc1ccccc1"})
+    assert r.status_code == 202
+    camp = r.json()
+    assert camp["total"] == 3 and len(camp["skipped"]) == 1     # bad SMILES skipped
+
+    for _ in range(100):
+        s = client.get(f"/campaigns/{camp['id']}").json()
+        if s["done"] >= s["total"]:
+            break
+        time.sleep(0.05)
+    s = client.get(f"/campaigns/{camp['id']}").json()
+    assert s["done"] == 3 and s["counts"].get("done") == 3 and s["attention_count"] == 0
+    assert client.get("/campaigns").json()[0]["id"] == camp["id"]
+
+    # empty upload -> 400
+    assert client.post("/campaigns", json={"csv": "  \n# only a comment", "engine": "mlip"}).status_code == 400

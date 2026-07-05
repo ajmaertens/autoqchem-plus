@@ -19,6 +19,7 @@ from .. import __version__
 from .schemas import (
     CalculationIn,
     CalculationOut,
+    CampaignIn,
     Credentials,
     DatasetMolecule,
     GeometryMeasureIn,
@@ -41,6 +42,7 @@ from .services import (
     MoleculeNotFound,
     ProjectNotFound,
     Services,
+    parse_smiles_csv,
 )
 
 
@@ -192,6 +194,37 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/calculations", response_model=List[CalculationOut])
     def list_calculations():
         return services.list_calculations()
+
+    # --- campaigns: batch featurization of many molecules (CSV upload) ---
+    @app.post("/campaigns", status_code=202, dependencies=[Depends(require_api_key)])
+    def create_campaign(body: CampaignIn, user: Optional[str] = Depends(current_user)):
+        rows = parse_smiles_csv(body.csv)
+        if not rows:
+            raise HTTPException(status_code=400, detail="no SMILES rows found in the upload")
+        try:
+            return services.submit_campaign(body.name, rows, body.engine, body.workflow,
+                                            conformer_source=body.conformer_source,
+                                            options=body.options, owner=user)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/campaigns")
+    def list_campaigns():
+        return services.list_campaigns()          # summaries (counts only) -> scales to 1000s
+
+    @app.get("/campaigns/{cid}")
+    def get_campaign(cid: str):
+        try:
+            return services.campaign_summary(cid)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
+
+    @app.post("/campaigns/{cid}/retry", dependencies=[Depends(require_api_key)])
+    def retry_campaign(cid: str):
+        try:
+            return services.retry_campaign(cid)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
 
     # --- dataset browsing / query / export (Phase C) ---
     @app.get("/tags", response_model=List[str])
