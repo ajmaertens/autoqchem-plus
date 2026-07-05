@@ -355,7 +355,13 @@ class Services:
             elif engine == "xtb":
                 record.spec.metadata["level_of_theory"] = f"GFN{opts.get('gfn', 2)}-xTB"
             smiles = self._molecules[inchikey]["canonical_smiles"]
-            n_conf = max(1, int(opts.get("n_conformers", 1) or 1))
+            # default to a 5-conformer RDKit ensemble (Boltzmann-averaged descriptors).
+            # CREST is a conformer *source* -- it samples its own ensemble from one
+            # seed, so the RDKit-ensemble path doesn't apply there.
+            conformer_source = record.spec.metadata.get("conformer_source", "rdkit")
+            n_conf = max(1, int(opts.get("n_conformers", 5) or 5))
+            if engine == "crest" or conformer_source == "crest":
+                n_conf = 1
 
             if n_conf <= 1:
                 xyz = os.path.join(workdir, "mol.xyz")

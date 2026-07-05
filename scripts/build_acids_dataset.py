@@ -160,40 +160,64 @@ def _sp_engine(kind):
 
 
 def stage_sp_on_mlip(mols, limit, work, kind):
+    """One SP per MLIP-optimized conformer, then Boltzmann-average the descriptors
+    over the ensemble (weighted by the SP energies) -- the auto-qchem workflow with
+    the MLIP providing the geometry ensemble."""
+    from autoqchem_plus.featurize.aggregate import boltzmann_aggregate_descriptors
+
     geoms = _load(GEOM_CACHE, {})
     results = _load(RESULTS, {})
     engine, opts, ename = _sp_engine(kind)
-    tasks = []
+    tasks, by_mol = [], {}
     for i, m in enumerate(mols[:limit]):
         smi = m["canonical_smiles"]
-        key = f"{smi}|{kind}"
-        if results.get(key, {}).get("status") == "done":
+        if results.get(f"{smi}|{kind}", {}).get("status") == "done":
             continue
         g = geoms.get(smi)
         if not g or not g.get("conformers"):
             print(f"  skip {smi}: no MLIP geometry")
             continue
-        rep = g["conformers"][0]
-        wd = os.path.join(work, f"{kind}_{i:03d}")
-        os.makedirs(wd, exist_ok=True)
-        xyz = os.path.join(wd, "geom.xyz")
-        open(xyz, "w").write(rep["xyz"])
-        tasks.append({"id": smi, "engine": engine, "xyz": xyz, "wd": wd, "opts": opts,
-                      "rep": rep})
-    print(f"{kind}: {len(tasks)} to run")
+        by_mol[smi] = []
+        for j, conf in enumerate(g["conformers"]):          # one SP per conformer
+            wd = os.path.join(work, f"{kind}_{i:03d}_c{j}")
+            os.makedirs(wd, exist_ok=True)
+            xyz = os.path.join(wd, "geom.xyz")
+            open(xyz, "w").write(conf["xyz"])
+            tid = f"{smi}##{j}"
+            tasks.append({"id": tid, "engine": engine, "xyz": xyz, "wd": wd, "opts": opts,
+                          "smi": smi, "conf_xyz": conf["xyz"]})
+            by_mol[smi].append(tid)
+    print(f"{kind}: {len(tasks)} SPs across {len(by_mol)} molecules")
     if not tasks:
         return
     out = run_batch(tasks, _sge())
-    for smi, (eo, res, t) in out.items():
-        descs = _descriptors(engine, res.output_dir) if res.status.value == "done" else []
+
+    for smi, tids in by_mol.items():
+        per_conf_rows, energies, conformers = [], [], []
+        for tid in tids:
+            if tid not in out:
+                continue
+            eo, res, t = out[tid]
+            if res.status.value != "done" or eo.energy_h is None:
+                continue
+            per_conf_rows.append(_descriptors(engine, res.output_dir))
+            energies.append(eo.energy_h)
+            conformers.append({"energy_h": eo.energy_h, "xyz": t["conf_xyz"]})
+        if not conformers:
+            _checkpoint(f"{smi}|{kind}", {"engine": ename, "workflow": kind, "status": "failed"})
+            continue
+        # Boltzmann-average descriptors over the ensemble; sort conformers by energy
+        order = sorted(range(len(conformers)), key=lambda k: energies[k])
+        conformers = [conformers[k] for k in order]
+        descs = boltzmann_aggregate_descriptors([per_conf_rows[k] for k in order],
+                                                [energies[k] for k in order])
         _checkpoint(f"{smi}|{kind}", {
-            "engine": ename, "workflow": kind, "status": res.status.value,
+            "engine": ename, "workflow": kind, "status": "done",
             "level_of_theory": LEVELS[kind], "conformer_source": "rdkit",
-            "mlip_model": MLIP_MODEL, "energy_h": eo.energy_h,
-            "descriptors": descs,
-            "conformers": [{"energy_h": eo.energy_h, "xyz": t["rep"]["xyz"]}],
-        })
-    print(f"{kind}: done ({sum(1 for _,(_,r,_) in out.items() if r.status.value=='done')} ok)")
+            "mlip_model": MLIP_MODEL, "n_conformers": len(conformers),
+            "energy_h": conformers[0]["energy_h"], "descriptors": descs,
+            "conformers": conformers})
+    print(f"{kind}: done ({sum(1 for s in by_mol if _load(RESULTS,{}).get(f'{s}|{kind}',{}).get('status')=='done')} ok)")
 
 
 # --- orca_crest: CREST conformers -> full ORCA DFT ------------------------------
