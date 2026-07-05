@@ -102,13 +102,15 @@ def write_orca_nmr_input(inp_path: str, geom_lines, *, sp_basis: str = "def2-TZV
 
 def write_orca_run_script(path: str, binary: str) -> None:
     """Run the property job then the NMR job, keeping each ORCA stdout in its own
-    file (main.out has the property/opt energy; nmr.out the shieldings) and echoing
-    both to this script's stdout so the executor captures the full descriptor text."""
+    file (job.out has the property/opt energy; nmr.out the shieldings) and echoing
+    both to this script's stdout so the executor captures the full descriptor text.
+    The property input is named ``job.inp`` so ORCA writes the optimized geometry to
+    ``job.xyz`` -- the file the linked SP/TD-DFT steps and the NMR job read back."""
     with open(path, "w") as f:
         f.write("#!/bin/bash\n"
-                f"{binary} main.inp > main.out 2>&1\n"
+                f"{binary} job.inp > job.out 2>&1\n"
                 f"{binary} nmr.inp > nmr.out 2>&1\n"
-                "cat main.out nmr.out\n")
+                "cat job.out nmr.out\n")
 
 
 def orca_geom_block(atoms, charge: int = 0, mult: int = 1) -> list:
@@ -177,7 +179,9 @@ class ORCAEngine(Engine):
         # `! NMR` would go global and break on range-separated functionals), run in
         # sequence by orca_run.sh so the fetched stdout carries both descriptor sets.
         if self.sp_properties or self.linked:
-            main = os.path.join(workdir, "main.inp")
+            # named job.inp so ORCA writes job.xyz (read by the linked SP/TD-DFT
+            # steps and the NMR job); a plain SP has no geometry to hand off.
+            main = os.path.join(workdir, "job.inp")
             if self.sp_properties:
                 write_orca_sp_properties_input(main, atoms, method=m, sp_basis=self.sp_basis,
                     charge=charge, mult=mult, nprocs=self.nprocs, tddft=self.tddft,
@@ -202,9 +206,9 @@ class ORCAEngine(Engine):
                        metadata={"engine": self.name, "method": m, "basis": basis})
 
     def parse(self, result: JobResult, workdir: str) -> EngineOutput:
-        # energy from the property/opt run (main.out) so it isn't shadowed by the
+        # energy from the property/opt run (job.out) so it isn't shadowed by the
         # PBE0 NMR job's final energy; descriptors come from the full concatenated log
-        main_out = os.path.join(result.output_dir or workdir, "main.out")
+        main_out = os.path.join(result.output_dir or workdir, "job.out")
         if os.path.isfile(main_out):
             energy = parse_energy(open(main_out, errors="ignore").read())
         else:

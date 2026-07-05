@@ -263,11 +263,13 @@ def test_orca_properties_engine_splits_nmr(tmp_path):
     assert eng.linked
     spec = eng.build_jobspec(str(xyz), str(tmp_path))
     assert spec.name == "orca_linked" and spec.command == ["bash", "orca_run.sh"]
-    # main job = opt/sp/tddft at wB97X-D3, no NMR; NMR is its own PBE0 job
-    main = (tmp_path / "main.inp").read_text()
+    # property job = opt/sp/tddft at wB97X-D3, no NMR; NMR is its own PBE0 job.
+    # named job.inp so ORCA writes job.xyz for the later steps to read back.
+    main = (tmp_path / "job.inp").read_text()
     assert "wB97X-D3" in main and "NMR" not in main
+    assert "xyzfile 0 1 job.xyz" in main            # SP/TD-DFT read the optimized geom
     assert (tmp_path / "nmr.inp").read_text().startswith("! PBE0")
-    assert "main.inp" in (tmp_path / "orca_run.sh").read_text()
+    assert "job.inp" in (tmp_path / "orca_run.sh").read_text()
 
 
 def test_mlip_model_override(tmp_path):
