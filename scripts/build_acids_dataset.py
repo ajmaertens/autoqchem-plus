@@ -258,13 +258,15 @@ def stage_orca_crest(mols, limit, work):
             _checkpoint(f"{smi}|orca_crest", {"engine": "orca", "workflow": "orca_crest",
                         "status": "failed", "detail": "no CREST conformers"})
             continue
-        wd = t["wd"].replace("crest_", "orcacrest_")
+        wd = os.path.join(os.path.dirname(t["wd"]), "orca_" + os.path.basename(t["wd"]))
         os.makedirs(wd, exist_ok=True)
         xyz = os.path.join(wd, "lowest.xyz")
         open(xyz, "w").write(confs[0]["xyz"] if isinstance(confs[0], dict) else confs[0])
         otasks.append({"id": smi, "engine": orca, "xyz": xyz, "wd": wd, "opts": {}})
+    # full chained DFT (opt+freq at def2-SVP, SP/TD-DFT at def2-TZVPP) + separate
+    # GIAO NMR -> memory/time-heavy, esp. freq + halogens; give it room
     print(f"  [orca] full DFT on {len(otasks)} lowest conformers...")
-    oout = run_batch(otasks, _sge(walltime="12:00:00", mem="8G"))
+    oout = run_batch(otasks, _sge(walltime="24:00:00", mem="16G"))
     for smi, (eo, res, t) in oout.items():
         descs = _descriptors(orca, res.output_dir) if res.status.value == "done" else []
         geom = ""
