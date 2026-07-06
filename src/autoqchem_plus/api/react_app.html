@@ -226,6 +226,7 @@ const I={
   predict:html`<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-5 3 3 5-7"/></svg>`,
   campaigns:html`<svg viewBox="0 0 24 24"><path d="M4 4h16v4H4z"/><path d="M4 10h10v4H4z"/><path d="M4 16h13v4H4z"/></svg>`,
   compute:html`<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`,
+  moderation:html`<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>`,
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
   atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
@@ -435,6 +436,7 @@ function App(){
   const [molTotal,setMolTotal]=useState(0);   // global molecule count (unfiltered) for nav/dashboard
   const [dsScope,setDsScope]=useState('shared'); const [submissions,setSubmissions]=useState([]);
   const [subTag,setSubTag]=useState(''); const [subNote,setSubNote]=useState('');
+  const [modQueue,setModQueue]=useState([]); const [modTag,setModTag]=useState({});
   const [mcs,setMcs]=useState(null); const [nNbr,setNNbr]=useState('auto');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
   const [mlCols,setMlCols]=useState([]); const [mlTargets,setMlTargets]=useState([]); const [mlTarget,setMlTarget]=useState('');
@@ -458,6 +460,7 @@ function App(){
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
   const dsScopeFirst=useRef(true);
   useEffect(()=>{ if(dsScopeFirst.current){dsScopeFirst.current=false;return;} browse(); },[dsScope]);
+  useEffect(()=>{ if(isAdmin)loadModeration(); else setModQueue([]); },[isAdmin]);
   useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
   const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
@@ -489,6 +492,11 @@ function App(){
     catch(e){alert('Request failed: '+e.message);}};
   const withdrawSubmission=async id=>{if(!confirm('Withdraw this request?'))return;
     try{await api('/submissions/'+id,{method:'DELETE'});loadSubmissions();}catch(e){alert(e.message);}};
+  const loadModeration=()=>api('/admin/submissions').then(setModQueue).catch(()=>setModQueue([]));
+  const approveSubmission=async(id,tag)=>{try{await api('/admin/submissions/'+id+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag:tag||undefined})});
+    loadModeration();browse();loadMolTotal();loadTags();}catch(e){alert(e.message);}};
+  const rejectSubmission=async id=>{const note=prompt('Reason for declining (optional):')||'';
+    try{await api('/admin/submissions/'+id+'/reject',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note})});loadModeration();}catch(e){alert(e.message);}};
   const loadMolTotal=()=>api('/dataset/molecules?limit=1').then(r=>setMolTotal(r.total||0)).catch(()=>{});   // unfiltered global total
   const loadMore=()=>{if(!dsCursor||dsMore)return;setDsMore(true);
     api('/dataset/molecules?'+query().toString()+'&limit=48&cursor='+encodeURIComponent(dsCursor))
@@ -603,6 +611,7 @@ function App(){
     ]},
     {group:'Account',items:[
       {id:'compute',label:'Compute',icon:I.compute,count:profiles.length||null},
+      ...(isAdmin?[{id:'moderation',label:'Moderation',icon:I.moderation,count:modQueue.filter(s=>s.status==='pending').length||null}]:[]),
     ]},
   ];
   const PAGE={dashboard:['Dashboard','Submit calculations and monitor the cluster'],
@@ -610,7 +619,8 @@ function App(){
     dataset:['Dataset','Browse molecules, export descriptors, run feature analytics'],
     projects:['Projects','Organize and share molecule collections'],
     predict:['Predict','Property prediction with uncertainty'],
-    compute:['Compute','Connect your own HPC — jobs run under your cluster account']};
+    compute:['Compute','Connect your own HPC — jobs run under your cluster account'],
+    moderation:['Moderation','Review contributions before they join the shared corpus']};
 
   // ---- reusable panels ----
   const counts=calcs.reduce((a,c)=>{a[c.status]=(a[c.status]||0)+1;return a;},{});
@@ -1108,6 +1118,25 @@ function App(){
             </div></div></div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
       </section>
     </div>`,
+
+    moderation:!isAdmin?html`<section className="card"><div className="empty">Admins only.</div></section>`:html`<div><section className="card">
+      <div className="card-h"><h2>Moderation queue</h2>${modQueue.filter(s=>s.status==='pending').length?html`<span className="ct">${modQueue.filter(s=>s.status==='pending').length} pending</span>`:''}</div>
+      <p className="mut" style=${{margin:'0 0 12px',fontSize:'13px'}}>Contributors stage molecules privately and request to publish them. Approving adds them to the shared corpus under a tag; declining keeps them the contributor's.</p>
+      ${modQueue.length?modQueue.map(s=>{const tag=modTag[s.id]!==undefined?modTag[s.id]:s.proposed_tag;return html`<div key=${s.id} className="molcard" style=${{width:'auto',marginBottom:'12px',cursor:'default'}}>
+        <div style=${{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:'14px',flexWrap:'wrap'}}>
+          <div style=${{flex:1,minWidth:'280px'}}>
+            <div><b>${s.submitter}</b> <span className="mut" style=${{fontSize:'12px'}}>requests to publish ${s.n} molecule${s.n===1?'':'s'} as</span> <span className="chip">${s.proposed_tag}</span> <b style=${{color:s.status==='approved'?'var(--acc-l)':s.status==='rejected'?'#c0392b':'var(--ink)'}}>${s.status}</b></div>
+            ${s.note?html`<div className="mut" style=${{fontSize:'12px',marginTop:'3px'}}>“${s.note}”</div>`:''}
+            ${s.reviewed_by?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'3px'}}>reviewed by ${s.reviewed_by}${s.decision_note?' — '+s.decision_note:''}</div>`:''}
+            <div style=${{display:'flex',flexWrap:'wrap',gap:'6px',marginTop:'8px'}}>${(s.inchikeys||[]).slice(0,12).map(ik=>html`<div key=${ik} style=${{width:'62px',height:'46px',background:'#fff',borderRadius:'6px',overflow:'hidden'}}><img loading="lazy" src=${`/molecules/${ik}/svg`} style=${{width:'100%',height:'100%',objectFit:'contain'}}/></div>`)}${s.n>12?html`<span className="mut" style=${{fontSize:'12px',alignSelf:'center'}}>+${s.n-12}</span>`:''}</div>
+          </div>
+          ${s.status==='pending'?html`<div style=${{display:'flex',flexDirection:'column',gap:'6px',minWidth:'170px'}}>
+            <input value=${tag} onInput=${e=>setModTag({...modTag,[s.id]:e.target.value})} placeholder="tag on publish" style=${{padding:'7px 10px'}}/>
+            <button style=${{width:'auto'}} onClick=${()=>approveSubmission(s.id,tag)}>Approve → publish</button>
+            <button className="del-mol" style=${{margin:0}} onClick=${()=>rejectSubmission(s.id)}>Decline</button>
+          </div>`:''}
+        </div></div>`;}):html`<div className="empty">No submissions to review.</div>`}
+    </section></div>`,
   };
 
   return html`<div className="app">
