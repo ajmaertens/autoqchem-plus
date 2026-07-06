@@ -433,6 +433,8 @@ function App(){
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
   const [dsCursor,setDsCursor]=useState(null); const [dsTotal,setDsTotal]=useState(0); const [dsMore,setDsMore]=useState(false);
   const [molTotal,setMolTotal]=useState(0);   // global molecule count (unfiltered) for nav/dashboard
+  const [dsScope,setDsScope]=useState('shared'); const [submissions,setSubmissions]=useState([]);
+  const [subTag,setSubTag]=useState(''); const [subNote,setSubNote]=useState('');
   const [mcs,setMcs]=useState(null); const [nNbr,setNNbr]=useState('auto');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
   const [mlCols,setMlCols]=useState([]); const [mlTargets,setMlTargets]=useState([]); const [mlTarget,setMlTarget]=useState('');
@@ -451,9 +453,11 @@ function App(){
   const [cpNew,setCpNew]=useState(null); const [cpTest,setCpTest]=useState({}); const [cpBusy,setCpBusy]=useState(false);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
-    refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles();
+    refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
+  const dsScopeFirst=useRef(true);
+  useEffect(()=>{ if(dsScopeFirst.current){dsScopeFirst.current=false;return;} browse(); },[dsScope]);
   useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
   const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
@@ -474,7 +478,17 @@ function App(){
   const loadTags=()=>api('/tags').then(setTagList).catch(()=>{});
   const drawMol=m=>setMol(m);
   const query=()=>{const p=new URLSearchParams();if(dsTag)p.set('tag',dsTag);if(dsSub.trim())p.set('substructure',dsSub.trim());return p;};
-  const browse=()=>api('/dataset/molecules?'+query().toString()+'&limit=48').then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});
+  const browse=()=>api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':'')).then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});
+  const loadSubmissions=()=>{if(!authToken){setSubmissions([]);return;}api('/submissions').then(setSubmissions).catch(()=>setSubmissions([]));};
+  const requestPublish=async()=>{if(!subTag.trim())return alert('Give the molecules a tag for the shared corpus');
+    const staged=dataset.filter(m=>m.visibility==='private').map(m=>m.inchikey);
+    if(!staged.length)return alert('No staged molecules on this page to publish');
+    try{await api('/submissions',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({kind:'molecules',ref:staged,proposed_tag:subTag.trim(),note:subNote.trim()})});
+      setSubTag('');setSubNote('');loadSubmissions();alert('Submitted for review — an admin will approve or decline it.');}
+    catch(e){alert('Request failed: '+e.message);}};
+  const withdrawSubmission=async id=>{if(!confirm('Withdraw this request?'))return;
+    try{await api('/submissions/'+id,{method:'DELETE'});loadSubmissions();}catch(e){alert(e.message);}};
   const loadMolTotal=()=>api('/dataset/molecules?limit=1').then(r=>setMolTotal(r.total||0)).catch(()=>{});   // unfiltered global total
   const loadMore=()=>{if(!dsCursor||dsMore)return;setDsMore(true);
     api('/dataset/molecules?'+query().toString()+'&limit=48&cursor='+encodeURIComponent(dsCursor))
@@ -543,12 +557,12 @@ function App(){
       body:JSON.stringify({target:trained.target,features:pfeat})}));}catch(e){setPred({err:e.message});}};
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);return '/export/descriptors.csv?'+p.toString();};
 
-  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();loadProfiles();
+  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();loadProfiles();loadSubmissions();
     api('/auth/me').then(m=>setIsAdmin(!!m.is_admin)).catch(()=>setIsAdmin(false));};
   const authAction=async(kind)=>{try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:uname.trim(),password:pw})});setToken(r.token,r.username);setUname('');setPw('');}
     catch(e){alert(kind+' failed: '+e.message);}};
-  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);setProfiles([]);loadProjects();};
+  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);setProfiles([]);setSubmissions([]);setDsScope('shared');loadProjects();};
   const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
   const loadPresets=()=>api('/compute/presets').then(setPresets).catch(()=>{});
   const loadProfiles=()=>{if(!authToken){setProfiles([]);return;}api('/compute/profiles').then(setProfiles).catch(()=>setProfiles([]));};
@@ -854,7 +868,11 @@ function App(){
     </div>`,
 
     dataset:html`<div><section className="card">
-      <div className="card-h"><h2>Dataset browser</h2>${dsTotal?html`<span className="ct">${dsTotal}</span>`:''}</div>
+      <div className="card-h"><h2>Dataset browser</h2>${dsTotal?html`<span className="ct">${dsTotal}</span>`:''}
+        ${user?html`<div style=${{marginLeft:'auto',display:'flex',gap:'6px'}}>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',opacity:dsScope==='shared'?1:0.5}} onClick=${()=>setDsScope('shared')}>Shared corpus</button>
+          <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',opacity:dsScope==='mine'?1:0.5}} onClick=${()=>setDsScope('mine')}>My contributions</button>
+        </div>`:''}</div>
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
@@ -866,8 +884,23 @@ function App(){
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
         <div className="thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
-        <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
-      </div>`):html`<div className="empty">No molecules — add some from the dashboard.</div>`}</div>
+        <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${m.visibility==='private'?html`<span className="chip" style=${{background:'#fbeae7',color:'#c0392b'}}>staged</span>`:''}${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
+      </div>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the dashboard.'}</div>`}</div>
+      ${user&&dsScope==='mine'?html`<div className="divide">
+        <div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Publish to the shared corpus</div>
+        <p className="mut" style=${{fontSize:'12.5px',margin:'0 0 10px'}}>Your added molecules are staged privately. Request to add the staged ones shown above to the shared dataset — an admin reviews it.</p>
+        <div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Tag for the shared corpus</label><input value=${subTag} onInput=${e=>setSubTag(e.target.value)} placeholder="e.g. my_amines"/></div>
+          <div><label>Note (optional)</label><input value=${subNote} onInput=${e=>setSubNote(e.target.value)} placeholder="context for the reviewer"/></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${requestPublish}>Request to publish</button></div>
+        </div>
+        ${submissions.length?html`<div style=${{marginTop:'14px'}}>
+          <div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>My requests</div>
+          ${submissions.map(s=>html`<div key=${s.id} style=${{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 0',borderTop:'1px solid var(--line)',gap:'10px',flexWrap:'wrap'}}>
+            <div><span className="chip">${s.proposed_tag}</span> <span className="mut" style=${{fontSize:'12px'}}>${s.n} molecule${s.n===1?'':'s'} · <b style=${{color:s.status==='approved'?'var(--acc-l)':s.status==='rejected'?'#c0392b':'var(--ink)'}}>${s.status}</b>${s.decision_note?' · '+s.decision_note:''}</span></div>
+            ${s.status==='pending'?html`<button className="del-mol" style=${{margin:0}} onClick=${()=>withdrawSubmission(s.id)}>Withdraw</button>`:''}
+          </div>`)}</div>`:''}
+      </div>`:''}
       ${dsCursor&&!ql?html`<div style=${{textAlign:'center',marginTop:'14px'}}><button className="sec" style=${{width:'auto'}} disabled=${dsMore} onClick=${loadMore}>${dsMore?'Loading…':`Load more (${dataset.length} of ${dsTotal})`}</button></div>`:''}
       <div className="divide">
         <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptor matrix</div>
