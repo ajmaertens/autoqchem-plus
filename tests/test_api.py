@@ -610,3 +610,12 @@ def test_molecule_svg_is_cached_and_immutable():
     client = TestClient(create_app(services))
     r = client.get(f"/molecules/{ik}/svg")
     assert r.status_code == 200 and "immutable" in r.headers.get("cache-control", "")
+
+
+def test_molecule_svg_degrades_gracefully():
+    """A missing draw lib or unparseable SMILES yields a placeholder, never a 500."""
+    services = Services()
+    good = services._render_svg("CCO")
+    assert "<svg" in good and "structure unavailable" not in good
+    bad = services._render_svg("<<not a smiles>>")
+    assert "structure unavailable" in bad          # placeholder, no exception

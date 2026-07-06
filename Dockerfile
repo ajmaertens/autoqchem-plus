@@ -9,6 +9,13 @@ FROM python:3.11-slim
 # default would crash on boot trying to create aqp_demo.db in a read-only CWD.
 RUN useradd --create-home --uid 1000 appuser && mkdir -p /data
 
+# RDKit's 2D drawer (rdkit.Chem.Draw.rdMolDraw2D) dynamically links libXrender /
+# libXext at import time -- absent from python:3.11-slim, so EVERY molecule SVG
+# 500s without these. (The app also degrades gracefully if they're missing.)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libxrender1 libxext6 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY . /app
 
