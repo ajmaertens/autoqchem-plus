@@ -225,6 +225,7 @@ const I={
   projects:html`<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
   predict:html`<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-5 3 3 5-7"/></svg>`,
   campaigns:html`<svg viewBox="0 0 24 24"><path d="M4 4h16v4H4z"/><path d="M4 10h10v4H4z"/><path d="M4 16h13v4H4z"/></svg>`,
+  compute:html`<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`,
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
   atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
@@ -445,9 +446,12 @@ function App(){
   const [campaigns,setCampaigns]=useState([]); const [campName,setCampName]=useState(''); const [campCsv,setCampCsv]=useState('');
   const [campEngine,setCampEngine]=useState('mlip'); const [campBusy,setCampBusy]=useState(false); const [campOpen,setCampOpen]=useState(null);
   const [campLive,setCampLive]=useState(null); const [monQ,setMonQ]=useState(''); const [monFilter,setMonFilter]=useState('all');
+  const [profiles,setProfiles]=useState([]); const [presets,setPresets]=useState([]);
+  const [cpForm,setCpForm]=useState({preset:'hoffman2',username:'',label:'',host:'',scratch_base:''});
+  const [cpNew,setCpNew]=useState(null); const [cpTest,setCpTest]=useState({}); const [cpBusy,setCpBusy]=useState(false);
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
-    refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal();
+    refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
   useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
@@ -539,13 +543,24 @@ function App(){
       body:JSON.stringify({target:trained.target,features:pfeat})}));}catch(e){setPred({err:e.message});}};
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);return '/export/descriptors.csv?'+p.toString();};
 
-  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();
+  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();loadProfiles();
     api('/auth/me').then(m=>setIsAdmin(!!m.is_admin)).catch(()=>setIsAdmin(false));};
   const authAction=async(kind)=>{try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:uname.trim(),password:pw})});setToken(r.token,r.username);setUname('');setPw('');}
     catch(e){alert(kind+' failed: '+e.message);}};
-  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);loadProjects();};
+  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);setProfiles([]);loadProjects();};
   const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
+  const loadPresets=()=>api('/compute/presets').then(setPresets).catch(()=>{});
+  const loadProfiles=()=>{if(!authToken){setProfiles([]);return;}api('/compute/profiles').then(setProfiles).catch(()=>setProfiles([]));};
+  const createProfile=async()=>{if(!user)return alert('Log in to connect a cluster');setCpBusy(true);
+    try{const p=await api('/compute/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cpForm)});
+      setCpNew(p);setCpForm({...cpForm,username:'',label:'',host:''});loadProfiles();}
+    catch(e){alert('Create failed: '+e.message);}finally{setCpBusy(false);}};
+  const testProfile=async id=>{setCpTest(t=>({...t,[id]:'testing'}));
+    try{const r=await api('/compute/profiles/'+id+'/test',{method:'POST'});setCpTest(t=>({...t,[id]:r}));loadProfiles();}
+    catch(e){setCpTest(t=>({...t,[id]:{ok:false,error:e.message}}));}};
+  const setDefaultProfile=async id=>{try{await api('/compute/profiles/'+id+'/default',{method:'POST'});loadProfiles();}catch(e){alert(e.message);}};
+  const deleteProfile=async id=>{if(!confirm('Remove this cluster connection?'))return;try{await api('/compute/profiles/'+id,{method:'DELETE'});loadProfiles();}catch(e){alert(e.message);}};
   const createProject=async()=>{if(!pname.trim())return;try{await api('/projects',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name:pname.trim(),is_public:ppub})});setPname('');setPpub(false);loadProjects();}catch(e){alert('Create failed: '+e.message);}};
   const addToProject=async(pid)=>{if(!mol)return alert('Add/select a molecule first');
@@ -572,12 +587,16 @@ function App(){
     {group:'Analysis',items:[
       {id:'predict',label:'Predict',icon:I.predict},
     ]},
+    {group:'Account',items:[
+      {id:'compute',label:'Compute',icon:I.compute,count:profiles.length||null},
+    ]},
   ];
   const PAGE={dashboard:['Dashboard','Submit calculations and monitor the cluster'],
     campaigns:['Campaigns','Batch-featurize thousands of molecules and track them on the cluster'],
     dataset:['Dataset','Browse molecules, export descriptors, run feature analytics'],
     projects:['Projects','Organize and share molecule collections'],
-    predict:['Predict','Property prediction with uncertainty']};
+    predict:['Predict','Property prediction with uncertainty'],
+    compute:['Compute','Connect your own HPC — jobs run under your cluster account']};
 
   // ---- reusable panels ----
   const counts=calcs.reduce((a,c)=>{a[c.status]=(a[c.status]||0)+1;return a;},{});
@@ -1026,6 +1045,36 @@ function App(){
             html`${trained.target} = <b style=${{color:'var(--acc-l)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(v${pred.model_version})</span>`}</div>`}
         </section>`}
     </div>`,
+
+    compute:!user?html`<section className="card"><div className="empty">Log in to connect your own HPC cluster — your jobs then run under <b>your</b> account, not a shared one.</div></section>`:html`<div>
+      <section className="card">
+        <div className="card-h"><h2>Connect a cluster</h2></div>
+        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Featurization you submit runs on <b>your</b> HPC over SSH. We generate a keypair — you install the <b>public</b> key on your cluster; the private key is encrypted and never leaves the server.</p>
+        <div className="row">
+          <div><label>Cluster</label><select value=${cpForm.preset} onChange=${e=>setCpForm({...cpForm,preset:e.target.value})}>${presets.map(p=>html`<option key=${p.name} value=${p.name}>${p.label}</option>`)}</select></div>
+          <div><label>Your username on the cluster</label><input value=${cpForm.username} onInput=${e=>setCpForm({...cpForm,username:e.target.value})} placeholder="e.g. jdoe"/></div>
+        </div>
+        ${(()=>{const pr=presets.find(p=>p.name===cpForm.preset);return pr&&!pr.host?html`<div className="row">
+          <div><label>Host</label><input value=${cpForm.host} onInput=${e=>setCpForm({...cpForm,host:e.target.value})} placeholder="login.mycluster.edu"/></div>
+          <div><label>Label</label><input value=${cpForm.label} onInput=${e=>setCpForm({...cpForm,label:e.target.value})} placeholder="my lab cluster"/></div></div>`:'';})()}
+        <label>Scratch directory (optional)</label><input value=${cpForm.scratch_base} onInput=${e=>setCpForm({...cpForm,scratch_base:e.target.value})} placeholder="/scratch/<user>/aqp"/>
+        <button disabled=${cpBusy} onClick=${createProfile}>${cpBusy?'Creating…':'Create connection'}</button>
+        ${cpNew?html`<div className="hint" style=${{marginTop:'12px'}}><b>Almost there.</b> Add this public key to <span className="mono">~/.ssh/authorized_keys</span> on <b>${cpNew.host}</b>, then hit <b>Test</b> below:
+          <div className="mono" style=${{userSelect:'all',wordBreak:'break-all',background:'var(--surface2)',padding:'9px',borderRadius:'7px',marginTop:'7px',fontSize:'11.5px'}}>${cpNew.public_key}</div></div>`:''}
+      </section>
+      <section className="card">
+        <div className="card-h"><h2>Your clusters</h2>${profiles.length?html`<span className="ct">${profiles.length}</span>`:''}</div>
+        ${profiles.length?profiles.map(p=>{const t=cpTest[p.id];return html`<div key=${p.id} className="molcard" style=${{width:'auto',marginBottom:'10px',cursor:'default'}}>
+          <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:'10px'}}>
+            <div><b>${p.label}</b> ${p.is_default?html`<span className="chip">default</span>`:''} <span className="mut mono" style=${{fontSize:'12px'}}>${p.username}@${p.host} · ${p.scheduler.toUpperCase()}</span>
+              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>${p.verified_at?html`<span className="energy">✓ verified</span>`:'not verified yet'}${t&&t!=='testing'&&t.ok?` · ${t.hostname} · engines: ${(t.engines||[]).join(', ')||'none found'}`:''}${t&&t!=='testing'&&!t.ok?html` · <span style=${{color:'#c0392b'}}>${t.error}</span>`:''}</div></div>
+            <div style=${{display:'flex',gap:'6px',flexWrap:'wrap'}}>
+              <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>testProfile(p.id)}>${t==='testing'?'Testing…':'Test'}</button>
+              ${!p.is_default?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>setDefaultProfile(p.id)}>Make default</button>`:''}
+              <button className="del-mol" style=${{margin:0}} onClick=${()=>deleteProfile(p.id)}>Remove</button>
+            </div></div></div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
+      </section>
+    </div>`,
   };
 
   return html`<div className="app">
@@ -1043,7 +1092,7 @@ function App(){
       <div className="topbar">
         <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
         <div className="spacer"></div>
-        <span className="pill"><i></i>compute on <b>Hoffman2</b></span>
+        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:html`compute on <b>Hoffman2</b>`}</span>`;})()}
         ${user?html`<span className="pill">signed in as <b>${user}</b></span>
             <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
             <div className="avatar">${user[0].toUpperCase()}</div>`

@@ -764,3 +764,67 @@ def test_executor_for_falls_back_to_app_default():
     services = Services(executor=le)
     assert services.executor_for(None) is le
     assert services.executor_for("nobody") is le
+
+
+def test_compute_preset_applied(monkeypatch):
+    """Phase 3: a preset fills the cluster-specific fields; user adds their username."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    services = Services()
+    prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice"})
+    assert prof["scheduler"] == "sge"
+    assert prof["host"] == "hoffman2.idre.ucla.edu"
+    assert prof["module_init"] and "modules.sh" in prof["module_init"]
+    assert prof["label"] == "Hoffman2 (UCLA)"
+
+
+def test_compute_profile_test_connection(monkeypatch):
+    """Phase 3: the connectivity probe parses the hostname + engines and marks verified."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.execute.remote import SSHRemote
+    monkeypatch.setattr(SSHRemote, "run",
+                        lambda self, script: (0, "n1234\nENGINE:xtb\nENGINE:orca\n", ""))
+    services = Services()
+    prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice"})
+    res = services.test_compute_profile(prof["id"], "alice")
+    assert res["ok"] and res["hostname"] == "n1234" and set(res["engines"]) == {"xtb", "orca"}
+    assert services.default_compute_profile("alice")["verified_at"] is not None
+
+
+def test_compute_profiles_api(monkeypatch):
+    """Phase 4: the /compute/profiles API — login-gated, keys hidden, test + delete."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.execute.remote import SSHRemote
+    monkeypatch.setattr(SSHRemote, "run", lambda self, script: (0, "login1\nENGINE:gaussian\n", ""))
+    client = TestClient(create_app(Services()))
+    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+
+    assert any(p["name"] == "hoffman2" for p in client.get("/compute/presets").json())
+    assert client.get("/compute/profiles").status_code == 401           # login required
+
+    r = client.post("/compute/profiles", json={"preset": "hoffman2", "username": "alice"}, headers=h)
+    assert r.status_code == 201
+    prof = r.json()
+    assert prof["public_key"].startswith("ssh-ed25519") and "private_key_enc" not in prof
+    assert len(client.get("/compute/profiles", headers=h).json()) == 1
+
+    t = client.post(f"/compute/profiles/{prof['id']}/test", headers=h).json()
+    assert t["ok"] and t["engines"] == ["gaussian"]
+
+    assert client.delete(f"/compute/profiles/{prof['id']}", headers=h).status_code == 200
+    assert client.get("/compute/profiles", headers=h).json() == []
+
+
+def test_submit_without_compute_profile_409(monkeypatch):
+    """Phase 4: a logged-in user with no cluster (public mode) is told to attach one;
+    the anonymous dev/offline path still records (202)."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    services = Services()                              # no app-wide executor -> public-like
+    ik = services.add_molecule({"canonical_smiles": "CCO"})["inchikey"]
+    client = TestClient(create_app(services))
+    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+
+    r = client.post("/calculations", json={"inchikey": ik, "engine": "xtb"}, headers=h)
+    assert r.status_code == 409 and "attach" in r.json()["detail"].lower()
+    assert client.post("/calculations", json={"inchikey": ik, "engine": "xtb"}).status_code == 202

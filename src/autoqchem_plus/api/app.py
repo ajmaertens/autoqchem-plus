@@ -12,7 +12,7 @@ from typing import List, Optional
 
 import os
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse, Response
 
 from .. import __version__
@@ -154,6 +154,51 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {body.inchikey} not found")
 
+    # --- per-user HPC compute profiles (docs/modernization/per-user-hpc.md) ---
+    @app.get("/compute/presets")
+    def compute_presets():
+        return services.list_compute_presets()
+
+    @app.get("/compute/profiles")
+    def list_compute_profiles(user: str = Depends(require_user)):
+        return services.list_compute_profiles(user)
+
+    @app.post("/compute/profiles", status_code=201)
+    def create_compute_profile(body: dict = Body(...), user: str = Depends(require_user)):
+        try:
+            return services.create_compute_profile(user, body)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.put("/compute/profiles/{pid}")
+    def update_compute_profile(pid: str, body: dict = Body(...), user: str = Depends(require_user)):
+        try:
+            return services.update_compute_profile(pid, user, body)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"profile {pid} not found")
+
+    @app.delete("/compute/profiles/{pid}")
+    def delete_compute_profile(pid: str, user: str = Depends(require_user)):
+        try:
+            services.delete_compute_profile(pid, user)
+            return {"deleted": pid}
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"profile {pid} not found")
+
+    @app.post("/compute/profiles/{pid}/test")
+    def test_compute_profile(pid: str, user: str = Depends(require_user)):
+        try:
+            return services.test_compute_profile(pid, user)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"profile {pid} not found")
+
+    @app.post("/compute/profiles/{pid}/default")
+    def set_default_compute_profile(pid: str, user: str = Depends(require_user)):
+        try:
+            return services.set_default_compute_profile(pid, user)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"profile {pid} not found")
+
     # --- molecules: read open ---
     @app.get("/molecules", response_model=List[MoleculeOut])
     def list_molecules():
@@ -192,6 +237,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.post("/calculations", response_model=CalculationOut, status_code=202,
               dependencies=[Depends(require_api_key)])
     def submit_calculation(calc: CalculationIn, user: Optional[str] = Depends(current_user)):
+        # A logged-in user with no cluster (and no app-wide default -> public mode)
+        # is told to attach one rather than silently no-op'ing.
+        if user and services.default_compute_profile(user) is None and services.executor is None:
+            raise HTTPException(status_code=409,
+                detail="attach a compute cluster in Compute settings to run jobs")
         try:
             record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow,
                                                  conformer_source=calc.conformer_source,

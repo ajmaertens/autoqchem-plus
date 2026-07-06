@@ -13,6 +13,33 @@ import hashlib
 import os
 
 
+# Cluster presets: pre-fill the cluster-specific bits so a user only supplies their
+# username (+ installs the shown public key). `engines` is informational for the UI.
+PRESETS = {
+    "hoffman2": {
+        "name": "hoffman2", "label": "Hoffman2 (UCLA)", "scheduler": "sge",
+        "host": "hoffman2.idre.ucla.edu",
+        "module_init": "/u/local/Modules/default/init/modules.sh",
+        "scratch_hint": "/u/scratch/<u>/<user>/aqp",
+        "engines": ["xtb", "orca", "gaussian", "crest"],
+        "notes": "Enter your Hoffman2 username, then add the generated public key to "
+                 "~/.ssh/authorized_keys on Hoffman2.",
+    },
+    "generic_sge": {
+        "name": "generic_sge", "label": "Other SGE/UGE cluster", "scheduler": "sge",
+        "host": "", "module_init": None, "scratch_hint": "/scratch/<user>/aqp",
+        "engines": ["xtb", "orca", "gaussian", "crest"],
+        "notes": "Point at any SGE cluster with the engine modules/binaries you need.",
+    },
+    "generic_slurm": {
+        "name": "generic_slurm", "label": "SLURM cluster", "scheduler": "slurm",
+        "host": "", "module_init": None, "scratch_hint": "/scratch/<user>/aqp",
+        "engines": ["xtb", "orca", "gaussian", "crest"],
+        "notes": "Point at any SLURM cluster; set a partition in advanced options.",
+    },
+}
+
+
 def _fernet():
     from cryptography.fernet import Fernet
 
