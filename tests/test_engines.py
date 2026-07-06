@@ -312,3 +312,22 @@ def test_mlip_engine_runs_via_localexecutor(tmp_path):
     assert out.status.value == "done"
     assert out.energy_h is not None       # deterministic mock energy parsed
     assert out.engine == "mlip"
+
+
+def test_orca_extra_keyword_injection(tmp_path):
+    """The retry system injects convergence keywords (TightOpt for imaginary
+    frequencies, SlowConv for SCF) into the ORCA route via the `extra` param."""
+    from autoqchem_plus.engines import ORCAEngine
+    xyz = tmp_path / "m.xyz"
+    xyz.write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
+
+    ORCAEngine(properties=True).build_jobspec(str(xyz), str(tmp_path), extra="TightOpt")
+    opt_line = next(l for l in (tmp_path / "job.inp").read_text().splitlines()
+                    if l.startswith("!") and "Opt" in l)
+    assert "TightOpt" in opt_line and "Opt Freq" in opt_line
+
+    p2 = tmp_path / "sp"
+    p2.mkdir()
+    (p2 / "m.xyz").write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
+    ORCAEngine(sp_properties=True).build_jobspec(str(p2 / "m.xyz"), str(p2), extra="SlowConv")
+    assert "SlowConv" in (p2 / "job.inp").read_text().splitlines()[0]

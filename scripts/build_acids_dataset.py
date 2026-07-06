@@ -71,6 +71,95 @@ def _write_live(label, done, running, queued, cores, detail=None):
         pass
 
 
+# --- failure diagnosis + phase/error-tailored retry -----------------------------
+def classify_failure(phase, out_dir):
+    """Read a failed job's output and name *why* it failed, so the retry can be
+    tailored. Different phases fail differently; so do different errors within a
+    phase. Returns: oom | walltime | imaginary_freq | scf_nonconv | crest_error |
+    orca_error | unknown."""
+    import re
+
+    def read(name):
+        p = os.path.join(out_dir or "", name)
+        return open(p, errors="ignore").read() if os.path.isfile(p) else ""
+
+    status = read("STATUS")
+    m = re.search(r"EXIT_CODE=(-?\d+)", status)
+    exit_code = int(m.group(1)) if m else None
+
+    if phase == "crest":
+        log = read("engine_stdout.txt")
+        if re.search(r"ABNORMAL|\[ERROR\]|fatal", log, re.I):
+            return "crest_error"
+        return "walltime"                                  # hung/killed CREST -> more time / faster method
+    if phase in ("mlip",):
+        return "mlip_nonconv" if re.search(r"not converge|failed", read("engine_stdout.txt"), re.I) else "unknown"
+
+    # DFT (orca / orca_crest) and xtb single points
+    log = read("job.out") + read("main.out") + read("nmr.out") + read("engine_stdout.txt")
+    if re.search(r"imaginary (mode|frequenc)|\*+\s*\d*\s*imaginary", log, re.I):
+        return "imaginary_freq"
+    if re.search(r"SCF NOT CONVERGED|SCF *failed to converge|wavefunction.*not.*converg", log, re.I):
+        return "scf_nonconv"
+    if not status.strip():                                 # no sentinel -> the scheduler killed it
+        return "oom"                                       # OOM is the usual killer here (walltime escalates next)
+    if exit_code in (137, 152):
+        return "walltime"
+    if re.search(r"ORCA finished by error|aborting the run|insufficient", log, re.I):
+        return "orca_error"
+    return "unknown"
+
+
+#: per-(phase, failure) escalation ladders -- indexed by retry attempt (0,1,2)
+def retry_remedy(phase, kind, attempt):
+    """Tailored fix for a (phase, failure kind) at a given retry attempt, or None to
+    give up. ``resources`` override the SGE request (mem/walltime); ``opts`` change
+    the engine input (e.g. tighter opt, SCF aids). Escalates each attempt."""
+    i = min(attempt, 2)
+    dft_mem = ["32G", "48G", "64G"][i]
+    if kind == "oom":
+        mem = {"crest": ["8G", "16G", "24G"], "xtb": ["8G", "16G", "24G"]}.get(phase, ["32G", "48G", "64G"])[i]
+        r = {"mem": mem}
+        if attempt >= 1:                                   # 2nd try: it might be walltime not memory
+            r["walltime"] = "48:00:00" if phase != "crest" else "16:00:00"
+        return {"resources": r, "note": f"OOM/killed → mem {mem}" + (" + walltime" if attempt >= 1 else "")}
+    if kind == "walltime":
+        wt = {"crest": ["16:00:00", "24:00:00", "24:00:00"], "xtb": ["04:00:00", "08:00:00", "08:00:00"]}\
+            .get(phase, ["48:00:00", "72:00:00", "96:00:00"])[i]
+        r = {"walltime": wt}
+        if phase == "crest" and attempt >= 1:              # a hung CREST -> switch to the faster GFN-FF
+            return {"resources": r, "opts": {"gfn": "ff"}, "note": f"CREST hang → GFN-FF + walltime {wt}"}
+        return {"resources": r, "note": f"walltime → {wt}"}
+    if kind == "imaginary_freq":                           # geometry not a true minimum -> tighten the opt
+        kw = ["TightOpt", "VeryTightOpt", "VeryTightOpt"][i]
+        return {"opts": {"extra": kw}, "resources": {"mem": dft_mem},
+                "note": f"imaginary frequency → {kw} (re-optimize)"}
+    if kind == "scf_nonconv":                              # SCF didn't converge -> robust SCF
+        kw = ["SlowConv", "VerySlowConv", "VerySlowConv"][i]
+        return {"opts": {"extra": kw}, "note": f"SCF non-convergence → {kw}"}
+    if kind == "crest_error":
+        return {"opts": {"gfn": "ff"}, "resources": {"walltime": "16:00:00"},
+                "note": "CREST error → GFN-FF"}
+    if kind == "mlip_nonconv":
+        return {"note": "MLIP non-convergence → retry"} if attempt < 2 else None
+    # unknown: escalate resources broadly, then give up
+    return ({"resources": {"mem": dft_mem, "walltime": "48:00:00"}, "note": "unknown → +resources"}
+            if attempt < 2 else None)
+
+
+def campaign_retry(task, res):
+    """run_batch retry hook: diagnose a failed job by its phase, return the tailored
+    remedy (or None to give up). Phase = the task's kind (crest/dft) or its engine."""
+    phase = task.get("kind") or getattr(task.get("engine"), "name", "")
+    if phase == "orca":
+        phase = "dft"
+    kind = classify_failure(phase, res.output_dir or task.get("wd"))
+    remedy = retry_remedy(phase, kind, task.get("_retries", 0))
+    if remedy:
+        remedy["kind"] = kind
+    return remedy
+
+
 # --- stage geom: RDKit ensemble -> MLIP-opt each (local) ------------------------
 def mlip_geometry(smiles, work, n_conf, model=MLIP_MODEL):
     from autoqchem_plus.engines import run_engine
@@ -139,7 +228,7 @@ def _descriptors(engine, out_dir):
 
 
 def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None, on_complete=None,
-              label="batch", detail_fn=None):
+              label="batch", detail_fn=None, retry_fn=None, max_retries=3):
     """Continuous rolling-window submitter with **parallel submit + fetch** and
     optional **pipelining**.
 
@@ -188,6 +277,9 @@ def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None, on_co
         while pending:
             t = pending[0]
             spec = t.get("_spec") or t["engine"].build_jobspec(t["xyz"], t["wd"], **t.get("opts", {}))
+            if t.get("_resources"):                        # retry: escalate mem/walltime
+                import dataclasses
+                spec = dataclasses.replace(spec, resources={**spec.resources, **t["_resources"]})
             c = int(spec.resources.get("pe_shared") or 1)
             if (inflight or submitting) and committed + c > max_cores:
                 t["_spec"] = spec
@@ -226,11 +318,25 @@ def run_batch(tasks, executor, poll_s=20, max_cores=None, io_workers=None, on_co
                     detail = None
             _write_live(label, len(results), len(inflight), len(pending) + len(submitting),
                         committed, detail)
-        # reap finished fetches -> results (+ enqueue any dependents they spawn)
+        # reap finished fetches -> results (with tailored retry, + dependents)
         for fut in [f for f in fetching if f.done()]:
             fetching.discard(fut)
             try:
                 tid, out, res, t = fut.result()
+                # a failed job gets a diagnosed, phase-tailored retry before it counts
+                if res.status.value == "failed" and retry_fn and t.get("_retries", 0) < max_retries:
+                    remedy = retry_fn(t, res)
+                    if remedy:
+                        t["_retries"] = t.get("_retries", 0) + 1
+                        if remedy.get("resources"):
+                            t["_resources"] = {**t.get("_resources", {}), **remedy["resources"]}
+                        if remedy.get("opts"):
+                            t["opts"] = {**t.get("opts", {}), **remedy["opts"]}
+                        t.pop("_spec", None)               # force a rebuild with the new opts
+                        print(f"    ↻ retry {tid} ({t['_retries']}/{max_retries}): "
+                              f"{remedy.get('kind','?')} → {remedy.get('note','')}", flush=True)
+                        pending.append(t)
+                        continue                           # not final; don't record or fire on_complete
                 results[tid] = (out, res, t)
                 if on_complete:
                     followups = on_complete(t, out, res)
@@ -310,7 +416,8 @@ def stage_sp_on_mlip(mols, limit, work, kind):
             rows.append({"smiles": smi, "phase": phase, "status": st, "detail": f"{d}/{n} conf"})
         return rows
 
-    out = run_batch(tasks, executor, detail_fn=detail_fn, label=f"{kind} · {LEVELS[kind]}")
+    out = run_batch(tasks, executor, detail_fn=detail_fn, retry_fn=campaign_retry,
+                    label=f"{kind} · {LEVELS[kind]}")
 
     for smi, tids in by_mol.items():
         per_conf_rows, energies, conformers = [], [], []
@@ -450,6 +557,7 @@ def stage_orca_crest(mols, limit, work, max_conf=10, window_kcal=3.0):
 
     print(f"  pipelined CREST -> full DFT ({len(ctasks)} molecules)...")
     allout = run_batch(ctasks, executor, on_complete=on_complete, detail_fn=detail_fn,
+                       retry_fn=campaign_retry,
                        label="orca_crest · CREST→DFT (wB97-XD/def2-TZVPP/SMD)")
 
     # aggregate per molecule (min/max/Boltzmann/lowest-E over the DFT conformers)
