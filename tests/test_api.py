@@ -483,3 +483,34 @@ def test_campaign_batch_upload_and_progress():
 
     # empty upload -> 400
     assert client.post("/campaigns", json={"csv": "  \n# only a comment", "engine": "mlip"}).status_code == 400
+
+
+def test_campaign_live_reconciles_stale_detail_against_results(tmp_path, monkeypatch):
+    """A standalone-driver live snapshot frozen mid-flush (driver exited between
+    its last write and final aggregation) must self-heal: detail rows stuck on
+    'running'/'failed' flip to 'done' when the durable results checkpoint says so."""
+    import json
+    live = {"done": 2, "running": 1, "queued": 0, "detail": [
+        {"smiles": "CCO", "phase": "DFT", "status": "done", "detail": "5/5 conf"},
+        {"smiles": "CCCCCCCC(=O)O", "phase": "DFT", "status": "running", "detail": "8/10 conf"},
+        {"smiles": "CCCCCC(=O)O", "phase": "DFT", "status": "failed", "detail": "9/10 conf"},
+    ]}
+    # results checkpoint: every molecule actually completed orca_crest
+    results = {
+        "CCO|orca_crest": {"status": "done"},
+        "CCCCCCCC(=O)O|orca_crest": {"status": "done"},
+        "CCCCCC(=O)O|orca_crest": {"status": "done"},
+    }
+    lp = tmp_path / "live.json"; lp.write_text(json.dumps(live))
+    rp = tmp_path / "results.json"; rp.write_text(json.dumps(results))
+    monkeypatch.setenv("AQP_CAMPAIGN_LIVE", str(lp))
+    monkeypatch.setenv("AQP_CAMPAIGN_RESULTS", str(rp))
+
+    client = TestClient(create_app(Services()))
+    body = client.get("/campaigns/live").json()
+
+    assert body["active"] is True
+    assert body["workflows"]["orca_crest"] == {"done": 3, "seen": 3}
+    statuses = [r["status"] for r in body["live"]["detail"]]
+    assert statuses == ["done", "done", "done"]     # stale running/failed reconciled
+    assert body["live"]["running"] == 0             # counter recomputed from reconciled rows

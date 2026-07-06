@@ -229,11 +229,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             except Exception:
                 live = None
         workflows = {}
+        res = {}
         rp = _os.environ.get("AQP_CAMPAIGN_RESULTS")
         if rp and _os.path.isfile(rp):
             try:
+                res = _json.load(open(rp))
                 done, total = Counter(), Counter()
-                for k, v in _json.load(open(rp)).items():
+                for k, v in res.items():
                     wf = k.split("|")[-1]
                     total[wf] += 1
                     if v.get("status") == "done":
@@ -241,6 +243,29 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                 workflows = {wf: {"done": done[wf], "seen": total[wf]} for wf in total}
             except Exception:
                 workflows = {}
+
+        # Reconcile the live snapshot against the durable results checkpoint. The
+        # live file is written mid-run; if the driver exits between its last write
+        # and the final per-molecule aggregation, detail rows can stay stuck on
+        # 'running'/'failed' for molecules that in fact completed. Results win.
+        if live and isinstance(live.get("detail"), list) and res:
+            _phase_wf = {"CREST": "orca_crest", "DFT": "orca_crest"}
+            fixed = 0
+            for row in live["detail"]:
+                if row.get("status") == "done":
+                    continue
+                smi = row.get("smiles")
+                wf = _phase_wf.get((row.get("phase") or "").upper())
+                keys = ([f"{smi}|{wf}"] if wf else []) + \
+                       [k for k in res if k.startswith(f"{smi}|")]
+                if any(res.get(k, {}).get("status") == "done" for k in keys):
+                    row["status"] = "done"
+                    fixed += 1
+            if fixed:
+                # the run is over and everything reconciled: reflect it in the counters
+                live["running"] = sum(1 for r in live["detail"]
+                                      if r.get("status") == "running")
+
         return {"active": bool(live or workflows), "live": live, "workflows": workflows}
 
     @app.get("/campaigns/{cid}")
