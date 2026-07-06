@@ -33,11 +33,19 @@ docker compose up --build                          # app on :7860 + postgres:16
 `postgresql+psycopg://aqp:aqp@db:5432/autoqchem_plus` (change the credentials for
 anything public) and keeps the data in the `pgdata` volume.
 
-## Full app with real compute (ECS/Fargate or a box)
-Mount SSH, point at the cluster + MLIP venv + a database:
+## Compute: per-user by default (public), or a shared pool (self-hosted)
+The full app runs **per-user HPC** by default (docs/modernization/per-user-hpc.md):
+each user attaches their own cluster in **Compute settings** and jobs run under
+their account; a user with no profile gets a `409`. **No shared cluster identity
+is exposed** — safe for public open access. Set `AQP_SECRET_KEY` (encrypts each
+user's stored private key) in any real deployment.
+
+To instead point this box at a **shared maintainer pool** (self-hosted / dev — its
+own cluster account is the default for users without a profile), set
+`AQP_MANAGED_COMPUTE=1` and mount SSH + a database:
 ```bash
 docker run -p 7860:7860 \
-  -e AQP_DEMO_OFFLINE= \
+  -e AQP_DEMO_OFFLINE= -e AQP_MANAGED_COMPUTE=1 -e AQP_SECRET_KEY=<random-32+ chars> \
   -e AQP_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:5432/autoqchem_plus \
   -e AQP_HOFFMAN2_HOST=hoffman2 -e AQP_NNP_DIR=/nnps \
   -v ~/.ssh:/home/appuser/.ssh:ro autoqchem-plus
@@ -47,10 +55,13 @@ docker run -p 7860:7860 \
 | Variable | Purpose |
 |---|---|
 | `AQP_DEMO_OFFLINE` | `1` = offline demo (LocalExecutor + bundled data); empty = full app |
+| `AQP_SECRET_KEY` | encrypts per-user HPC private keys at rest — **set in any real deployment** |
+| `AQP_MANAGED_COMPUTE` | `1` = expose this box's own cluster as a shared pool; unset = per-user only (public) |
 | `AQP_DATABASE_URL` | Postgres DSN for durable persistence; empty string = ephemeral in-memory |
 | `AQP_DATA_DIR` | writable dir for the default SQLite store (containers set `/data`) |
 | `AQP_NO_PERSIST` | set to force an ephemeral in-memory app (ignores the store) |
-| `AQP_HOFFMAN2_HOST` | ssh_config alias for the SGE/SLURM cluster |
+| `AQP_HOFFMAN2_HOST` | ssh_config alias for the shared-pool cluster (with `AQP_MANAGED_COMPUTE`) |
+| `AQP_ADMIN_USERS` / `AQP_ADMIN` | admin users (delete data molecules); deployment-wide admin |
 | `AQP_NNP_DIR` / `AQP_MLIP_PYTHON` | MLIP model dir / isolated Python for UMA/eSEN/MACE |
 
 ## Dataset (HuggingFace Datasets)
