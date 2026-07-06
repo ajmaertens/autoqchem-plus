@@ -9,6 +9,9 @@ dev/self-hosted path -- its own Hoffman2 account), set AQP_MANAGED_COMPUTE=1:
 
 Override the cluster via env: AQP_HOFFMAN2_HOST, AQP_HOFFMAN2_SCRATCH.
 AQP_DEMO_OFFLINE=1 runs the self-contained offline demo (LocalExecutor, no cluster).
+AQP_PRODUCTION=1 runs the hardened full app: durable Postgres (AQP_DATABASE_URL),
+no demo seeding, writes gated by AUTOQCHEM_API_KEY, per-user compute, admins via
+AQP_ADMIN_USERS (docs/modernization/production-v1.md).
 """
 from __future__ import annotations
 
@@ -24,35 +27,50 @@ from .app import create_app
 from .services import Services
 
 
-def build_demo_services(managed_compute: bool = False) -> Services:
-    host = os.environ.get("AQP_HOFFMAN2_HOST", "hoffman2")
-    scratch = os.environ.get("AQP_HOFFMAN2_SCRATCH", "/u/scratch/m/maertens/aqp_runs")
-
-    # Hoffman2-specific invocation: ORCA must be called by full path; Gaussian
-    # runs via the g16 module. Modules loaded per engine on the cluster.
+def _cluster_engines() -> dict:
+    """The QM engine set + Hoffman2 invocation details (ORCA full path, g16 module)."""
     orca_bin = os.environ.get("AQP_ORCA_BIN", "/u/local/apps/orca/6.0.0/openmpi-4.1.6/orca")
     crest_bin = os.environ.get("AQP_CREST_BIN", "/u/home/m/maertens/bin/crest/crest")
-    # crest loads the xtb module (its backend); others load their own module
-    module_map = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0",
-                  "gaussian": "gaussian/g16c02_avx", "crest": "xtb/6.4.1"}
-    engines = {
+    return {
         "xtb": XTBEngine(),
         # descriptor-rich DFT chains: opt -> freq -> SP -> TD-DFT -> NMR
         "orca": ORCAEngine(binary=orca_bin, properties=True),
         "gaussian": GaussianEngine(properties=True),
         "crest": CRESTEngine(binary=crest_bin),  # conformer *source*, not a QM engine
     }
-    # Per-user HPC (docs/modernization/per-user-hpc.md): the public app has NO
-    # shared cluster identity -- each user submits under their OWN account, and a
-    # user with no compute profile gets a 409 asking them to attach one. Setting
-    # AQP_MANAGED_COMPUTE opts a deployment into a maintainer-provided pool (this
-    # box's own Hoffman2 account), the shared default for users without a profile.
-    executor = None
-    if managed_compute:
-        executor = SGEExecutor(SSHRemote(host), scratch, module_map=module_map,
-                               walltime="00:30:00", mem="8G")
+
+
+def _shared_pool_executor():
+    """Build the maintainer's shared-pool executor (this box's own Hoffman2 account).
+    The CALLER decides whether to use it -- per-user compute is the default."""
+    host = os.environ.get("AQP_HOFFMAN2_HOST", "hoffman2")
+    scratch = os.environ.get("AQP_HOFFMAN2_SCRATCH", "/u/scratch/m/maertens/aqp_runs")
+    module_map = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0",
+                  "gaussian": "gaussian/g16c02_avx", "crest": "xtb/6.4.1"}
+    return SGEExecutor(SSHRemote(host), scratch, module_map=module_map,
+                       walltime="00:30:00", mem="8G")
+
+
+def build_demo_services(managed_compute: bool = False) -> Services:
+    # Dev/self-hosted: in-memory, per-user compute by default (managed_compute opts
+    # into this box's shared Hoffman2 pool). No durable store, no seeding.
     services = Services(known_engines=("xtb", "orca", "gaussian"),
-                        executor=executor, engines=engines)
+                        executor=_shared_pool_executor() if managed_compute else None,
+                        engines=_cluster_engines())
+    _register_toy_model(services)
+    return services
+
+
+def build_production_services() -> Services:
+    """Full app for a real deployment (docs/modernization/production-v1.md):
+    durable Postgres store (AQP_DATABASE_URL), writes gated by AUTOQCHEM_API_KEY,
+    per-user compute (AQP_MANAGED_COMPUTE opts into a shared pool), admins via
+    AQP_ADMIN_USERS. NO demo seeding -- the corpus comes from the legacy import and
+    user contributions. Set AQP_SECRET_KEY to encrypt per-user cluster keys."""
+    executor = _shared_pool_executor() if os.environ.get("AQP_MANAGED_COMPUTE") else None
+    services = Services(known_engines=("xtb", "orca", "gaussian"),
+                        executor=executor, engines=_cluster_engines(),
+                        store=_default_store(), api_key=os.environ.get("AUTOQCHEM_API_KEY"))
     _register_toy_model(services)
     return services
 
@@ -285,10 +303,12 @@ def _select_services() -> Services:
     mode = os.environ.get("AQP_DEMO_MODE")
     if mode == "legacy":
         return build_legacy_services()
+    if os.environ.get("AQP_PRODUCTION"):
+        return build_production_services()            # durable, no seed, auth-gated
     if os.environ.get("AQP_DEMO_OFFLINE"):
         return build_offline_services()
-    # Full app: per-user compute by default (no shared cluster identity); opt into
-    # a maintainer-provided pool with AQP_MANAGED_COMPUTE=1 (dev/self-hosted).
+    # Dev full app: in-memory, per-user compute by default (no shared cluster
+    # identity); opt into a maintainer pool with AQP_MANAGED_COMPUTE=1.
     return build_demo_services(managed_compute=bool(os.environ.get("AQP_MANAGED_COMPUTE")))
 
 
