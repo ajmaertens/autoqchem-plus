@@ -125,6 +125,15 @@ class Services:
         self._campaigns: Dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
         self._campaign_counter = 0
 
+        # Lazy corpus (scaling.md P4): keep the *light* working set resident
+        # (molecule metadata + calc summaries) but load the *heavy* per-calc
+        # descriptors/conformers on demand, bounding them with an LRU. Off by
+        # default -> full hydration, unchanged. Only meaningful with a store.
+        self._lazy = os.environ.get("AQP_LAZY_CORPUS", "").strip().lower() in ("1", "true", "yes")
+        self._calc_has_desc: Dict[str, bool] = {}    # calc_id -> has >=1 descriptor (light)
+        self._corpus_cache_cap = int(os.environ.get("AQP_CORPUS_CACHE", "4096"))
+        self._lazy_lru: list = []                    # calc_ids with heavy data resident (LRU order)
+
         if self.store is not None:                   # rebuild working set from the DB
             try:
                 self._hydrate_from_store()
@@ -135,7 +144,9 @@ class Services:
     def _hydrate_from_store(self) -> None:
         from ..execute import JobRecord, JobSpec, JobStatus
 
-        data = self.store.hydrate()
+        # Lazy: pull the LIGHT working set (no descriptor rows / geometries); heavy
+        # per-calc data loads on demand via _descriptors_for / _conformers_for.
+        data = self.store.hydrate_light() if self._lazy else self.store.hydrate()
         for m in data["molecules"]:
             self._molecules[m["inchikey"]] = {
                 "inchikey": m["inchikey"], "canonical_smiles": m["canonical_smiles"],
@@ -161,9 +172,14 @@ class Services:
             self._jobs.put(cid, JobRecord(spec=spec, status=status,
                                           executor=calc.get("executor") or "store",
                                           remote_job_id=calc.get("remote_job_id")))
-            self._descriptors[cid] = calc.get("descriptors", [])
             self._energy[cid] = calc.get("energy_h")
-            self._conformers[cid] = calc.get("conformers", [])
+            if self._lazy:
+                # light only: heavy rows load on demand; keep the has-descriptors flag
+                self._calc_has_desc[cid] = bool(calc.get("has_descriptors"))
+            else:
+                self._descriptors[cid] = calc.get("descriptors", [])
+                self._conformers[cid] = calc.get("conformers", [])
+                self._calc_has_desc[cid] = bool(calc.get("descriptors"))
         self._counter = max(self._counter, max_n)
 
         if (users := self.store.get_state("users")):
@@ -223,6 +239,7 @@ class Services:
         spec = JobSpec(name=cid, command=[engine], metadata=meta)
         self._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
         self._descriptors[cid] = descriptors
+        self._calc_has_desc[cid] = bool(descriptors)
         self._energy[cid] = energy_h
         self._conformers[cid] = conformers
         if self.store is not None:
@@ -239,10 +256,14 @@ class Services:
         return list(self._molecules.values())
 
     def get_molecule(self, inchikey: str) -> dict:
-        try:
-            return self._molecules[inchikey]
-        except KeyError as exc:
-            raise MoleculeNotFound(inchikey) from exc
+        m = self._molecules.get(inchikey)
+        if m is None and self._lazy and self.store is not None:
+            m = self.store.get_molecule(inchikey)     # read-through; cache metadata (small)
+            if m is not None:
+                self._molecules[inchikey] = m
+        if m is None:
+            raise MoleculeNotFound(inchikey)
+        return m
 
     def add_molecule(self, payload: dict) -> dict:
         # derive identity from SMILES when the caller only supplies structure
@@ -276,6 +297,7 @@ class Services:
             self._descriptors.pop(cid, None)
             self._conformers.pop(cid, None)
             self._energy.pop(cid, None)
+            self._calc_has_desc.pop(cid, None)
         self._molecules.pop(inchikey, None)
         for proj in self._projects.values():
             proj.get("molecules", set()).discard(inchikey)
@@ -312,16 +334,51 @@ class Services:
         return rows
 
     def _dataset_row(self, ik: str, m: dict) -> dict:
-        """One enriched dataset-browser row (calc count + representative calc)."""
+        """One enriched dataset-browser row (calc count + representative calc).
+        Uses only the light has-descriptors map -- never loads heavy descriptor
+        rows -- so browse stays cheap under the lazy corpus."""
         calc_ids = self._calc_ids_for(ik)
-        calc_id = next((c for c in calc_ids if self._descriptors.get(c)),   # prefer one w/ descriptors
+        calc_id = next((c for c in calc_ids if self._calc_has_desc.get(c)),   # prefer one w/ descriptors
                        calc_ids[0] if calc_ids else None)
         return {
             "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
             "formula": m.get("formula"), "tags": m.get("tags", []),
             "n_calcs": len(calc_ids), "calc_id": calc_id,
-            "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
+            "has_descriptors": any(self._calc_has_desc.get(c) for c in calc_ids),
         }
+
+    # --- lazy heavy-data access (scaling.md P4) -----------------------------
+    def _lazy_load_calc(self, cid: str) -> None:
+        """Fetch a calc's heavy rows (descriptors + conformers) from the store and
+        cache them, evicting the least-recently-used calc past AQP_CORPUS_CACHE.
+        Only the heavy rows are evicted; the light summary/energy stay resident."""
+        if cid in self._descriptors or not (self._lazy and self.store):
+            return
+        payload = self.store.calc_payload(cid) or {}
+        self._descriptors[cid] = payload.get("descriptors", []) or []
+        self._conformers[cid] = payload.get("conformers", []) or []
+        if payload.get("energy_h") is not None:
+            self._energy.setdefault(cid, payload["energy_h"])
+        self._lazy_lru.append(cid)
+        while len(self._lazy_lru) > self._corpus_cache_cap:
+            old = self._lazy_lru.pop(0)
+            if old != cid:
+                self._descriptors.pop(old, None)
+                self._conformers.pop(old, None)
+
+    def _descriptors_for(self, cid: Optional[str]) -> list:
+        if cid is None:
+            return []
+        if cid not in self._descriptors and self._lazy:
+            self._lazy_load_calc(cid)
+        return self._descriptors.get(cid, [])
+
+    def _conformers_for(self, cid: Optional[str]) -> list:
+        if cid is None:
+            return []
+        if cid not in self._conformers and self._lazy:
+            self._lazy_load_calc(cid)
+        return self._conformers.get(cid, [])
 
     def _cap_selection(self, molecules: list) -> "tuple[list, Optional[dict]]":
         """Bound an interactive-analytics selection to AQP_ANALYTICS_CAP molecules.
@@ -647,6 +704,7 @@ class Services:
                 confs = self._collect_conformers(out, out_dir)
                 rows = self._extract_descriptors(engine_obj, out_dir) + self._geometric_rows(confs)
                 self._descriptors[calc_id] = rows
+                self._calc_has_desc[calc_id] = bool(rows)
                 self._conformers[calc_id] = confs
                 failure_kind, status = result.failure_kind, result.status
             else:
@@ -669,6 +727,7 @@ class Services:
                 # Boltzmann-weight by QM energy when every conformer has one, else equal
                 use_e = energies if all(e is not None for e in energies) else []
                 self._descriptors[calc_id] = boltzmann_aggregate_descriptors(per_conf_rows, use_e)
+                self._calc_has_desc[calc_id] = bool(self._descriptors[calc_id])
                 self._conformers[calc_id] = geoms
                 have = [e for e in energies if e is not None]
                 self._energy[calc_id] = min(have) if have else None
@@ -771,12 +830,12 @@ class Services:
     def get_conformers(self, calc_id: str) -> list:
         if self._jobs.get(calc_id) is None:
             raise KeyError(calc_id)
-        return self._conformers.get(calc_id, [])
+        return self._conformers_for(calc_id)
 
     def get_descriptors(self, calc_id: str) -> list:
         if self._jobs.get(calc_id) is None:
             raise KeyError(calc_id)
-        return self._descriptors.get(calc_id, [])
+        return self._descriptors_for(calc_id)
 
     def descriptors_csv(self, calc_id: str) -> str:
         import csv
@@ -884,7 +943,7 @@ class Services:
             ik = m["inchikey"]
             feat_dicts, energies = [], []
             for cid in self._calc_ids_for(ik):
-                rows = self._descriptors.get(cid) or []
+                rows = self._descriptors_for(cid)
                 descs = [Descriptor(r["name"], r["scope"], r["value"],
                                     atom_index=r.get("atom_index"), atom_label=r.get("atom_label"))
                          for r in rows if r.get("value") is not None]
@@ -935,7 +994,7 @@ class Services:
             if not match:
                 continue
             by_atom: dict = {}
-            for r in (self._descriptors.get(m.get("calc_id")) or []):
+            for r in self._descriptors_for(m.get("calc_id")):
                 if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
                     by_atom.setdefault(r["atom_index"], {})[r["name"]] = r["value"]
             cols = {}
@@ -1030,7 +1089,7 @@ class Services:
                 continue
             matched += 1
             by_atom: dict = defaultdict(dict)
-            for r in (self._descriptors.get(m.get("calc_id")) or []):
+            for r in self._descriptors_for(m.get("calc_id")):
                 if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
                     by_atom[r["atom_index"]][r["name"]] = r["value"]
             for pos, atom_idx in enumerate(match):
