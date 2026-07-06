@@ -9,12 +9,13 @@ FROM python:3.11-slim
 # default would crash on boot trying to create aqp_demo.db in a read-only CWD.
 RUN useradd --create-home --uid 1000 appuser && mkdir -p /data
 
-# RDKit's 2D drawer (rdkit.Chem.Draw.rdMolDraw2D) dynamically links libXrender,
-# libXext AND libexpat at import time -- all absent from python:3.11-slim, so every
-# molecule SVG renders a "structure unavailable" placeholder without them. (Verified
-# in a clean python:3.11-slim: all three are required for the import to succeed.)
+# libx*/libexpat: RDKit's 2D drawer (rdkit.Chem.Draw.rdMolDraw2D) dynamically links
+#   them at import -- absent from python:3.11-slim, every molecule SVG would be a
+#   "structure unavailable" placeholder without them.
+# openssh-client: per-user HPC (SSHRemote) shells out to ssh/scp to submit cluster
+#   jobs -- not shipped by slim, so real compute needs it.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libxrender1 libxext6 libexpat1 \
+    && apt-get install -y --no-install-recommends libxrender1 libxext6 libexpat1 openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

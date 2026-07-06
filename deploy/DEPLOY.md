@@ -54,8 +54,11 @@ docker run -p 7860:7860 \
 ## Environment reference
 | Variable | Purpose |
 |---|---|
-| `AQP_DEMO_OFFLINE` | `1` = offline demo (LocalExecutor + bundled data); empty = full app |
+| `AQP_PRODUCTION` | `1` = hardened full app: durable store, **no demo seeding**, writes gated by `AUTOQCHEM_API_KEY`, per-user compute, admins via `AQP_ADMIN_USERS` |
+| `AQP_DEMO_OFFLINE` | `1` = offline demo (LocalExecutor + bundled data); empty = dev full app |
+| `AUTOQCHEM_API_KEY` | write-gate key (`X-API-Key`); required for writes in production |
 | `AQP_SECRET_KEY` | encrypts per-user HPC private keys at rest — **set in any real deployment** |
+| `AQP_SSH_CONTROL_DIR` | writable dir for the SSH ControlMaster socket (point off `~/.ssh` when the key is mounted read-only) |
 | `AQP_MANAGED_COMPUTE` | `1` = expose this box's own cluster as a shared pool; unset = per-user only (public) |
 | `AQP_DATABASE_URL` | Postgres DSN for durable persistence; empty string = ephemeral in-memory |
 | `AQP_DATA_DIR` | writable dir for the default SQLite store (containers set `/data`) |

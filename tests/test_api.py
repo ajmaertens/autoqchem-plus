@@ -1003,3 +1003,33 @@ def test_delete_gate_private_vs_public(monkeypatch):
     assert services.can_delete_molecule(priv, "bob") is False              # not bob's
     assert services.can_delete_molecule(priv, "boss") is True              # admin
     assert services.can_delete_molecule(pub, "bob") is True                # public no-data mistake
+
+
+def test_production_entrypoint_hardened(monkeypatch, tmp_path):
+    """AQP_PRODUCTION: durable store, writes gated by AUTOQCHEM_API_KEY, per-user
+    compute (no shared executor), and NO demo seeding."""
+    monkeypatch.setenv("AQP_DATABASE_URL", f"sqlite:///{tmp_path/'prod.db'}")
+    monkeypatch.setenv("AUTOQCHEM_API_KEY", "prod-key")
+    monkeypatch.delenv("AQP_MANAGED_COMPUTE", raising=False)
+    from autoqchem_plus.api import demo
+    services = demo.build_production_services()
+    assert services.store is not None                      # durable
+    assert services.api_key == "prod-key"                  # writes gated
+    assert services.executor is None                       # per-user only (no managed pool)
+    assert services.list_molecules() == []                 # NOT seeded with the acids
+
+    # AQP_MANAGED_COMPUTE opts into the shared pool
+    monkeypatch.setenv("AQP_MANAGED_COMPUTE", "1")
+    from autoqchem_plus.execute.remote import SGEExecutor
+    assert isinstance(demo.build_production_services().executor, SGEExecutor)
+
+
+def test_ssh_control_path_configurable(monkeypatch, tmp_path):
+    """AQP_SSH_CONTROL_DIR relocates the ControlMaster socket off ~/.ssh (so a
+    read-only key mount in a container doesn't break it)."""
+    monkeypatch.setenv("AQP_SSH_CONTROL_DIR", str(tmp_path / "ctl"))
+    from autoqchem_plus.execute.remote import SSHRemote
+    r = SSHRemote("hoffman2")
+    assert str(tmp_path / "ctl") in r._ctl and r._ctl.endswith("aqp_cm_%C")
+    assert (tmp_path / "ctl").is_dir()                      # created
+    assert any("ControlPath=" + r._ctl == o for o in r._opts())

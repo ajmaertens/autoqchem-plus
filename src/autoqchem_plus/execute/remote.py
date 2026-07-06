@@ -73,8 +73,15 @@ class SSHRemote:
         self._runner = runner
         self._tries = tries
         self._backoff = backoff
-        # one multiplexed control socket per (host,port,user); %C keeps it short
-        self._ctl = os.path.expanduser("~/.ssh/aqp_cm_%C")
+        # One multiplexed control socket per (host,port,user); %C keeps it short.
+        # AQP_SSH_CONTROL_DIR relocates it off ~/.ssh so a read-only key mount (the
+        # container case) doesn't break the socket -- point it at a writable dir.
+        ctl_dir = os.path.expanduser(os.environ.get("AQP_SSH_CONTROL_DIR", "~/.ssh"))
+        try:
+            os.makedirs(ctl_dir, exist_ok=True)
+        except OSError:
+            pass
+        self._ctl = os.path.join(ctl_dir, "aqp_cm_%C")
 
     def _opts(self) -> list:
         # Per-user identity is passed via -o (accepted by both ssh AND scp, unlike
