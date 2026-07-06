@@ -91,6 +91,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="authentication required")
         return user
 
+    def require_admin(user: str = Depends(require_user)) -> str:
+        if not services.is_admin(user):
+            raise HTTPException(status_code=403, detail="admin only")
+        return user
+
     @app.get("/health", response_model=Health)
     def health():
         return Health(version=__version__, engines=list(services.known_engines))
@@ -225,6 +230,29 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    # --- moderation: admin review queue (admin only) ---
+    @app.get("/admin/submissions")
+    def admin_submissions(admin: str = Depends(require_admin)):
+        return services.admin_submissions()
+
+    @app.post("/admin/submissions/{sid}/approve")
+    def approve_submission(sid: str, body: dict = Body(default={}), admin: str = Depends(require_admin)):
+        try:
+            return services.approve_submission(sid, admin, tag=body.get("tag"), note=body.get("note"))
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"submission {sid} not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/admin/submissions/{sid}/reject")
+    def reject_submission(sid: str, body: dict = Body(default={}), admin: str = Depends(require_admin)):
+        try:
+            return services.reject_submission(sid, admin, note=body.get("note"))
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"submission {sid} not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     # --- molecules: read open ---
     @app.get("/molecules", response_model=List[MoleculeOut])
     def list_molecules():
@@ -246,17 +274,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.delete("/molecules/{inchikey}", dependencies=[Depends(require_api_key)])
     def delete_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):
-        # Policy: a molecule with NO calculation data is a mistake anyone with write
-        # access may remove; deleting one that HAS data requires an admin -- so the
-        # curated dataset can't be clobbered by a stray click.
+        # Policy (moderation.md): admin deletes anything; a contributor deletes their
+        # own staged (private) molecule; a no-data mistake anyone may clean up; a
+        # public molecule with data is admin-only, so the curated corpus is protected.
         try:
             services.get_molecule(inchikey)
         except (KeyError, MoleculeNotFound):
             raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
-        if services.molecule_has_data(inchikey) and not services.is_admin(user):
+        if not services.can_delete_molecule(inchikey, user):
             raise HTTPException(
                 status_code=403,
-                detail="this molecule has calculation data — only an admin can delete it")
+                detail="this molecule is in the shared corpus — only an admin can delete it")
         services.delete_molecule(inchikey)
         return {"deleted": inchikey}
 

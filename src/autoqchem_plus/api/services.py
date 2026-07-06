@@ -723,6 +723,65 @@ class Services:
         del self._submissions[sid]
         self._persist_submissions()
 
+    # --- moderation: admin review ----------------------------------------------
+    def admin_submissions(self) -> list:
+        """The moderation queue -- every submission, pending first."""
+        order = {"pending": 0, "approved": 1, "rejected": 2}
+        return sorted(self._submissions.values(),
+                      key=lambda s: (order.get(s["status"], 9), s["created_at"]))
+
+    def approve_submission(self, sid: str, admin: str, tag: Optional[str] = None,
+                           note: Optional[str] = None) -> dict:
+        """Promote a pending submission's molecules private -> public under a tag,
+        stamping provenance. The ONLY path (besides seed/import) to public."""
+        from datetime import datetime
+        s = self._submissions.get(sid)
+        if s is None:
+            raise KeyError(sid)
+        if s["status"] != "pending":
+            raise ValueError("submission already reviewed")
+        final_tag = (tag or s.get("proposed_tag") or "").strip()
+        for ik in s.get("inchikeys", []):
+            m = self._molecules.get(ik)
+            if m is not None:
+                m["visibility"] = "public"
+                if final_tag:
+                    m["tags"] = sorted(set(m.get("tags", [])) | {final_tag})
+            if self.store is not None:
+                try:
+                    self.store.set_public(ik, final_tag or None)
+                except Exception:
+                    pass
+        s.update({"status": "approved", "reviewed_by": admin, "proposed_tag": final_tag,
+                  "reviewed_at": datetime.utcnow().isoformat(), "decision_note": note})
+        self._persist_submissions()
+        return s
+
+    def reject_submission(self, sid: str, admin: str, note: Optional[str] = None) -> dict:
+        """Decline a submission -- the contributor's molecules stay private (nothing
+        deleted); they see the note and can fix + resubmit."""
+        from datetime import datetime
+        s = self._submissions.get(sid)
+        if s is None:
+            raise KeyError(sid)
+        if s["status"] != "pending":
+            raise ValueError("submission already reviewed")
+        s.update({"status": "rejected", "reviewed_by": admin,
+                  "reviewed_at": datetime.utcnow().isoformat(), "decision_note": note})
+        self._persist_submissions()
+        return s
+
+    def can_delete_molecule(self, inchikey: str, user: Optional[str]) -> bool:
+        """Admin deletes anything. A PRIVATE molecule is deletable only by its own
+        contributor (staging is yours alone). A PUBLIC molecule: a no-data mistake
+        anyone may clean up, but one with data is admin-only (protect the corpus)."""
+        if self.is_admin(user):
+            return True
+        m = self._molecules.get(inchikey, {})
+        if m.get("visibility") == "private":
+            return m.get("contributor") == user
+        return not self.molecule_has_data(inchikey)
+
     @staticmethod
     def _matches_smarts(smiles: str, smarts) -> bool:
         from rdkit import Chem

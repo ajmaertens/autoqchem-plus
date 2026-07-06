@@ -136,6 +136,21 @@ class SqlStore:
             stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula, viewer)
             return int(s.scalar(stmt) or 0)
 
+    def set_public(self, inchikey: str, tag: Optional[str] = None) -> bool:
+        """Promote a molecule into the canonical corpus (visibility=public) and
+        optionally apply a tag -- the admin-approval step (moderation.md)."""
+        with Session(self.engine) as s:
+            mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
+            if mol is None:
+                return False
+            mol.visibility = "public"
+            if tag:
+                t = s.scalar(select(Tag).where(Tag.name == tag)) or Tag(name=tag)
+                if t not in mol.tags:
+                    mol.tags.append(t)
+            s.commit()
+            return True
+
     def delete_molecule(self, inchikey: str) -> bool:
         """Remove a molecule and everything under it (calcs -> conformers ->
         descriptors cascade via the ORM relationships). Returns False if absent."""
