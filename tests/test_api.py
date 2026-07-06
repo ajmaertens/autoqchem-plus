@@ -661,3 +661,45 @@ def test_analytics_result_is_cached():
     mols = services.browse_molecules()
     assert "cached" not in services.analyze_dataset(mols)       # first: computed
     assert services.analyze_dataset(mols)["cached"] is True     # second: served from cache
+
+
+def test_lazy_corpus_defers_heavy_data(tmp_path, monkeypatch):
+    """AQP_LAZY_CORPUS: boot keeps the light working set resident but loads
+    descriptors/conformers on demand, bounded by an LRU."""
+    from autoqchem_plus.persistence.store import SqlStore
+    url = f"sqlite:///{tmp_path/'lazy.db'}"
+
+    seed = Services(store=SqlStore(url))                       # eager writer seeds the DB
+    for i in range(4):
+        ik = seed.add_molecule({"canonical_smiles": "C" * (i + 1) + "O", "tags": ["t"]})["inchikey"]
+        seed.add_completed_calc(
+            ik, "orca",
+            descriptors=[{"name": "homo", "scope": "global", "atom_index": None,
+                          "atom_label": None, "value": -8.0 - i, "units": "eV"}],
+            conformers=[{"energy_h": -1.0, "xyz": "1\n\nH 0 0 0\n"}], energy_h=-1.0)
+
+    monkeypatch.setenv("AQP_LAZY_CORPUS", "1")
+    monkeypatch.setenv("AQP_CORPUS_CACHE", "2")
+    lazy = Services(store=SqlStore(url))
+    assert lazy._lazy is True
+    # boot: metadata + light summary resident; heavy rows NOT loaded
+    assert len(lazy._molecules) == 4
+    assert lazy._descriptors == {} and lazy._conformers == {}
+    assert any(lazy._calc_has_desc.values())
+
+    # browse is correct without loading any heavy data
+    page = lazy.browse_molecules_page(limit=10)
+    assert page["total"] == 4
+    row = page["items"][0]
+    assert row["n_calcs"] == 1 and row["has_descriptors"] is True and row["calc_id"]
+    assert lazy._descriptors == {}                            # browsing loaded nothing heavy
+
+    # accessing descriptors triggers the on-demand load + caches it
+    d = lazy.get_descriptors(row["calc_id"])
+    assert d and d[0]["name"] == "homo"
+    assert row["calc_id"] in lazy._descriptors
+
+    # loading all 4 keeps the heavy cache bounded to AQP_CORPUS_CACHE
+    for it in page["items"]:
+        assert lazy.get_descriptors(it["calc_id"])[0]["name"] == "homo"
+    assert len(lazy._lazy_lru) <= 2 and len(lazy._descriptors) <= 2

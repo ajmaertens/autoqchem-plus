@@ -200,6 +200,52 @@ class SqlStore:
                     "descriptors": descriptors, "conformers": geoms})
             return {"molecules": molecules, "calculations": calculations}
 
+    def get_molecule(self, inchikey: str) -> Optional[dict]:
+        """One molecule's metadata (no calcs) -- for lazy read-through."""
+        with Session(self.engine) as s:
+            m = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
+            if m is None:
+                return None
+            return {"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
+                    "inchi": m.inchi, "formula": m.formula,
+                    "tags": sorted(t.name for t in m.tags)}
+
+    def hydrate_light(self) -> dict:
+        """Molecules + LIGHT calc summaries: no descriptor rows or geometries, just
+        a ``has_descriptors`` flag. For a lazy corpus that keeps the small working
+        set resident and loads heavy per-calc data on demand (scaling.md P4)."""
+        from .models import Conformer
+        with Session(self.engine) as s:
+            molecules = [{"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
+                          "inchi": m.inchi, "formula": m.formula,
+                          "tags": sorted(t.name for t in m.tags)}
+                         for m in s.scalars(select(Molecule))]
+            # one query: which calcs have >=1 descriptor (via their conformers)
+            with_desc = set(s.scalars(
+                select(Conformer.calculation_id)
+                .join(Descriptor, Descriptor.conformer_id == Conformer.id).distinct()))
+            calcs = [{"external_id": c.external_id, "inchikey": c.molecule.inchikey,
+                      "engine": c.method.engine if c.method else "", "workflow": c.workflow,
+                      "status": c.status, "failure_kind": c.failure_kind, "energy_h": c.energy_h,
+                      "executor": c.executor, "remote_job_id": c.remote_job_id,
+                      "has_descriptors": c.id in with_desc}
+                     for c in s.scalars(select(Calculation))]
+            return {"molecules": molecules, "calculations": calcs}
+
+    def calc_payload(self, external_id: str) -> Optional[dict]:
+        """One calc's heavy data (descriptors + conformer geometries), by external
+        id -- the on-demand load behind the lazy corpus cache."""
+        with Session(self.engine) as s:
+            calc = s.scalar(select(Calculation).where(Calculation.external_id == external_id))
+            if calc is None:
+                return None
+            confs = sorted(calc.conformers, key=lambda c: c.conf_index)
+            descriptors = [{"name": d.name, "scope": d.scope, "atom_index": d.atom_index,
+                            "atom_label": d.atom_label, "value": d.value, "units": d.units}
+                           for d in (confs[0].descriptors if confs else [])]
+            geoms = [{"energy_h": c.energy, "xyz": c.geometry_xyz} for c in confs if c.geometry_xyz]
+            return {"descriptors": descriptors, "conformers": geoms, "energy_h": calc.energy_h}
+
     # --- small key/JSON app state (users, projects) ---
     def get_state(self, key: str):
         with Session(self.engine) as s:
