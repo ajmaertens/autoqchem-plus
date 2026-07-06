@@ -809,20 +809,37 @@ class Services:
         if cached is not None:
             return cached
         mol_row = self.get_molecule(inchikey)             # raises MoleculeNotFound
-        from rdkit import Chem
-        from rdkit.Chem.Draw import rdMolDraw2D
-
-        mol = Chem.MolFromSmiles(mol_row["canonical_smiles"])
-        drawer = rdMolDraw2D.MolDraw2DSVG(320, 240)
-        opts = drawer.drawOptions()
-        opts.clearBackground = False
-        drawer.DrawMolecule(mol)
-        drawer.FinishDrawing()
-        svg = drawer.GetDrawingText()
+        svg = self._render_svg(mol_row["canonical_smiles"])
         if len(self._svg_cache) > 16384:                  # simple bound; drop and refill
             self._svg_cache.clear()
         self._svg_cache[inchikey] = svg
         return svg
+
+    _SVG_PLACEHOLDER = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" '
+        'viewBox="0 0 320 240"><rect width="320" height="240" fill="none"/>'
+        '<text x="160" y="120" text-anchor="middle" dominant-baseline="middle" '
+        'font-family="sans-serif" font-size="13" fill="#94a3b8">structure unavailable</text></svg>')
+
+    def _render_svg(self, smiles: str) -> str:
+        """RDKit 2D depiction, or a neutral placeholder if drawing is unavailable.
+        rdMolDraw2D links libXrender/libXext at import -- if the host lacks them
+        (or the SMILES won't parse) we degrade to a placeholder instead of 500ing
+        the whole thumbnail grid."""
+        try:
+            from rdkit import Chem
+            from rdkit.Chem.Draw import rdMolDraw2D
+
+            mol = Chem.MolFromSmiles(smiles)
+            if mol is None:
+                return self._SVG_PLACEHOLDER
+            drawer = rdMolDraw2D.MolDraw2DSVG(320, 240)
+            drawer.drawOptions().clearBackground = False
+            drawer.DrawMolecule(mol)
+            drawer.FinishDrawing()
+            return drawer.GetDrawingText()
+        except Exception:
+            return self._SVG_PLACEHOLDER
 
     def calculation_id(self, record: JobRecord) -> str:
         for k, v in self._jobs.all().items():
