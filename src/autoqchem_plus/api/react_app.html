@@ -851,9 +851,11 @@ function App(){
         <div className="hint" style=${{marginTop:'4px'}}>Core atoms are aligned across molecules; their atomic features (e.g. <span className="mono">core2_O_npa_charge</span>) fold into the descriptor pool used by the analysis and prediction below.</div>
         ${mcs==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>finding maximum common substructure…</div>`:
           mcs&&mcs.note?html`<div className="empty">${mcs.note}</div>`:
-          mcs&&html`<div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
+          mcs&&html`<div>
+            ${mcs.sampled?html`<div className="hint">From a representative sample of ${mcs.sampled.n} of ${mcs.sampled.of} molecules.</div>`:''}
+            <div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
             <div style=${{flex:'0 0 auto'}}>
-              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
+              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img loading="lazy" src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
               <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${mcs.smarts}</div>
               <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${mcs.source==='mcs'?'MCS':'query'} · ${mcs.n_atoms} core atoms · matched <span className="energy">${mcs.n_matched}</span>/${mcs.n_molecules}</div>
             </div>
@@ -865,7 +867,7 @@ function App(){
                 </tbody></table><div className="mut" style=${{fontSize:'11.5px',marginTop:'6px'}}>mean ± std of each atomic descriptor at every core atom, across the ${mcs.n_matched} matched molecules</div>`
                 :html`<div className="empty">core found, but these molecules carry no atomic descriptors to aggregate</div>`;})()}
             </div>
-          </div>`}
+          </div></div>`}
       </div>
       <div className="divide">
         <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
@@ -876,6 +878,7 @@ function App(){
         ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>analyzing…</div>`:
           analytics&&analytics.note?html`<div className="empty">${analytics.note}</div>`:
           analytics&&html`<div style=${{marginTop:'12px'}}>
+            ${analytics.sampled?html`<div className="hint">Analyzing a representative sample of ${analytics.sampled.n} of ${analytics.sampled.of} molecules (set AQP_ANALYTICS_CAP to change).</div>`:''}
             <div className="mono" style=${{fontSize:'13px'}}>${analytics.n_molecules} molecules × ${analytics.n_features} features ·
               pruned to <span className="energy">${analytics.pruned.kept.length}</span> (dropped ${analytics.pruned.dropped.length}) ·
               ${analytics.near_constant.length} near-constant · <span className="energy">${analytics.clusters.n_clusters}</span> clusters

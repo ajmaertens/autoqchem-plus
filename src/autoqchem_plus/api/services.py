@@ -103,6 +103,11 @@ class Services:
         self._descriptors: Dict[str, list] = {}      # calc_id -> [descriptor row dicts]
         self._conformers: Dict[str, list] = {}       # calc_id -> [{energy_h, xyz}]
         self._svg_cache: Dict[str, str] = {}         # inchikey -> rendered 2D SVG (render-once)
+        # interactive analytics never process more than this many molecules -- a
+        # deterministic sample is used above it, and results are cached by
+        # (selection, params) so a standing dataset is computed once (scaling.md P3)
+        self._analytics_cap = int(os.environ.get("AQP_ANALYTICS_CAP", "3000"))
+        self._analytics_cache: Dict[str, dict] = {}
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
@@ -317,6 +322,18 @@ class Services:
             "n_calcs": len(calc_ids), "calc_id": calc_id,
             "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
         }
+
+    def _cap_selection(self, molecules: list) -> "tuple[list, Optional[dict]]":
+        """Bound an interactive-analytics selection to AQP_ANALYTICS_CAP molecules.
+        Above the cap, take a deterministic inchikey-strided sample (representative
+        + stable, so the cache key is stable). Returns (molecules, sampled|None)."""
+        n = len(molecules)
+        if n <= self._analytics_cap:
+            return molecules, None
+        ordered = sorted(molecules, key=lambda m: m["inchikey"])
+        step = n / self._analytics_cap
+        sampled = [ordered[int(i * step)] for i in range(self._analytics_cap)]
+        return sampled, {"n": len(sampled), "of": n}
 
     def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
                               smiles: Optional[str] = None, limit: int = 48,
@@ -982,6 +999,7 @@ class Services:
 
         from ..analytics.substructure import find_mcs
 
+        molecules, sampled = self._cap_selection(molecules)   # bounded MCS at scale (P3)
         pairs = [(m, self._molecules[m["inchikey"]]["canonical_smiles"])
                  for m in molecules if m["inchikey"] in self._molecules]
         if len(pairs) < 2:
@@ -1027,30 +1045,53 @@ class Services:
                             "std": round(float(np.std(v)), 5), "n": len(v)}
                      for name, v in per_pos[pos].items() if v}
             positions.append({"position": pos, "element": element, "features": feats})
-        return {"smarts": smarts, "source": source, "n_atoms": n_pos,
-                "n_molecules": len(pairs), "n_matched": matched, "positions": positions}
+        out = {"smarts": smarts, "source": source, "n_atoms": n_pos,
+               "n_molecules": len(pairs), "n_matched": matched, "positions": positions}
+        if sampled:
+            out["sampled"] = sampled
+        return out
 
     def substructure_svg(self, smarts: str) -> str:
-        """Render a SMARTS query as an SVG (for the common-substructure panel)."""
+        """Render a SMARTS query as an SVG (for the common-substructure panel).
+        Invalid SMARTS -> ValueError (400); a drawing failure (e.g. a missing draw
+        lib) -> placeholder, never a 500 -- mirrors molecule_svg."""
         from rdkit import Chem
-        from rdkit.Chem.Draw import rdMolDraw2D
 
         query = Chem.MolFromSmarts(smarts)
         if query is None:
             raise ValueError(f"invalid SMARTS: {smarts}")
-        d = rdMolDraw2D.MolDraw2DSVG(320, 200)
-        d.drawOptions().clearBackground = False
-        rdMolDraw2D.PrepareAndDrawMolecule(d, query)
-        d.FinishDrawing()
-        return d.GetDrawingText()
+        try:
+            from rdkit.Chem.Draw import rdMolDraw2D
+
+            d = rdMolDraw2D.MolDraw2DSVG(320, 200)
+            d.drawOptions().clearBackground = False
+            rdMolDraw2D.PrepareAndDrawMolecule(d, query)
+            d.FinishDrawing()
+            return d.GetDrawingText()
+        except Exception:
+            return self._SVG_PLACEHOLDER
 
     def analyze_dataset(self, molecules: list, preset: str = "all",
                         aggregation: str = "mean", corr_threshold: float = 0.95,
                         n_neighbors: Optional[int] = None) -> dict:
-        """Feature analytics over the queried molecules' descriptor matrix."""
+        """Feature analytics over the queried molecules' descriptor matrix.
+
+        Bounded + cached (scaling.md P3): above AQP_ANALYTICS_CAP molecules a
+        deterministic sample is analyzed (reported as ``sampled``), and the result
+        is memoized by (selection, params) so a standing dataset -- e.g. a tag on
+        the 58k corpus -- is only computed once."""
+        import hashlib
         import numpy as np
 
         from ..analytics import analyze_matrix
+
+        molecules, sampled = self._cap_selection(molecules)
+        ckey = hashlib.sha256(repr((
+            tuple(sorted(m["inchikey"] for m in molecules)),
+            preset, aggregation, corr_threshold, n_neighbors)).encode()).hexdigest()[:16]
+        hit = self._analytics_cache.get(ckey)
+        if hit is not None:
+            return {**hit, "cached": True}
 
         columns, rows = self.export_descriptor_matrix(molecules, preset=preset,
                                                       aggregation=aggregation, include_substructure=True)
@@ -1066,6 +1107,11 @@ class Services:
         X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
         result = analyze_matrix(X, columns, corr_threshold=corr_threshold, n_neighbors=n_neighbors)
         result["molecules"] = mol_ids
+        if sampled:
+            result["sampled"] = sampled
+        if len(self._analytics_cache) > 64:              # simple bound; drop and refill
+            self._analytics_cache.clear()
+        self._analytics_cache[ckey] = result
         return result
 
     @staticmethod
@@ -1204,6 +1250,7 @@ class Services:
 
     def dataset_feature_columns(self, molecules: list, preset: str = "all",
                                 aggregation: str = "mean") -> dict:
+        molecules, _ = self._cap_selection(molecules)         # bound the pivot at scale (P3)
         columns, _ = self.export_descriptor_matrix(molecules, preset=preset,
                                                    aggregation=aggregation, include_substructure=True)
         return {"columns": columns,
