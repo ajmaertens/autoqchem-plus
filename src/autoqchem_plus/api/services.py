@@ -162,7 +162,7 @@ class Services:
         for m in data["molecules"]:
             self._molecules[m["inchikey"]] = {
                 "inchikey": m["inchikey"], "canonical_smiles": m["canonical_smiles"],
-                "inchi": m.get("inchi"), "formula": m.get("formula"), "tags": m.get("tags", [])}
+                "inchi": m.get("inchi"), "formula": m.get("formula"), "tags": (m.get("tags") or [])}
         max_n = 0
         for calc in data["calculations"]:
             cid = calc.get("external_id")
@@ -484,7 +484,7 @@ class Services:
         # derive identity from SMILES when the caller only supplies structure
         if not payload.get("inchikey"):
             payload = {**payload, **self._identity_from_smiles(payload["canonical_smiles"])}
-        payload.setdefault("tags", [])
+        payload["tags"] = payload.get("tags") or []    # coerce None (Pydantic default) -> []
         # Moderation (moderation.md): a logged-in user's molecule is staged PRIVATE
         # (theirs, not in the shared corpus yet); seed/import/anonymous adds are
         # public. Public wins on re-add (never downgrade an approved molecule).
@@ -537,7 +537,7 @@ class Services:
 
     # --- dataset browsing / query (Phase C) ---
     def list_tags(self) -> List[str]:
-        return sorted({t for m in self._molecules.values() for t in m.get("tags", [])})
+        return sorted({t for m in self._molecules.values() for t in (m.get("tags") or [])})
 
     @staticmethod
     def _visible(m: dict, viewer: Optional[str]) -> bool:
@@ -562,7 +562,7 @@ class Services:
         for ik, m in self._molecules.items():
             if not self._visible(m, viewer):
                 continue
-            if tag and tag not in m.get("tags", []):
+            if tag and tag not in (m.get("tags") or []):
                 continue
             if smiles and smiles.lower() not in m["canonical_smiles"].lower():
                 continue
@@ -580,7 +580,7 @@ class Services:
                        calc_ids[0] if calc_ids else None)
         return {
             "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
-            "formula": m.get("formula"), "tags": m.get("tags", []),
+            "formula": m.get("formula"), "tags": (m.get("tags") or []),
             "n_calcs": len(calc_ids), "calc_id": calc_id,
             "has_descriptors": any(self._calc_has_desc.get(c) for c in calc_ids),
             "visibility": m.get("visibility", "public"),
@@ -681,7 +681,7 @@ class Services:
             return sorted(ik for ik in (ref or []) if mine_private(ik))
         if kind == "tag":
             return sorted(ik for ik, m in self._molecules.items()
-                          if ref in m.get("tags", []) and mine_private(ik))
+                          if ref in (m.get("tags") or []) and mine_private(ik))
         if kind == "project":
             proj = self._projects.get(ref)
             pool = proj["molecules"] if proj and proj.get("owner") == submitter else set()
@@ -746,7 +746,7 @@ class Services:
             if m is not None:
                 m["visibility"] = "public"
                 if final_tag:
-                    m["tags"] = sorted(set(m.get("tags", [])) | {final_tag})
+                    m["tags"] = sorted(set((m.get("tags") or [])) | {final_tag})
             if self.store is not None:
                 try:
                     self.store.set_public(ik, final_tag or None)

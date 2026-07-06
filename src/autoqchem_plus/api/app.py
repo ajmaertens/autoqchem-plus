@@ -482,10 +482,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             svg = services.molecule_svg(inchikey)
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
-        # An SVG is immutable for an inchikey (its identity) -> let the browser/CDN
-        # cache it forever instead of re-fetching on every scroll (scaling.md).
+        # A real depiction is immutable for an inchikey -> cache it forever (fast
+        # scroll). But the "structure unavailable" placeholder (a missing draw lib /
+        # transient failure) must NOT be cached immutably, or a browser keeps showing
+        # it after the render is fixed -> re-fetch it next load instead.
+        placeholder = "structure unavailable" in svg
+        cache = "no-store" if placeholder else "public, max-age=31536000, immutable"
         return Response(content=svg, media_type="image/svg+xml",
-                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+                        headers={"Cache-Control": cache})
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
     def get_calculation(calc_id: str):
