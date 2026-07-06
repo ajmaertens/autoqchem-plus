@@ -114,7 +114,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/auth/me")
     def me(user: str = Depends(require_user)):
-        return {"username": user}
+        return {"username": user, "is_admin": services.is_admin(user)}
 
     # --- projects / folders ---
     @app.post("/projects", response_model=ProjectOut, status_code=201)
@@ -171,6 +171,22 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
               dependencies=[Depends(require_api_key)])
     def add_molecule(mol: MoleculeIn):
         return services.add_molecule(mol.model_dump())
+
+    @app.delete("/molecules/{inchikey}", dependencies=[Depends(require_api_key)])
+    def delete_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):
+        # Policy: a molecule with NO calculation data is a mistake anyone with write
+        # access may remove; deleting one that HAS data requires an admin -- so the
+        # curated dataset can't be clobbered by a stray click.
+        try:
+            services.get_molecule(inchikey)
+        except (KeyError, MoleculeNotFound):
+            raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
+        if services.molecule_has_data(inchikey) and not services.is_admin(user):
+            raise HTTPException(
+                status_code=403,
+                detail="this molecule has calculation data — only an admin can delete it")
+        services.delete_molecule(inchikey)
+        return {"deleted": inchikey}
 
     # --- calculations: submit gated, status open ---
     @app.post("/calculations", response_model=CalculationOut, status_code=202,

@@ -31,6 +31,7 @@ class _User:
     username: str
     salt: str
     pw_hash: str
+    is_admin: bool = False
 
 
 @dataclass
@@ -38,15 +39,23 @@ class UserStore:
     _users: Dict[str, _User] = field(default_factory=dict)
     _tokens: Dict[str, str] = field(default_factory=dict)   # token -> username
 
-    def register(self, username: str, password: str) -> str:
+    def register(self, username: str, password: str, is_admin: bool = False) -> str:
         username = username.strip()
         if not username or not password:
             raise ValueError("username and password are required")
         if username in self._users:
             raise ValueError(f"username {username!r} is taken")
         salt, pw_hash = hash_password(password)
-        self._users[username] = _User(username, salt, pw_hash)
+        self._users[username] = _User(username, salt, pw_hash, is_admin=is_admin)
         return self.issue_token(username)
+
+    def is_admin(self, username: Optional[str]) -> bool:
+        user = self._users.get(username) if username else None
+        return bool(user and user.is_admin)
+
+    def set_admin(self, username: str, is_admin: bool = True) -> None:
+        if username in self._users:
+            self._users[username].is_admin = is_admin
 
     def authenticate(self, username: str, password: str) -> str:
         user = self._users.get(username)
@@ -67,10 +76,11 @@ class UserStore:
 
     def dump(self) -> dict:
         """Serialize users + sessions for durable persistence."""
-        return {"users": {u: {"salt": v.salt, "pw_hash": v.pw_hash} for u, v in self._users.items()},
+        return {"users": {u: {"salt": v.salt, "pw_hash": v.pw_hash, "is_admin": v.is_admin}
+                          for u, v in self._users.items()},
                 "tokens": dict(self._tokens)}
 
     def load(self, data: dict) -> None:
         for u, d in (data.get("users") or {}).items():
-            self._users[u] = _User(u, d["salt"], d["pw_hash"])
+            self._users[u] = _User(u, d["salt"], d["pw_hash"], is_admin=d.get("is_admin", False))
         self._tokens.update(data.get("tokens") or {})
