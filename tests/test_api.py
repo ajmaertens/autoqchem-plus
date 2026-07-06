@@ -619,3 +619,45 @@ def test_molecule_svg_degrades_gracefully():
     assert "<svg" in good and "structure unavailable" not in good
     bad = services._render_svg("<<not a smiles>>")
     assert "structure unavailable" in bad          # placeholder, no exception
+
+
+def test_analytics_caps_and_samples_large_selection(monkeypatch):
+    """Above AQP_ANALYTICS_CAP, analytics runs on a deterministic sample and says so."""
+    monkeypatch.setenv("AQP_ANALYTICS_CAP", "5")
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    services = Services()
+    rng = np.random.default_rng(0)
+    for i in range(12):
+        ik = f"CAP{i:03d}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": []}
+        cid = f"cc{i}"
+        services._jobs.put(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = [
+            {"name": "a", "scope": "global", "atom_index": None, "atom_label": None, "value": float(rng.normal()), "units": ""},
+            {"name": "b", "scope": "global", "atom_index": None, "atom_label": None, "value": float(rng.normal()), "units": ""}]
+    mols = services.browse_molecules()
+    assert len(mols) == 12
+    res = services.analyze_dataset(mols)
+    assert res["sampled"] == {"n": 5, "of": 12}                 # capped + reported
+    assert res["n_molecules"] <= 5
+
+
+def test_analytics_result_is_cached():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    services = Services()
+    rng = np.random.default_rng(1)
+    for i in range(6):
+        ik = f"CACHE{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": []}
+        cid = f"k{i}"
+        services._jobs.put(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = [
+            {"name": "a", "scope": "global", "atom_index": None, "atom_label": None, "value": float(rng.normal()), "units": ""},
+            {"name": "b", "scope": "global", "atom_index": None, "atom_label": None, "value": float(rng.normal()), "units": ""}]
+    mols = services.browse_molecules()
+    assert "cached" not in services.analyze_dataset(mols)       # first: computed
+    assert services.analyze_dataset(mols)["cached"] is True     # second: served from cache
