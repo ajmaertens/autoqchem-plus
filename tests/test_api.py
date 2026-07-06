@@ -942,3 +942,64 @@ def test_submissions_api():
     assert client.get("/submissions").status_code == 401                          # login required
     assert client.delete(f"/submissions/{sid}", headers=h).status_code == 200
     assert client.get("/submissions", headers=h).json() == []
+
+
+def test_admin_approve_promotes_to_public(monkeypatch):
+    """Phase 3: admin approval flips staged molecules private -> public under a tag."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    ik1 = services.add_molecule({"canonical_smiles": "CCCCN"}, contributor="alice")["inchikey"]
+    ik2 = services.add_molecule({"canonical_smiles": "CCCCCN"}, contributor="alice")["inchikey"]
+    sub = services.create_submission("alice", {"kind": "molecules", "ref": [ik1, ik2],
+                                               "proposed_tag": "amines", "note": "pls"})
+    assert services.browse_molecules_page(limit=50)["total"] == 0        # hidden pre-approval
+
+    res = services.approve_submission(sub["id"], "boss")
+    assert res["status"] == "approved" and res["reviewed_by"] == "boss"
+    shared = services.browse_molecules_page(limit=50)
+    assert shared["total"] == 2
+    assert all(m["visibility"] == "public" and "amines" in m["tags"] for m in shared["items"])
+    with pytest.raises(ValueError):
+        services.approve_submission(sub["id"], "boss")                   # can't re-review
+
+
+def test_admin_reject_keeps_private(monkeypatch):
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    ik = services.add_molecule({"canonical_smiles": "CCCCN"}, contributor="alice")["inchikey"]
+    sub = services.create_submission("alice", {"kind": "molecules", "ref": [ik], "proposed_tag": "x"})
+    res = services.reject_submission(sub["id"], "boss", note="needs DFT")
+    assert res["status"] == "rejected" and res["decision_note"] == "needs DFT"
+    assert services.browse_molecules_page(limit=50)["total"] == 0        # still not shared
+    assert services.browse_molecules_page(limit=50, viewer="alice")["total"] == 1   # still alice's
+
+
+def test_admin_moderation_queue_api(monkeypatch):
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    ik = services.add_molecule({"canonical_smiles": "CCO"}, contributor="alice")["inchikey"]
+    services.create_submission("alice", {"kind": "molecules", "ref": [ik], "proposed_tag": "t"})
+    client = TestClient(create_app(services))
+    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+
+    assert client.get("/admin/submissions", headers={"Authorization": f"Bearer {atok}"}).status_code == 403
+    q = client.get("/admin/submissions", headers={"Authorization": f"Bearer {btok}"}).json()
+    assert len(q) == 1 and q[0]["status"] == "pending"
+    r = client.post(f"/admin/submissions/{q[0]['id']}/approve", json={"tag": "reviewed"},
+                    headers={"Authorization": f"Bearer {btok}"})
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    assert client.get("/dataset/molecules").json()["total"] == 1          # now public
+
+
+def test_delete_gate_private_vs_public(monkeypatch):
+    """A private molecule is deletable only by its owner; public no-data by anyone."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    services.register_user("boss", "pw")                                  # admin flag set on register
+    priv = services.add_molecule({"canonical_smiles": "CCCCN"}, contributor="alice")["inchikey"]
+    pub = services.add_molecule({"canonical_smiles": "CCO"})["inchikey"]   # public, no data
+    assert services.can_delete_molecule(priv, "alice") is True             # own staging
+    assert services.can_delete_molecule(priv, "bob") is False              # not bob's
+    assert services.can_delete_molecule(priv, "boss") is True              # admin
+    assert services.can_delete_molecule(pub, "bob") is True                # public no-data mistake
