@@ -199,6 +199,32 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail=f"profile {pid} not found")
 
+    # --- moderation: contribution submissions (docs/modernization/moderation.md) ---
+    @app.get("/me/staged")
+    def my_staged_molecules(user: str = Depends(require_user)):
+        return services.my_staged_molecules(user)
+
+    @app.get("/submissions")
+    def list_submissions(user: str = Depends(require_user)):
+        return services.list_submissions(user)
+
+    @app.post("/submissions", status_code=201)
+    def create_submission(body: dict = Body(...), user: str = Depends(require_user)):
+        try:
+            return services.create_submission(user, body)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/submissions/{sid}")
+    def withdraw_submission(sid: str, user: str = Depends(require_user)):
+        try:
+            services.withdraw_submission(sid, user)
+            return {"withdrawn": sid}
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"submission {sid} not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     # --- molecules: read open ---
     @app.get("/molecules", response_model=List[MoleculeOut])
     def list_molecules():

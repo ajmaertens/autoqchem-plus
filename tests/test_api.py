@@ -893,3 +893,52 @@ def test_store_migrates_visibility_columns(tmp_path):
     st = SqlStore(f"sqlite:///{db}")                                        # _ensure_columns migrates
     rows = st.list_molecules_page(limit=10)
     assert len(rows) == 1 and rows[0]["visibility"] == "public"
+
+
+def test_submission_request_and_withdraw():
+    """Phase 2: a contributor requests to publish staged molecules -> pending; can
+    list + withdraw their own; can't reference someone else's molecules."""
+    services = Services()
+    services.add_molecule({"canonical_smiles": "CCO"}, contributor="alice")   # alice private
+    services.add_molecule({"canonical_smiles": "CCN"}, contributor="alice")
+    services.add_molecule({"canonical_smiles": "CCC"}, contributor="bob")      # bob's
+
+    assert len(services.my_staged_molecules("alice")) == 2
+
+    sub = services.create_submission("alice", {"kind": "molecules", "proposed_tag": "alice_set",
+                                               "ref": [m["inchikey"] for m in services.my_staged_molecules("alice")],
+                                               "note": "my acids"})
+    assert sub["status"] == "pending" and sub["n"] == 2 and sub["proposed_tag"] == "alice_set"
+    assert [s["id"] for s in services.list_submissions("alice")] == [sub["id"]]
+    assert services.list_submissions("bob") == []
+
+    # a proposed_tag is required; and you can't stage nothing
+    with pytest.raises(ValueError):
+        services.create_submission("alice", {"kind": "molecules", "ref": []})     # no tag
+    with pytest.raises(ValueError):
+        services.create_submission("bob", {"kind": "tag", "ref": "nope", "proposed_tag": "x"})
+
+    services.withdraw_submission(sub["id"], "alice")
+    assert services.list_submissions("alice") == []
+    with pytest.raises(KeyError):
+        services.withdraw_submission(sub["id"], "alice")                          # gone
+
+
+def test_submissions_api():
+    services = Services()
+    client = TestClient(create_app(services))
+    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    client.post("/molecules", json={"canonical_smiles": "CCO"}, headers=h)       # staged private
+
+    staged = client.get("/me/staged", headers=h).json()
+    assert len(staged) == 1
+    r = client.post("/submissions", headers=h,
+                    json={"kind": "molecules", "proposed_tag": "mine",
+                          "ref": [staged[0]["inchikey"]], "note": "please add"})
+    assert r.status_code == 201 and r.json()["status"] == "pending"
+    sid = r.json()["id"]
+    assert len(client.get("/submissions", headers=h).json()) == 1
+    assert client.get("/submissions").status_code == 401                          # login required
+    assert client.delete(f"/submissions/{sid}", headers=h).status_code == 200
+    assert client.get("/submissions", headers=h).json() == []

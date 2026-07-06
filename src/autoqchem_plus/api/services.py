@@ -124,6 +124,10 @@ class Services:
         self._project_counter = 0
         self._campaigns: Dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
         self._campaign_counter = 0
+        # moderation (moderation.md): a contributor's request to publish their staged
+        # (private) molecules into the shared corpus -> admin approve/reject.
+        self._submissions: Dict[str, dict] = {}      # submission id -> record
+        self._submission_counter = 0
 
         # per-user HPC (docs/modernization/per-user-hpc.md): each user's cluster
         # profile (encrypted key) + a cache of live executors/identity files so
@@ -200,6 +204,9 @@ class Services:
         if (camps := self.store.get_state("campaigns")):
             self._campaigns = camps.get("campaigns", {})
             self._campaign_counter = camps.get("counter", 0)
+        if (subs := self.store.get_state("submissions")):
+            self._submissions = subs.get("submissions", {})
+            self._submission_counter = subs.get("counter", 0)
         if (cp := self.store.get_state("compute_profiles")):
             self._compute_profiles = cp.get("profiles", {})
             self._compute_counter = cp.get("counter", 0)
@@ -651,6 +658,70 @@ class Services:
                     for r in store_rows]
         next_cursor = page[-1]["inchikey"] if len(page) == limit else None
         return {"items": page, "next_cursor": next_cursor, "total": total}
+
+    # --- moderation: contribution submissions (moderation.md) -------------------
+    def _persist_submissions(self) -> None:
+        if self.store is not None:
+            try:
+                self.store.put_state("submissions", {"submissions": self._submissions,
+                                                     "counter": self._submission_counter})
+            except Exception:
+                pass
+
+    def my_staged_molecules(self, submitter: str) -> list:
+        """The contributor's own private (not-yet-shared) molecules."""
+        return [self._dataset_row(ik, m) for ik, m in self._molecules.items()
+                if m.get("visibility") == "private" and m.get("contributor") == submitter]
+
+    def _resolve_staged(self, submitter: str, kind: str, ref) -> list:
+        def mine_private(ik):
+            m = self._molecules.get(ik, {})
+            return m.get("visibility") == "private" and m.get("contributor") == submitter
+        if kind == "molecules":
+            return sorted(ik for ik in (ref or []) if mine_private(ik))
+        if kind == "tag":
+            return sorted(ik for ik, m in self._molecules.items()
+                          if ref in m.get("tags", []) and mine_private(ik))
+        if kind == "project":
+            proj = self._projects.get(ref)
+            pool = proj["molecules"] if proj and proj.get("owner") == submitter else set()
+            return sorted(ik for ik in pool if mine_private(ik))
+        raise ValueError("kind must be project | tag | molecules")
+
+    def create_submission(self, submitter: str, payload: dict) -> dict:
+        """Request to publish the submitter's staged molecules -> a pending record
+        (snapshots the resolved inchikeys) for admin review."""
+        from datetime import datetime
+        kind = payload.get("kind", "molecules")
+        proposed_tag = (payload.get("proposed_tag") or "").strip()
+        if not proposed_tag:
+            raise ValueError("proposed_tag is required")
+        iks = self._resolve_staged(submitter, kind, payload.get("ref"))
+        if not iks:
+            raise ValueError("no staged (private) molecules of yours match this request")
+        self._submission_counter += 1
+        sid = f"sub-{self._submission_counter}"
+        sub = {"id": sid, "submitter": submitter, "kind": kind, "ref": payload.get("ref"),
+               "inchikeys": iks, "n": len(iks), "proposed_tag": proposed_tag,
+               "note": payload.get("note", ""), "status": "pending",
+               "created_at": datetime.utcnow().isoformat(),
+               "reviewed_by": None, "reviewed_at": None, "decision_note": None}
+        self._submissions[sid] = sub
+        self._persist_submissions()
+        return sub
+
+    def list_submissions(self, submitter: str) -> list:
+        return sorted((s for s in self._submissions.values() if s["submitter"] == submitter),
+                      key=lambda s: s["created_at"], reverse=True)
+
+    def withdraw_submission(self, sid: str, submitter: str) -> None:
+        s = self._submissions.get(sid)
+        if s is None or s["submitter"] != submitter:
+            raise KeyError(sid)
+        if s["status"] != "pending":
+            raise ValueError("only a pending submission can be withdrawn")
+        del self._submissions[sid]
+        self._persist_submissions()
 
     @staticmethod
     def _matches_smarts(smiles: str, smarts) -> bool:
