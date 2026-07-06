@@ -232,6 +232,55 @@ class SqlStore:
                      for c in s.scalars(select(Calculation))]
             return {"molecules": molecules, "calculations": calcs}
 
+    def import_batch(self, records: list) -> int:
+        """Bulk-insert a batch of {inchikey, canonical_smiles, inchi, formula, tags,
+        engine, workflow, external_id, energy_h, descriptors, conformers} in ONE
+        transaction (one commit/batch) -- the scalable path for a large migration
+        (the legacy 58k). Molecules dedup by inchikey; calcs are appended."""
+        inserted = 0
+        with Session(self.engine) as s:
+            tags_cache = {t.name: t for t in s.scalars(select(Tag))}
+            methods_cache: dict = {}
+            for r in records:
+                eng = r.get("engine", "")
+                mh = method_hash(r.get("kind", "dft"), eng)
+                method = methods_cache.get(mh)
+                if method is None:
+                    method = s.scalar(select(Method).where(Method.config_hash == mh))
+                    if method is None:
+                        method = Method(kind=r.get("kind", "dft"), engine=eng, config_hash=mh)
+                        s.add(method)
+                    methods_cache[mh] = method
+                mol = s.scalar(select(Molecule).where(Molecule.inchikey == r["inchikey"]))
+                if mol is None:
+                    mol = Molecule(inchikey=r["inchikey"], canonical_smiles=r["canonical_smiles"],
+                                   inchi=r.get("inchi"), formula=r.get("formula"))
+                    s.add(mol)
+                for name in (r.get("tags") or []):
+                    tag = tags_cache.get(name)
+                    if tag is None:
+                        tag = Tag(name=name); s.add(tag); tags_cache[name] = tag
+                    if tag not in mol.tags:
+                        mol.tags.append(tag)
+                calc = Calculation(molecule=mol, method=method, workflow=r.get("workflow", "legacy"),
+                                   status=r.get("status", "done"), energy_h=r.get("energy_h"),
+                                   executor=r.get("executor", "legacy"), external_id=r.get("external_id"))
+                s.add(calc)
+                conf0 = None
+                for i, c in enumerate(r.get("conformers") or [{}]):
+                    conf = Conformer(calculation=calc, conf_index=i, energy=c.get("energy_h"),
+                                     geometry_xyz=c.get("xyz"))
+                    s.add(conf)
+                    if i == 0:
+                        conf0 = conf
+                for d in (r.get("descriptors") or []):
+                    s.add(Descriptor(conformer=conf0, name=d["name"], scope=d["scope"],
+                                     atom_index=d.get("atom_index"), atom_label=d.get("atom_label"),
+                                     value=d.get("value"), units=d.get("units")))
+                inserted += 1
+            s.commit()
+        return inserted
+
     def calc_payload(self, external_id: str) -> Optional[dict]:
         """One calc's heavy data (descriptors + conformer geometries), by external
         id -- the on-demand load behind the lazy corpus cache."""

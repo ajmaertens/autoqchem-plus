@@ -182,3 +182,30 @@ def test_services_persist_and_hydrate_round_trip(tmp_path):
     assert [p["name"] for p in s2.list_projects("alice")] == ["proj A"]
     # new calc ids continue past the hydrated ones (no collision)
     assert s2._counter >= 1
+
+
+def test_import_batch_bulk_migration(tmp_path):
+    """Bulk legacy-style import: dedups molecules, appends calcs, merges tags,
+    and the heavy rows come back via calc_payload (the phase-5 migration path)."""
+    st = SqlStore(f"sqlite:///{tmp_path/'imp.db'}")
+    n = st.import_batch([
+        {"inchikey": "AAA-1", "canonical_smiles": "CCO", "tags": ["t"], "engine": "gaussian",
+         "workflow": "legacy", "external_id": "legacy-1", "energy_h": -1.0,
+         "descriptors": [{"name": "homo", "scope": "global", "atom_index": None,
+                          "atom_label": None, "value": -8.0, "units": "eV"}],
+         "conformers": [{"energy_h": -1.0, "xyz": "1\n\nH 0 0 0\n"}]},
+        {"inchikey": "BBB-2", "canonical_smiles": "CCN", "tags": ["t"], "engine": "gaussian",
+         "workflow": "legacy", "external_id": "legacy-2", "descriptors": [], "conformers": []},
+    ])
+    assert n == 2 and st.count_molecules() == 2 and st.count_molecules(tag="t") == 2
+
+    pay = st.calc_payload("legacy-1")
+    assert pay["descriptors"][0]["name"] == "homo" and pay["conformers"]
+
+    # re-import the same molecule under a new tag -> dedup molecule, merge tag
+    st.import_batch([{"inchikey": "AAA-1", "canonical_smiles": "CCO", "tags": ["t2"],
+                      "engine": "gaussian", "workflow": "legacy", "external_id": "legacy-3",
+                      "descriptors": [], "conformers": []}])
+    assert st.count_molecules() == 2
+    row = next(r for r in st.list_molecules_page(limit=10) if r["inchikey"] == "AAA-1")
+    assert set(row["tags"]) >= {"t", "t2"}
