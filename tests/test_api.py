@@ -842,3 +842,54 @@ def test_public_entrypoint_has_no_shared_compute():
 
     managed = demo.build_demo_services(managed_compute=True)
     assert isinstance(managed.executor, SGEExecutor)            # opt-in shared pool
+
+
+def test_molecule_visibility_split():
+    """Phase 1: logged-in adds are staged private; the shared corpus is public-only;
+    scope=mine also shows the contributor's own private molecules."""
+    services = Services()
+    pub = services.add_molecule({"canonical_smiles": "CCO"})               # anon -> public
+    priv = services.add_molecule({"canonical_smiles": "CCN"}, contributor="alice")
+    assert pub["visibility"] == "public" and pub["contributor"] is None
+    assert priv["visibility"] == "private" and priv["contributor"] == "alice"
+
+    shared = services.browse_molecules_page(limit=50)                      # no viewer -> public only
+    assert {m["canonical_smiles"] for m in shared["items"]} == {"CCO"} and shared["total"] == 1
+    mine = services.browse_molecules_page(limit=50, viewer="alice")
+    assert {m["canonical_smiles"] for m in mine["items"]} == {"CCO", "CCN"} and mine["total"] == 2
+    assert services.browse_molecules_page(limit=50, viewer="bob")["total"] == 1   # not bob's
+
+
+def test_public_wins_on_readd():
+    services = Services()
+    services.add_molecule({"canonical_smiles": "CCO"}, contributor="alice")  # private
+    again = services.add_molecule({"canonical_smiles": "CCO"})               # public re-add
+    assert again["visibility"] == "public"                                   # never downgrades
+
+
+def test_dataset_scope_api():
+    services = Services()
+    services.add_molecule({"canonical_smiles": "CCO"})                       # public
+    client = TestClient(create_app(services))
+    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    client.post("/molecules", json={"canonical_smiles": "CCN"}, headers=h)   # alice -> private
+    assert client.get("/dataset/molecules").json()["total"] == 1            # public hides it
+    assert client.get("/dataset/molecules?scope=mine", headers=h).json()["total"] == 2
+
+
+def test_store_migrates_visibility_columns(tmp_path):
+    """A pre-moderation DB gains the columns on open; existing rows -> public."""
+    import sqlite3
+    db = str(tmp_path / "old.db")
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE molecule (id INTEGER PRIMARY KEY, inchikey VARCHAR UNIQUE, "
+                "canonical_smiles VARCHAR, inchi VARCHAR, formula VARCHAR, charge INTEGER, "
+                "multiplicity INTEGER, created_at DATETIME)")
+    con.execute("INSERT INTO molecule (inchikey, canonical_smiles) VALUES ('OLD-1','CCO')")
+    con.commit(); con.close()
+
+    from autoqchem_plus.persistence.store import SqlStore
+    st = SqlStore(f"sqlite:///{db}")                                        # _ensure_columns migrates
+    rows = st.list_molecules_page(limit=10)
+    assert len(rows) == 1 and rows[0]["visibility"] == "public"

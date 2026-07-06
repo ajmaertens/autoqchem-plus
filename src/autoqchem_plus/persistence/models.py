@@ -46,6 +46,10 @@ class Molecule(Base):
     charge = Column(Integer, default=0)
     multiplicity = Column(Integer, default=1)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # moderation (docs/modernization/moderation.md): "public" = in the canonical
+    # corpus everyone browses; "private" = a contributor's staged molecule.
+    visibility = Column(String, default="public", nullable=False)
+    contributor = Column(String)                     # who staged it (null = seed/import)
     tags = relationship("Tag", secondary=molecule_tag, back_populates="molecules")
     calculations = relationship("Calculation", back_populates="molecule",
                                 cascade="all, delete-orphan")

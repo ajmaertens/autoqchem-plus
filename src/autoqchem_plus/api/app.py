@@ -214,8 +214,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # --- molecules: write gated ---
     @app.post("/molecules", response_model=MoleculeOut, status_code=201,
               dependencies=[Depends(require_api_key)])
-    def add_molecule(mol: MoleculeIn):
-        return services.add_molecule(mol.model_dump())
+    def add_molecule(mol: MoleculeIn, user: Optional[str] = Depends(current_user)):
+        # a logged-in user's add is staged private (moderation.md); anonymous = public
+        return services.add_molecule(mol.model_dump(), contributor=user)
 
     @app.delete("/molecules/{inchikey}", dependencies=[Depends(require_api_key)])
     def delete_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):
@@ -356,12 +357,16 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/dataset/molecules")
     def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
                           smiles: Optional[str] = None, limit: int = 48,
-                          cursor: Optional[str] = None):
+                          cursor: Optional[str] = None, scope: str = "public",
+                          user: Optional[str] = Depends(current_user)):
         # Keyset-paginated: returns {items, next_cursor, total}. Bounded work per
         # request so this scales to the full corpus (docs/modernization/scaling.md).
+        # scope=mine -> the caller also sees their own staged (private) molecules.
+        viewer = user if scope == "mine" else None
         try:
             return services.browse_molecules_page(tag=tag, substructure=substructure,
-                                                  smiles=smiles, limit=limit, cursor=cursor)
+                                                  smiles=smiles, limit=limit, cursor=cursor,
+                                                  viewer=viewer)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
