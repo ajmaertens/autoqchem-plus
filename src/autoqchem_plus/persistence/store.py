@@ -68,6 +68,40 @@ class SqlStore:
                              "n_calcs": len(m.calculations)})
             return rows
 
+    @staticmethod
+    def _apply_filters(stmt, tag, smiles, formula):
+        # tags.any() -> correlated EXISTS, so no join row multiplication in counts
+        if tag:
+            stmt = stmt.where(Molecule.tags.any(Tag.name == tag))
+        if formula:
+            stmt = stmt.where(Molecule.formula == formula)
+        if smiles:
+            stmt = stmt.where(Molecule.canonical_smiles.ilike(f"%{smiles}%"))
+        return stmt
+
+    def list_molecules_page(self, tag: Optional[str] = None, smiles: Optional[str] = None,
+                            formula: Optional[str] = None, limit: int = 50,
+                            cursor: Optional[str] = None) -> List[dict]:
+        """One keyset-paginated page, ordered by inchikey. ``cursor`` is the last
+        inchikey of the previous page (``WHERE inchikey > cursor``) -- flat cost at
+        1M, unlike OFFSET. Substructure is NOT applied here; it's an app-side
+        filter on the returned page (the Postgres RDKit cartridge does it in-DB at
+        scale -- see docs/modernization/scaling.md)."""
+        with Session(self.engine) as s:
+            stmt = self._apply_filters(select(Molecule), tag, smiles, formula)
+            if cursor:
+                stmt = stmt.where(Molecule.inchikey > cursor)
+            stmt = stmt.order_by(Molecule.inchikey).limit(limit)
+            return [{"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
+                     "formula": m.formula, "tags": sorted(t.name for t in m.tags),
+                     "n_calcs": len(m.calculations)} for m in s.scalars(stmt)]
+
+    def count_molecules(self, tag: Optional[str] = None, smiles: Optional[str] = None,
+                        formula: Optional[str] = None) -> int:
+        with Session(self.engine) as s:
+            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula)
+            return int(s.scalar(stmt) or 0)
+
     def delete_molecule(self, inchikey: str) -> bool:
         """Remove a molecule and everything under it (calcs -> conformers ->
         descriptors cascade via the ORM relationships). Returns False if absent."""

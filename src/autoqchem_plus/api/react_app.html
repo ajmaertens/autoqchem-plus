@@ -418,6 +418,7 @@ function App(){
   const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
+  const [dsCursor,setDsCursor]=useState(null); const [dsTotal,setDsTotal]=useState(0); const [dsMore,setDsMore]=useState(false);
   const [mcs,setMcs]=useState(null); const [nNbr,setNNbr]=useState('auto');
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
   const [mlCols,setMlCols]=useState([]); const [mlTargets,setMlTargets]=useState([]); const [mlTarget,setMlTarget]=useState('');
@@ -456,7 +457,11 @@ function App(){
   const loadTags=()=>api('/tags').then(setTagList).catch(()=>{});
   const drawMol=m=>setMol(m);
   const query=()=>{const p=new URLSearchParams();if(dsTag)p.set('tag',dsTag);if(dsSub.trim())p.set('substructure',dsSub.trim());return p;};
-  const browse=()=>api('/dataset/molecules?'+query().toString()).then(setDataset).catch(()=>setDataset([]));
+  const browse=()=>api('/dataset/molecules?'+query().toString()+'&limit=48').then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});
+  const loadMore=()=>{if(!dsCursor||dsMore)return;setDsMore(true);
+    api('/dataset/molecules?'+query().toString()+'&limit=48&cursor='+encodeURIComponent(dsCursor))
+      .then(r=>{setDataset(d=>[...d,...(r.items||[])]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);})
+      .catch(()=>{}).finally(()=>setDsMore(false));};
 
   const addMol=async()=>{try{const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({canonical_smiles:smiles.trim(),tags:tags.split(',').map(s=>s.trim()).filter(Boolean)})});
@@ -822,14 +827,15 @@ function App(){
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
-      ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Search “${q}” — ${shown.length} of ${dataset.length} match.</div>`:''}
-      ${shown.length>60&&html`<div className="hint">Showing 60 of ${shown.length} molecules — analytics & export use all ${dataset.length}.</div>`}
-      <div className="grid">${shown.length?shown.slice(0,60).map(m=>html`<div key=${m.inchikey} className="molcard"
+      ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Filter “${q}” — ${shown.length} of ${dataset.length} loaded match.</div>`:
+        html`<div className="hint">Showing ${dataset.length} of ${dsTotal} molecules${dsCursor?' — Load more for the rest':''}.</div>`}
+      <div className="grid">${shown.length?shown.map(m=>html`<div key=${m.inchikey} className="molcard"
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
-        <div className="thumb"><img src=${`/molecules/${m.inchikey}/svg?t=${Date.now()}`}/></div>
+        <div className="thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
         <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
       </div>`):html`<div className="empty">No molecules — add some from the dashboard.</div>`}</div>
+      ${dsCursor&&!ql?html`<div style=${{textAlign:'center',marginTop:'14px'}}><button className="sec" style=${{width:'auto'}} disabled=${dsMore} onClick=${loadMore}>${dsMore?'Loading…':`Load more (${dataset.length} of ${dsTotal})`}</button></div>`:''}
       <div className="divide">
         <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptor matrix</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
