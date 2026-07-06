@@ -223,8 +223,18 @@ class Services:
         """Profile view safe to return -- excludes the encrypted private key."""
         return {k: p.get(k) for k in Services._CP_PUBLIC}
 
+    def list_compute_presets(self) -> list:
+        from . import compute
+        return list(compute.PRESETS.values())
+
     def create_compute_profile(self, owner: str, payload: dict) -> dict:
         from . import compute
+        preset = compute.PRESETS.get(payload.get("preset") or "")
+        if preset:                                     # preset fills cluster-specifics
+            payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init")
+                          if preset.get(k)},
+                       "label": preset["label"],
+                       **{k: v for k, v in payload.items() if v}}
         label = (payload.get("label") or "").strip()
         scheduler = (payload.get("scheduler") or "sge").strip().lower()
         host = (payload.get("host") or "").strip()
@@ -308,6 +318,31 @@ class Services:
                 p["is_default"] = (p["id"] == pid)
         self._persist_compute_profiles()
         return self._public_profile(target)
+
+    def test_compute_profile(self, pid: str, owner: str) -> dict:
+        """Cheap connectivity + engine probe over the profile's SSH transport (a
+        login shell, so cluster `module`s resolve). Sets verified_at on success.
+        Never raises for a bad cluster -> {ok, hostname, engines, error}."""
+        from datetime import datetime
+        prof = self._owned_profile(pid, owner)
+        try:
+            remote = self._build_executor(prof).remote
+        except Exception as exc:
+            return {"ok": False, "error": f"could not build transport: {exc}"[:200]}
+        engines = ["xtb", "orca", "gaussian", "crest"]
+        probe = "hostname; for e in " + " ".join(engines) + \
+                "; do command -v $e >/dev/null 2>&1 && echo ENGINE:$e; done"
+        try:
+            rc, out, err = remote.run(probe)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)[:200]}
+        lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+        if not lines:
+            return {"ok": False, "error": (err or "connection failed").strip()[:200]}
+        found = [ln.split(":", 1)[1] for ln in lines if ln.startswith("ENGINE:")]
+        prof["verified_at"] = datetime.utcnow().isoformat()
+        self._persist_compute_profiles()
+        return {"ok": True, "hostname": lines[0], "engines": found}
 
     def default_compute_profile(self, owner: Optional[str]) -> Optional[dict]:
         if not owner:
