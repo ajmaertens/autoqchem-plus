@@ -703,3 +703,64 @@ def test_lazy_corpus_defers_heavy_data(tmp_path, monkeypatch):
     for it in page["items"]:
         assert lazy.get_descriptors(it["calc_id"])[0]["name"] == "homo"
     assert len(lazy._lazy_lru) <= 2 and len(lazy._descriptors) <= 2
+
+
+def test_compute_profile_crud_and_encryption(monkeypatch):
+    """Phase 1: profile CRUD, ownership scoping, and the private key is encrypted
+    at rest + never returned by the API-facing views."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.api import compute
+    services = Services()
+
+    prof = services.create_compute_profile("alice", {
+        "label": "Hoffman2", "scheduler": "sge",
+        "host": "hoffman2.idre.ucla.edu", "username": "alice"})
+    assert prof["auth_mode"] == "app_key" and prof["public_key"].startswith("ssh-ed25519")
+    assert "private_key_enc" not in prof and "private_key" not in prof   # never returned
+    assert prof["is_default"] is True
+
+    internal = services.default_compute_profile("alice")                 # has the ciphertext
+    assert compute.decrypt(internal["private_key_enc"]).startswith("-----BEGIN OPENSSH PRIVATE KEY")
+
+    assert len(services.list_compute_profiles("alice")) == 1
+    assert services.list_compute_profiles("bob") == []
+    with pytest.raises(KeyError):
+        services.get_compute_profile(prof["id"], "bob")                  # not owner
+
+    p2 = services.create_compute_profile("alice", {"label": "lab", "scheduler": "slurm",
+                                                   "host": "lab", "username": "alice"})
+    assert p2["is_default"] is False
+    services.set_default_compute_profile(p2["id"], "alice")
+    assert services.default_compute_profile("alice")["id"] == p2["id"]
+    services.delete_compute_profile(p2["id"], "alice")                   # reassigns default
+    assert services.default_compute_profile("alice")["id"] == prof["id"]
+
+
+def test_executor_for_builds_per_user_cluster(monkeypatch):
+    """Phase 2: a user's jobs resolve to an executor built from THEIR profile
+    (right host/user/identity), cached so ControlMaster stays warm."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    import os
+    from autoqchem_plus.execute.remote import SGEExecutor
+    services = Services()                                # no app-wide executor
+    assert services.executor_for("nobody") is None       # no profile, no default -> None
+
+    services.create_compute_profile("alice", {"label": "H2", "scheduler": "sge",
+        "host": "hoffman2", "username": "alice", "scratch_base": "/u/scratch/alice"})
+    ex = services.executor_for("alice")
+    assert isinstance(ex, SGEExecutor)
+    assert ex.remote.host == "hoffman2" and ex.remote.user == "alice"
+    assert ex.remote.identity_file and os.path.isfile(ex.remote.identity_file)
+    assert ex.scratch_base == "/u/scratch/alice"
+    assert services.executor_for("alice") is ex          # cached instance
+    opts = ex.remote._opts()
+    assert "User=alice" in opts and any("IdentityFile=" in o for o in opts)
+
+
+def test_executor_for_falls_back_to_app_default():
+    """No profile -> the app-wide executor (offline demo / dev), unchanged behavior."""
+    from autoqchem_plus.execute import LocalExecutor
+    le = LocalExecutor()
+    services = Services(executor=le)
+    assert services.executor_for(None) is le
+    assert services.executor_for("nobody") is le

@@ -64,8 +64,12 @@ class SSHRemote:
     """
 
     def __init__(self, host: str, runner: Runner = _subprocess_runner,
-                 tries: int = 3, backoff: float = 2.0):
+                 tries: int = 3, backoff: float = 2.0, *, user: Optional[str] = None,
+                 port: int = 22, identity_file: Optional[str] = None):
         self.host = host
+        self.user = user
+        self.port = port
+        self.identity_file = identity_file
         self._runner = runner
         self._tries = tries
         self._backoff = backoff
@@ -73,10 +77,21 @@ class SSHRemote:
         self._ctl = os.path.expanduser("~/.ssh/aqp_cm_%C")
 
     def _opts(self) -> list:
-        return ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+        # Per-user identity is passed via -o (accepted by both ssh AND scp, unlike
+        # -p/-P which differ) so one SSHRemote works for either transport. When set,
+        # only the supplied key is offered (IdentitiesOnly) -> no agent/default-key
+        # leakage between users. Absent user/key -> ssh_config alias, as before.
+        opts = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
                 "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
                 "-o", "ControlMaster=auto", "-o", f"ControlPath={self._ctl}",
                 "-o", "ControlPersist=120s"]
+        if self.user:
+            opts += ["-o", f"User={self.user}"]
+        if self.port and int(self.port) != 22:
+            opts += ["-o", f"Port={self.port}"]
+        if self.identity_file:
+            opts += ["-o", f"IdentityFile={self.identity_file}", "-o", "IdentitiesOnly=yes"]
+        return opts
 
     def _attempt(self, argv, input_text=None, tries=None):
         import time
