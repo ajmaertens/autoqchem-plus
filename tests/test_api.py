@@ -828,3 +828,17 @@ def test_submit_without_compute_profile_409(monkeypatch):
     r = client.post("/calculations", json={"inchikey": ik, "engine": "xtb"}, headers=h)
     assert r.status_code == 409 and "attach" in r.json()["detail"].lower()
     assert client.post("/calculations", json={"inchikey": ik, "engine": "xtb"}).status_code == 202
+
+
+def test_public_entrypoint_has_no_shared_compute():
+    """Phase 5: the full-app default has NO shared cluster identity (users bring
+    their own); the maintainer pool is opt-in via AQP_MANAGED_COMPUTE."""
+    from autoqchem_plus.api import demo
+    from autoqchem_plus.execute.remote import SGEExecutor
+
+    public = demo.build_demo_services()
+    assert public.executor is None                              # per-user only
+    assert set(public._engines) >= {"xtb", "orca", "gaussian"}  # engines still registered
+
+    managed = demo.build_demo_services(managed_compute=True)
+    assert isinstance(managed.executor, SGEExecutor)            # opt-in shared pool

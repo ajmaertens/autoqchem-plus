@@ -1,11 +1,14 @@
-"""Beta demo app: the API wired to REAL compute on Hoffman2 (SGE) + a toy model.
+"""Beta demo app: the API + a toy model.
 
-Run locally (never touches the live DB; compute goes to Hoffman2 over SSH):
+Compute is **per-user by default** (docs/modernization/per-user-hpc.md): each user
+attaches their own HPC in Compute settings and jobs run under their account; a user
+with no profile gets a 409. To run this box against a *shared* maintainer pool (the
+dev/self-hosted path -- its own Hoffman2 account), set AQP_MANAGED_COMPUTE=1:
 
-    PYTHONPATH=src python -m uvicorn autoqchem_plus.api.demo:app --port 8000
-    # open http://127.0.0.1:8000
+    AQP_MANAGED_COMPUTE=1 PYTHONPATH=src python -m uvicorn autoqchem_plus.api.demo:app --port 8000
 
 Override the cluster via env: AQP_HOFFMAN2_HOST, AQP_HOFFMAN2_SCRATCH.
+AQP_DEMO_OFFLINE=1 runs the self-contained offline demo (LocalExecutor, no cluster).
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from .app import create_app
 from .services import Services
 
 
-def build_demo_services() -> Services:
+def build_demo_services(managed_compute: bool = False) -> Services:
     host = os.environ.get("AQP_HOFFMAN2_HOST", "hoffman2")
     scratch = os.environ.get("AQP_HOFFMAN2_SCRATCH", "/u/scratch/m/maertens/aqp_runs")
 
@@ -32,8 +35,6 @@ def build_demo_services() -> Services:
     # crest loads the xtb module (its backend); others load their own module
     module_map = {"xtb": "xtb/6.4.1", "orca": "orca/6.0.0",
                   "gaussian": "gaussian/g16c02_avx", "crest": "xtb/6.4.1"}
-    executor = SGEExecutor(SSHRemote(host), scratch, module_map=module_map,
-                           walltime="00:30:00", mem="8G")
     engines = {
         "xtb": XTBEngine(),
         # descriptor-rich DFT chains: opt -> freq -> SP -> TD-DFT -> NMR
@@ -41,6 +42,15 @@ def build_demo_services() -> Services:
         "gaussian": GaussianEngine(properties=True),
         "crest": CRESTEngine(binary=crest_bin),  # conformer *source*, not a QM engine
     }
+    # Per-user HPC (docs/modernization/per-user-hpc.md): the public app has NO
+    # shared cluster identity -- each user submits under their OWN account, and a
+    # user with no compute profile gets a 409 asking them to attach one. Setting
+    # AQP_MANAGED_COMPUTE opts a deployment into a maintainer-provided pool (this
+    # box's own Hoffman2 account), the shared default for users without a profile.
+    executor = None
+    if managed_compute:
+        executor = SGEExecutor(SSHRemote(host), scratch, module_map=module_map,
+                               walltime="00:30:00", mem="8G")
     services = Services(known_engines=("xtb", "orca", "gaussian"),
                         executor=executor, engines=engines)
     _register_toy_model(services)
@@ -277,7 +287,9 @@ def _select_services() -> Services:
         return build_legacy_services()
     if os.environ.get("AQP_DEMO_OFFLINE"):
         return build_offline_services()
-    return build_demo_services()
+    # Full app: per-user compute by default (no shared cluster identity); opt into
+    # a maintainer-provided pool with AQP_MANAGED_COMPUTE=1 (dev/self-hosted).
+    return build_demo_services(managed_compute=bool(os.environ.get("AQP_MANAGED_COMPUTE")))
 
 
 app = create_app(_select_services())
