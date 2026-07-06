@@ -1166,6 +1166,10 @@ class Services:
         X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
         result = analyze_matrix(X, columns, corr_threshold=corr_threshold, n_neighbors=n_neighbors)
         result["molecules"] = mol_ids
+        # what feature set this is: the distinct levels of theory in the selection
+        lots = {(self._jobs.get(m.get("calc_id")).spec.metadata.get("level_of_theory")
+                 if self._jobs.get(m.get("calc_id")) else None) for m in molecules}
+        result["levels_of_theory"] = sorted(x for x in lots if x)
         if sampled:
             result["sampled"] = sampled
         if len(self._analytics_cache) > 64:              # simple bound; drop and refill
