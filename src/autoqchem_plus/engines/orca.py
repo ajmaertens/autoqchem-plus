@@ -55,7 +55,7 @@ def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
 def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
                             opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
                             charge: int = 0, mult: int = 1, nprocs: int = 4, tddft: bool = True,
-                            nroots: int = 10,
+                            nroots: int = 10, extra: str = "",
                             solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
     """A chained ORCA job (`$new_job` steps) mirroring the Gaussian workflow:
 
@@ -74,7 +74,8 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
     hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])   # pal + optional SMD block
     geom = [f"* xyz {charge} {mult}"] + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}"
                                          for sym, x, y, z in atoms] + ["*"]
-    blocks = ["\n".join([f"! {method} {opt_basis} Opt Freq CHELPG Hirshfeld{s}"] + hdr + geom)]
+    ex = f" {extra}" if extra else ""                    # retry keywords (e.g. TightOpt, SlowConv)
+    blocks = ["\n".join([f"! {method} {opt_basis} Opt Freq CHELPG Hirshfeld{ex}{s}"] + hdr + geom)]
     xyzref = f"* xyzfile {charge} {mult} job.xyz *"
     blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + [xyzref]))
     if tddft:
@@ -122,6 +123,7 @@ def orca_geom_block(atoms, charge: int = 0, mult: int = 1) -> list:
 def write_orca_sp_properties_input(inp_path, atoms, *, method: str = "wB97X-D3",
                                    sp_basis: str = "def2-TZVPP", charge: int = 0, mult: int = 1,
                                    nprocs: int = 4, tddft: bool = True, nroots: int = 10,
+                                   extra: str = "",
                                    solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
     """Descriptor single-point on a **fixed** geometry (for MLIP-opt //-composite
     workflows): charges + orbital energies + dipole, then TD-DFT. No Opt/Freq, so it
@@ -132,7 +134,8 @@ def write_orca_sp_properties_input(inp_path, atoms, *, method: str = "wB97X-D3",
     smd = _orca_smd_block(solvent, solvation)
     hdr = [f"%pal nprocs {nprocs} end"] + ([smd] if smd else [])
     geom = orca_geom_block(atoms, charge, mult)
-    blocks = ["\n".join([f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + geom)]
+    ex = f" {extra}" if extra else ""                    # retry keywords (e.g. SlowConv)
+    blocks = ["\n".join([f"! {method} {sp_basis} CHELPG Hirshfeld{ex}{s}"] + hdr + geom)]
     if tddft:
         blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
                                 [f"%tddft nroots {nroots} end"] + geom))
@@ -169,7 +172,7 @@ class ORCAEngine(Engine):
     def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
                       basis: Optional[str] = None, charge: int = 0, mult: int = 1,
                       solvent: Optional[str] = None, solvation: Optional[str] = None,
-                      **_) -> JobSpec:
+                      extra: str = "", **_) -> JobSpec:
         os.makedirs(workdir, exist_ok=True)
         atoms = read_xyz(input_xyz)
         m = method or self.method
@@ -184,14 +187,14 @@ class ORCAEngine(Engine):
             main = os.path.join(workdir, "job.inp")
             if self.sp_properties:
                 write_orca_sp_properties_input(main, atoms, method=m, sp_basis=self.sp_basis,
-                    charge=charge, mult=mult, nprocs=self.nprocs, tddft=self.tddft,
+                    charge=charge, mult=mult, nprocs=self.nprocs, tddft=self.tddft, extra=extra,
                     solvent=solvent, solvation=solvation)
                 nmr_geom = orca_geom_block(atoms, charge, mult)       # fixed geometry
                 workflow = "sp_properties"
             else:
                 write_orca_linked_input(main, atoms, method=m, opt_basis=basis or self.opt_basis,
                     sp_basis=self.sp_basis, charge=charge, mult=mult, nprocs=self.nprocs,
-                    tddft=self.tddft, solvent=solvent, solvation=solvation)
+                    tddft=self.tddft, extra=extra, solvent=solvent, solvation=solvation)
                 nmr_geom = [f"* xyzfile {charge} {mult} job.xyz *"]   # read the optimized geom
                 workflow = "linked"
             write_orca_nmr_input(os.path.join(workdir, "nmr.inp"), nmr_geom, sp_basis=self.sp_basis,
