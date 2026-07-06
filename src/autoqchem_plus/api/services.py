@@ -102,6 +102,7 @@ class Services:
         self._energy: Dict[str, Optional[float]] = {}
         self._descriptors: Dict[str, list] = {}      # calc_id -> [descriptor row dicts]
         self._conformers: Dict[str, list] = {}       # calc_id -> [{energy_h, xyz}]
+        self._svg_cache: Dict[str, str] = {}         # inchikey -> rendered 2D SVG (render-once)
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
@@ -302,17 +303,46 @@ class Services:
                 continue
             if smarts is not None and not self._matches_smarts(m["canonical_smiles"], smarts):
                 continue
-            calc_ids = self._calc_ids_for(ik)
-            # representative calc for the detail view: prefer one with descriptors
-            calc_id = next((c for c in calc_ids if self._descriptors.get(c)),
-                           calc_ids[0] if calc_ids else None)
-            rows.append({
-                "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
-                "formula": m.get("formula"), "tags": m.get("tags", []),
-                "n_calcs": len(calc_ids), "calc_id": calc_id,
-                "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
-            })
+            rows.append(self._dataset_row(ik, m))
         return rows
+
+    def _dataset_row(self, ik: str, m: dict) -> dict:
+        """One enriched dataset-browser row (calc count + representative calc)."""
+        calc_ids = self._calc_ids_for(ik)
+        calc_id = next((c for c in calc_ids if self._descriptors.get(c)),   # prefer one w/ descriptors
+                       calc_ids[0] if calc_ids else None)
+        return {
+            "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
+            "formula": m.get("formula"), "tags": m.get("tags", []),
+            "n_calcs": len(calc_ids), "calc_id": calc_id,
+            "has_descriptors": any(self._descriptors.get(c) for c in calc_ids),
+        }
+
+    def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
+                              smiles: Optional[str] = None, limit: int = 48,
+                              cursor: Optional[str] = None) -> dict:
+        """Keyset-paginated dataset page for the browser UI -- bounded work per
+        request (see docs/modernization/scaling.md). Returns
+        ``{items, next_cursor, total}``, ordered by inchikey.
+
+        With a durable store and no substructure filter, the page comes from SQL
+        keyset pagination (scales past the in-memory set). The substructure path
+        and the no-store fallback filter/sort/slice in memory."""
+        limit = max(1, min(int(limit or 48), 200))
+        if substructure or self.store is None:
+            rows = self.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+            rows.sort(key=lambda r: r["inchikey"])
+            total = len(rows)
+            start = next((i for i, r in enumerate(rows) if r["inchikey"] > cursor), total) if cursor else 0
+            page = rows[start:start + limit]
+        else:
+            store_rows = self.store.list_molecules_page(tag=tag, smiles=smiles,
+                                                        limit=limit, cursor=cursor)
+            total = self.store.count_molecules(tag=tag, smiles=smiles)
+            page = [self._dataset_row(r["inchikey"], self._molecules.get(r["inchikey"], r))
+                    for r in store_rows]
+        next_cursor = page[-1]["inchikey"] if len(page) == limit else None
+        return {"items": page, "next_cursor": next_cursor, "total": total}
 
     @staticmethod
     def _matches_smarts(smiles: str, smarts) -> bool:
@@ -769,8 +799,16 @@ class Services:
         return list(reversed(rows))
 
     def molecule_svg(self, inchikey: str) -> str:
-        """2D depiction of a molecule as an SVG string (RDKit, no external deps)."""
-        mol_row = self.get_molecule(inchikey)
+        """2D depiction of a molecule as an SVG string (RDKit, no external deps).
+
+        Render-once cached: an SVG is deterministic for an inchikey (its identity),
+        so at 58k+ molecules we never re-render the same structure. Paired with the
+        immutable HTTP cache header on the route, the browser stops re-fetching too
+        (see docs/modernization/scaling.md)."""
+        cached = self._svg_cache.get(inchikey)
+        if cached is not None:
+            return cached
+        mol_row = self.get_molecule(inchikey)             # raises MoleculeNotFound
         from rdkit import Chem
         from rdkit.Chem.Draw import rdMolDraw2D
 
@@ -780,7 +818,11 @@ class Services:
         opts.clearBackground = False
         drawer.DrawMolecule(mol)
         drawer.FinishDrawing()
-        return drawer.GetDrawingText()
+        svg = drawer.GetDrawingText()
+        if len(self._svg_cache) > 16384:                  # simple bound; drop and refill
+            self._svg_cache.clear()
+        self._svg_cache[inchikey] = svg
+        return svg
 
     def calculation_id(self, record: JobRecord) -> str:
         for k, v in self._jobs.all().items():

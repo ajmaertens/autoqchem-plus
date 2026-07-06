@@ -381,15 +381,15 @@ def test_tags_and_dataset_query():
     client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["alcohols", "demo"]})
     client.post("/molecules", json={"canonical_smiles": "c1ccccc1", "tags": ["arenes"]})
     assert set(client.get("/tags").json()) == {"alcohols", "arenes", "demo"}
-    # filter by tag
+    # filter by tag (paginated: {items, next_cursor, total})
     al = client.get("/dataset/molecules?tag=alcohols").json()
-    assert len(al) == 1 and al[0]["canonical_smiles"] == "CCO"
+    assert al["total"] == 1 and al["items"][0]["canonical_smiles"] == "CCO"
     # filter by SMARTS substructure (hydroxyl)
     oh = client.get("/dataset/molecules?substructure=[OX2H]").json()
-    assert {m["canonical_smiles"] for m in oh} == {"CCO"}
+    assert {m["canonical_smiles"] for m in oh["items"]} == {"CCO"}
     # aromatic ring SMARTS
     ar = client.get("/dataset/molecules?substructure=c1ccccc1").json()
-    assert {m["canonical_smiles"] for m in ar} == {"c1ccccc1"}
+    assert {m["canonical_smiles"] for m in ar["items"]} == {"c1ccccc1"}
     # invalid SMARTS -> 400
     assert client.get("/dataset/molecules?substructure=%%%").status_code == 400
 
@@ -576,3 +576,37 @@ def test_admin_mode_treats_any_writer_as_admin(monkeypatch):
     client = TestClient(create_app(services))
     d = client.delete(f"/molecules/{ik}")               # no user, but deployment is admin-mode
     assert d.status_code == 200
+
+
+def test_dataset_molecules_keyset_pagination(tmp_path):
+    """Browse returns bounded pages; walking next_cursor covers everything once."""
+    from autoqchem_plus.persistence.store import SqlStore
+    services = Services(store=SqlStore(f"sqlite:///{tmp_path/'p.db'}"))
+    for i in range(10):
+        services.add_molecule({"canonical_smiles": "C" * (i + 1) + "O"})   # 10 distinct alcohols
+    client = TestClient(create_app(services))
+
+    seen, cursor, pages = [], None, 0
+    while True:
+        url = "/dataset/molecules?limit=4" + (f"&cursor={cursor}" if cursor else "")
+        body = client.get(url).json()
+        assert body["total"] == 10 and len(body["items"]) <= 4       # bounded page
+        seen += [m["inchikey"] for m in body["items"]]
+        pages += 1
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+    assert len(seen) == 10 and len(set(seen)) == 10                   # full, no dupes
+    assert seen == sorted(seen)                                       # keyset order (by inchikey)
+    assert pages == 3                                                 # 4 + 4 + 2
+
+
+def test_molecule_svg_is_cached_and_immutable():
+    services = Services()
+    ik = services.add_molecule({"canonical_smiles": "CCO"})["inchikey"]
+    a = services.molecule_svg(ik)
+    assert services.molecule_svg(ik) is a                             # render-once (same object)
+
+    client = TestClient(create_app(services))
+    r = client.get(f"/molecules/{ik}/svg")
+    assert r.status_code == 200 and "immutable" in r.headers.get("cache-control", "")

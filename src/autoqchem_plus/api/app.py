@@ -303,11 +303,15 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def list_tags():
         return services.list_tags()
 
-    @app.get("/dataset/molecules", response_model=List[DatasetMolecule])
+    @app.get("/dataset/molecules")
     def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
-                          smiles: Optional[str] = None):
+                          smiles: Optional[str] = None, limit: int = 48,
+                          cursor: Optional[str] = None):
+        # Keyset-paginated: returns {items, next_cursor, total}. Bounded work per
+        # request so this scales to the full corpus (docs/modernization/scaling.md).
         try:
-            return services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+            return services.browse_molecules_page(tag=tag, substructure=substructure,
+                                                  smiles=smiles, limit=limit, cursor=cursor)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -369,7 +373,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             svg = services.molecule_svg(inchikey)
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
-        return Response(content=svg, media_type="image/svg+xml")
+        # An SVG is immutable for an inchikey (its identity) -> let the browser/CDN
+        # cache it forever instead of re-fetching on every scroll (scaling.md).
+        return Response(content=svg, media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
     def get_calculation(calc_id: str):
