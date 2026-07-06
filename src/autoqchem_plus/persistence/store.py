@@ -27,16 +27,40 @@ class SqlStore:
     def __init__(self, url: str = "sqlite:///aqp.db"):
         self.engine = create_engine(url, future=True)
         Base.metadata.create_all(self.engine)
+        self._ensure_columns()
+
+    def _ensure_columns(self) -> None:
+        """Additive migration for pre-moderation DBs (the 58k legacy db, demo dbs):
+        create_all() doesn't ALTER existing tables, so add the new molecule columns
+        if absent. Existing rows -> visibility='public' (they're the canonical set)."""
+        from sqlalchemy import inspect, text
+        cols = {c["name"] for c in inspect(self.engine).get_columns("molecule")}
+        stmts = []
+        if "visibility" not in cols:
+            stmts.append("ALTER TABLE molecule ADD COLUMN visibility VARCHAR DEFAULT 'public'")
+        if "contributor" not in cols:
+            stmts.append("ALTER TABLE molecule ADD COLUMN contributor VARCHAR")
+        if stmts:
+            with self.engine.begin() as conn:
+                for stmt in stmts:
+                    conn.execute(text(stmt))
 
     # --- molecules / tags ---
     def upsert_molecule(self, inchikey: str, canonical_smiles: str, inchi: str = None,
-                        formula: str = None, tags: Optional[List[str]] = None) -> int:
+                        formula: str = None, tags: Optional[List[str]] = None,
+                        visibility: Optional[str] = None, contributor: Optional[str] = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
                 mol = Molecule(inchikey=inchikey, canonical_smiles=canonical_smiles,
-                               inchi=inchi, formula=formula)
+                               inchi=inchi, formula=formula,
+                               visibility=visibility or "public", contributor=contributor)
                 s.add(mol)
+            else:
+                if visibility == "public":             # public wins; never downgrade
+                    mol.visibility = "public"
+                if contributor and not mol.contributor:
+                    mol.contributor = contributor
             for name in (tags or []):
                 tag = s.scalar(select(Tag).where(Tag.name == name)) or Tag(name=name)
                 if tag not in mol.tags:
@@ -69,7 +93,7 @@ class SqlStore:
             return rows
 
     @staticmethod
-    def _apply_filters(stmt, tag, smiles, formula):
+    def _apply_filters(stmt, tag, smiles, formula, viewer=None):
         # tags.any() -> correlated EXISTS, so no join row multiplication in counts
         if tag:
             stmt = stmt.where(Molecule.tags.any(Tag.name == tag))
@@ -77,29 +101,39 @@ class SqlStore:
             stmt = stmt.where(Molecule.formula == formula)
         if smiles:
             stmt = stmt.where(Molecule.canonical_smiles.ilike(f"%{smiles}%"))
+        # moderation: the shared corpus is public-only; a viewer additionally sees
+        # their own staged (private) molecules. viewer="*" -> no filter (admin/all).
+        if viewer == "*":
+            pass
+        elif viewer:
+            stmt = stmt.where((Molecule.visibility == "public") |
+                              (Molecule.contributor == viewer))
+        else:
+            stmt = stmt.where(Molecule.visibility == "public")
         return stmt
 
     def list_molecules_page(self, tag: Optional[str] = None, smiles: Optional[str] = None,
                             formula: Optional[str] = None, limit: int = 50,
-                            cursor: Optional[str] = None) -> List[dict]:
+                            cursor: Optional[str] = None, viewer: Optional[str] = None) -> List[dict]:
         """One keyset-paginated page, ordered by inchikey. ``cursor`` is the last
         inchikey of the previous page (``WHERE inchikey > cursor``) -- flat cost at
         1M, unlike OFFSET. Substructure is NOT applied here; it's an app-side
         filter on the returned page (the Postgres RDKit cartridge does it in-DB at
         scale -- see docs/modernization/scaling.md)."""
         with Session(self.engine) as s:
-            stmt = self._apply_filters(select(Molecule), tag, smiles, formula)
+            stmt = self._apply_filters(select(Molecule), tag, smiles, formula, viewer)
             if cursor:
                 stmt = stmt.where(Molecule.inchikey > cursor)
             stmt = stmt.order_by(Molecule.inchikey).limit(limit)
             return [{"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
                      "formula": m.formula, "tags": sorted(t.name for t in m.tags),
-                     "n_calcs": len(m.calculations)} for m in s.scalars(stmt)]
+                     "n_calcs": len(m.calculations), "visibility": m.visibility,
+                     "contributor": m.contributor} for m in s.scalars(stmt)]
 
     def count_molecules(self, tag: Optional[str] = None, smiles: Optional[str] = None,
-                        formula: Optional[str] = None) -> int:
+                        formula: Optional[str] = None, viewer: Optional[str] = None) -> int:
         with Session(self.engine) as s:
-            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula)
+            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula, viewer)
             return int(s.scalar(stmt) or 0)
 
     def delete_molecule(self, inchikey: str) -> bool:
@@ -181,6 +215,7 @@ class SqlStore:
         with Session(self.engine) as s:
             molecules = [{"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
                           "inchi": m.inchi, "formula": m.formula,
+                          "visibility": m.visibility, "contributor": m.contributor,
                           "tags": sorted(t.name for t in m.tags)}
                          for m in s.scalars(select(Molecule))]
             calculations = []
@@ -208,6 +243,7 @@ class SqlStore:
                 return None
             return {"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
                     "inchi": m.inchi, "formula": m.formula,
+                    "visibility": m.visibility, "contributor": m.contributor,
                     "tags": sorted(t.name for t in m.tags)}
 
     def hydrate_light(self) -> dict:
@@ -218,6 +254,7 @@ class SqlStore:
         with Session(self.engine) as s:
             molecules = [{"inchikey": m.inchikey, "canonical_smiles": m.canonical_smiles,
                           "inchi": m.inchi, "formula": m.formula,
+                          "visibility": m.visibility, "contributor": m.contributor,
                           "tags": sorted(t.name for t in m.tags)}
                          for m in s.scalars(select(Molecule))]
             # one query: which calcs have >=1 descriptor (via their conformers)

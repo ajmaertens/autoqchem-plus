@@ -473,20 +473,32 @@ class Services:
             raise MoleculeNotFound(inchikey)
         return m
 
-    def add_molecule(self, payload: dict) -> dict:
+    def add_molecule(self, payload: dict, contributor: Optional[str] = None) -> dict:
         # derive identity from SMILES when the caller only supplies structure
         if not payload.get("inchikey"):
             payload = {**payload, **self._identity_from_smiles(payload["canonical_smiles"])}
         payload.setdefault("tags", [])
+        # Moderation (moderation.md): a logged-in user's molecule is staged PRIVATE
+        # (theirs, not in the shared corpus yet); seed/import/anonymous adds are
+        # public. Public wins on re-add (never downgrade an approved molecule).
+        new_vis = "private" if contributor else "public"
         existing = self._molecules.get(payload["inchikey"])
-        if existing:  # merge tags on re-add rather than clobber
+        if existing:
             payload["tags"] = sorted(set(existing.get("tags", [])) | set(payload["tags"]))
+            existing_public = existing.get("visibility", "public") == "public"
+            payload["visibility"] = "public" if (existing_public or new_vis == "public") else "private"
+            payload["contributor"] = existing.get("contributor") or (
+                contributor if payload["visibility"] == "private" else None)
+        else:
+            payload["visibility"] = new_vis
+            payload["contributor"] = contributor if new_vis == "private" else None
         self._molecules[payload["inchikey"]] = payload
         if self.store is not None:                     # durable mirror (optional)
             self.store.upsert_molecule(
                 payload["inchikey"], payload["canonical_smiles"],
                 inchi=payload.get("inchi"), formula=payload.get("formula"),
-                tags=payload.get("tags"))
+                tags=payload.get("tags"), visibility=payload["visibility"],
+                contributor=payload["contributor"])
         return payload
 
     def molecule_has_data(self, inchikey: str) -> bool:
@@ -520,9 +532,18 @@ class Services:
     def list_tags(self) -> List[str]:
         return sorted({t for m in self._molecules.values() for t in m.get("tags", [])})
 
+    @staticmethod
+    def _visible(m: dict, viewer: Optional[str]) -> bool:
+        """Moderation visibility: the shared corpus is public; viewer also sees their
+        own private molecules; viewer='*' sees all (admin/internal)."""
+        if viewer == "*" or m.get("visibility", "public") == "public":
+            return True
+        return viewer is not None and m.get("contributor") == viewer
+
     def browse_molecules(self, tag: Optional[str] = None, substructure: Optional[str] = None,
-                         smiles: Optional[str] = None) -> List[dict]:
-        """Filtered, enriched molecule list for the dataset browser."""
+                         smiles: Optional[str] = None, viewer: Optional[str] = None) -> List[dict]:
+        """Filtered, enriched molecule list for the dataset browser. ``viewer`` gates
+        moderation visibility (None -> public-only shared corpus)."""
         smarts = None
         if substructure:
             from rdkit import Chem
@@ -532,6 +553,8 @@ class Services:
 
         rows = []
         for ik, m in self._molecules.items():
+            if not self._visible(m, viewer):
+                continue
             if tag and tag not in m.get("tags", []):
                 continue
             if smiles and smiles.lower() not in m["canonical_smiles"].lower():
@@ -553,6 +576,8 @@ class Services:
             "formula": m.get("formula"), "tags": m.get("tags", []),
             "n_calcs": len(calc_ids), "calc_id": calc_id,
             "has_descriptors": any(self._calc_has_desc.get(c) for c in calc_ids),
+            "visibility": m.get("visibility", "public"),
+            "contributor": m.get("contributor"),
         }
 
     # --- lazy heavy-data access (scaling.md P4) -----------------------------
@@ -602,25 +627,26 @@ class Services:
 
     def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
                               smiles: Optional[str] = None, limit: int = 48,
-                              cursor: Optional[str] = None) -> dict:
+                              cursor: Optional[str] = None, viewer: Optional[str] = None) -> dict:
         """Keyset-paginated dataset page for the browser UI -- bounded work per
         request (see docs/modernization/scaling.md). Returns
-        ``{items, next_cursor, total}``, ordered by inchikey.
+        ``{items, next_cursor, total}``, ordered by inchikey. ``viewer`` gates
+        moderation visibility (None -> public-only shared corpus).
 
         With a durable store and no substructure filter, the page comes from SQL
         keyset pagination (scales past the in-memory set). The substructure path
         and the no-store fallback filter/sort/slice in memory."""
         limit = max(1, min(int(limit or 48), 200))
         if substructure or self.store is None:
-            rows = self.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+            rows = self.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, viewer=viewer)
             rows.sort(key=lambda r: r["inchikey"])
             total = len(rows)
             start = next((i for i, r in enumerate(rows) if r["inchikey"] > cursor), total) if cursor else 0
             page = rows[start:start + limit]
         else:
             store_rows = self.store.list_molecules_page(tag=tag, smiles=smiles,
-                                                        limit=limit, cursor=cursor)
-            total = self.store.count_molecules(tag=tag, smiles=smiles)
+                                                        limit=limit, cursor=cursor, viewer=viewer)
+            total = self.store.count_molecules(tag=tag, smiles=smiles, viewer=viewer)
             page = [self._dataset_row(r["inchikey"], self._molecules.get(r["inchikey"], r))
                     for r in store_rows]
         next_cursor = page[-1]["inchikey"] if len(page) == limit else None
