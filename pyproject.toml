@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["fastapi>=0.110", "uvicorn>=0.29"]
+web = ["fastapi>=0.110", "uvicorn>=0.29", "cryptography>=42"]  # cryptography: per-user HPC key encryption
 geom = ["morfeus-ml>=0.8"]                      # Sterimol / %V_bur geometric descriptors
 analytics = ["umap-learn>=0.5"]  # UMAP embedding; KMeans+silhouette clustering uses sklearn
 # MLIP deps (fairchem needs numpy>=2, conflicting with the base env's cclib/rdkit)

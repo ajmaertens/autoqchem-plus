@@ -125,6 +125,14 @@ class Services:
         self._campaigns: Dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
         self._campaign_counter = 0
 
+        # per-user HPC (docs/modernization/per-user-hpc.md): each user's cluster
+        # profile (encrypted key) + a cache of live executors/identity files so
+        # ControlMaster stays warm across a campaign.
+        self._compute_profiles: Dict[str, dict] = {}  # profile id -> profile (private_key_enc)
+        self._compute_counter = 0
+        self._executors: Dict[str, object] = {}       # profile id -> live Executor
+        self._profile_keyfiles: Dict[str, str] = {}   # profile id -> 0600 identity path
+
         # Lazy corpus (scaling.md P4): keep the *light* working set resident
         # (molecule metadata + calc summaries) but load the *heavy* per-calc
         # descriptors/conformers on demand, bounding them with an LRU. Off by
@@ -192,6 +200,171 @@ class Services:
         if (camps := self.store.get_state("campaigns")):
             self._campaigns = camps.get("campaigns", {})
             self._campaign_counter = camps.get("counter", 0)
+        if (cp := self.store.get_state("compute_profiles")):
+            self._compute_profiles = cp.get("profiles", {})
+            self._compute_counter = cp.get("counter", 0)
+
+    def _persist_compute_profiles(self) -> None:
+        if self.store is not None:
+            try:
+                self.store.put_state("compute_profiles",
+                                     {"profiles": self._compute_profiles,
+                                      "counter": self._compute_counter})
+            except Exception:
+                pass
+
+    # --- per-user HPC compute profiles ------------------------------------------
+    _CP_PUBLIC = ("id", "owner", "label", "scheduler", "host", "port", "username",
+                  "auth_mode", "public_key", "scratch_base", "module_init",
+                  "module_map", "defaults", "is_default", "verified_at")
+
+    @staticmethod
+    def _public_profile(p: dict) -> dict:
+        """Profile view safe to return -- excludes the encrypted private key."""
+        return {k: p.get(k) for k in Services._CP_PUBLIC}
+
+    def create_compute_profile(self, owner: str, payload: dict) -> dict:
+        from . import compute
+        label = (payload.get("label") or "").strip()
+        scheduler = (payload.get("scheduler") or "sge").strip().lower()
+        host = (payload.get("host") or "").strip()
+        username = (payload.get("username") or "").strip()
+        if not (label and host and username):
+            raise ValueError("label, host and username are required")
+        if scheduler not in ("sge", "slurm"):
+            raise ValueError("scheduler must be 'sge' or 'slurm'")
+        if (payload.get("auth_mode") or "app_key") == "uploaded_key":
+            priv = payload.get("private_key")
+            if not priv:
+                raise ValueError("uploaded_key requires private_key")
+            auth_mode = "uploaded_key"
+            public_key = payload.get("public_key") or compute.public_from_private(priv)
+        else:                                          # app-managed keypair (default)
+            auth_mode = "app_key"
+            priv, public_key = compute.generate_ssh_keypair()
+        self._compute_counter += 1
+        pid = f"cp-{self._compute_counter}"
+        prof = {
+            "id": pid, "owner": owner, "label": label, "scheduler": scheduler,
+            "host": host, "port": int(payload.get("port") or 22), "username": username,
+            "auth_mode": auth_mode, "public_key": public_key,
+            "private_key_enc": compute.encrypt(priv),
+            "scratch_base": payload.get("scratch_base") or f"/tmp/aqp_{username}",
+            "module_init": payload.get("module_init"),
+            "module_map": payload.get("module_map"),
+            "defaults": payload.get("defaults") or {}, "verified_at": None,
+            "is_default": not any(p["owner"] == owner for p in self._compute_profiles.values()),
+        }
+        self._compute_profiles[pid] = prof
+        self._persist_compute_profiles()
+        return self._public_profile(prof)
+
+    def list_compute_profiles(self, owner: str) -> list:
+        return [self._public_profile(p) for p in self._compute_profiles.values()
+                if p["owner"] == owner]
+
+    def _owned_profile(self, pid: str, owner: str) -> dict:
+        p = self._compute_profiles.get(pid)
+        if p is None or p["owner"] != owner:
+            raise KeyError(pid)
+        return p
+
+    def get_compute_profile(self, pid: str, owner: str) -> dict:
+        return self._public_profile(self._owned_profile(pid, owner))
+
+    def update_compute_profile(self, pid: str, owner: str, payload: dict) -> dict:
+        p = self._owned_profile(pid, owner)
+        for k in ("label", "host", "username", "scratch_base", "module_init",
+                  "module_map", "defaults"):
+            if payload.get(k) is not None:
+                p[k] = payload[k]
+        if payload.get("port"):
+            p["port"] = int(payload["port"])
+        p["verified_at"] = None                        # config changed -> re-verify
+        self._executors.pop(pid, None)                 # rebuild the executor next use
+        self._persist_compute_profiles()
+        return self._public_profile(p)
+
+    def delete_compute_profile(self, pid: str, owner: str) -> None:
+        was_default = self._owned_profile(pid, owner).get("is_default")
+        del self._compute_profiles[pid]
+        self._executors.pop(pid, None)
+        kf = self._profile_keyfiles.pop(pid, None)
+        if kf:
+            try:
+                os.remove(kf)
+            except OSError:
+                pass
+        if was_default:
+            rest = [p for p in self._compute_profiles.values() if p["owner"] == owner]
+            if rest:
+                rest[0]["is_default"] = True
+        self._persist_compute_profiles()
+
+    def set_default_compute_profile(self, pid: str, owner: str) -> dict:
+        target = self._owned_profile(pid, owner)
+        for p in self._compute_profiles.values():
+            if p["owner"] == owner:
+                p["is_default"] = (p["id"] == pid)
+        self._persist_compute_profiles()
+        return self._public_profile(target)
+
+    def default_compute_profile(self, owner: Optional[str]) -> Optional[dict]:
+        if not owner:
+            return None
+        owned = [p for p in self._compute_profiles.values() if p["owner"] == owner]
+        if not owned:
+            return None
+        return next((p for p in owned if p.get("is_default")), owned[0])
+
+    # --- per-user executor resolution -------------------------------------------
+    def executor_for(self, user: Optional[str]):
+        """Executor to run a user's jobs on: their cluster if they have a profile,
+        else the app-wide default (offline demo / dev). May be None in a public
+        deployment with no default -> caller treats it as 'no compute configured'."""
+        prof = self.default_compute_profile(user)
+        if prof is not None:
+            return self._build_executor(prof)
+        return self.executor
+
+    def _materialize_key(self, prof: dict) -> str:
+        """Decrypt the private key to a cached 0600 identity file for SSH."""
+        import tempfile
+
+        from . import compute
+        path = self._profile_keyfiles.get(prof["id"])
+        if path and os.path.isfile(path):
+            return path
+        fd, path = tempfile.mkstemp(prefix=f"aqp_key_{prof['id']}_")
+        os.write(fd, compute.decrypt(prof["private_key_enc"]).encode())
+        os.close(fd)
+        os.chmod(path, 0o600)
+        self._profile_keyfiles[prof["id"]] = path
+        return path
+
+    def _build_executor(self, prof: dict):
+        cached = self._executors.get(prof["id"])
+        if cached is not None:
+            return cached
+        from ..execute.remote import SGEExecutor, SlurmRemoteExecutor, SSHRemote
+        remote = SSHRemote(prof["host"], user=prof.get("username"),
+                           port=int(prof.get("port") or 22),
+                           identity_file=self._materialize_key(prof))
+        d = prof.get("defaults") or {}
+        common = {"module_map": prof.get("module_map") or None}
+        for k in ("walltime", "mem"):
+            if d.get(k):
+                common[k] = d[k]
+        scratch = prof.get("scratch_base") or "/tmp/aqp"
+        if prof.get("scheduler") == "slurm":
+            ex = SlurmRemoteExecutor(remote, scratch, module_init=prof.get("module_init"),
+                                     partition=d.get("partition"), **common)
+        elif prof.get("module_init"):
+            ex = SGEExecutor(remote, scratch, module_init=prof["module_init"], **common)
+        else:
+            ex = SGEExecutor(remote, scratch, **common)
+        self._executors[prof["id"]] = ex
+        return ex
 
     def _persist_users(self) -> None:
         if self.store is not None:
@@ -445,27 +618,28 @@ class Services:
 
     # --- calculations ---
     def submit_calculation(self, inchikey: str, engine: str, workflow: str,
-                           conformer_source: str = "rdkit", options: Optional[dict] = None) -> JobRecord:
+                           conformer_source: str = "rdkit", options: Optional[dict] = None,
+                           user: Optional[str] = None) -> JobRecord:
         if inchikey not in self._molecules:
             raise MoleculeNotFound(inchikey)
         if engine not in self.known_engines:
             raise ValueError(f"unknown engine {engine!r}; known: {self.known_engines}")
+        ex = self.executor_for(user)                  # the caller's cluster, or the app default
         self._counter += 1
         calc_id = f"calc-{self._counter}"
         spec = JobSpec(name=calc_id, command=[engine],  # placeholder; real cmd built by the engine
                        metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow,
                                  "conformer_source": conformer_source, "options": dict(options or {})})
         record = JobRecord(spec=spec, status=JobStatus.CREATED,
-                           executor=(self.executor.name if self.executor else "local"),
-                           n_submissions=1)
+                           executor=(ex.name if ex else "local"), n_submissions=1)
         self._jobs.put(calc_id, record)
         self._energy[calc_id] = None
 
-        if self.executor and engine in self._engines:
+        if ex and engine in self._engines:
             # actually run it, in the background, updating status live
             import threading
 
-            threading.Thread(target=self._run_calc, args=(calc_id, inchikey, engine),
+            threading.Thread(target=self._run_calc, args=(calc_id, inchikey, engine, ex),
                              daemon=True).start()
         else:
             record.status = JobStatus.SUBMITTED       # skeleton mode: recorded only
@@ -530,14 +704,15 @@ class Services:
         camp = self._campaigns.get(camp_id)
         if not camp:
             return
+        ex = self.executor_for(camp.get("owner"))    # run on the campaign owner's cluster
 
         def run_one(calc_id):
             rec = self._jobs.get(calc_id)
             if rec is None or rec.status not in (JobStatus.CREATED, JobStatus.FAILED):
                 return
             ink, eng = rec.spec.metadata["inchikey"], rec.spec.metadata["engine"]
-            if self.executor and eng in self._engines:
-                self._run_calc(calc_id, ink, eng)         # synchronous here; pool bounds it
+            if ex and eng in self._engines:
+                self._run_calc(calc_id, ink, eng, ex)     # synchronous here; pool bounds it
             else:
                 rec.status = JobStatus.SUBMITTED
         with ThreadPoolExecutor(max_workers=self.CAMPAIGN_CONCURRENCY) as pool:
@@ -628,7 +803,8 @@ class Services:
             threading.Thread(target=self._run_campaign, args=(camp_id,), daemon=True).start()
         return {"retried": n, **self.campaign_summary(camp_id, attention_limit=0)}
 
-    def _run_geometry(self, engine_obj, workdir: str, xyz_path: str, bkw: dict, record):
+    def _run_geometry(self, engine_obj, workdir: str, xyz_path: str, bkw: dict, record,
+                      executor=None):
         """Submit one geometry, poll to a terminal state, fetch+parse. Returns
         (EngineOutput, out_dir, JobResult)."""
         import os
@@ -637,20 +813,21 @@ class Services:
         from ..execute import JobStatus as _JS
 
         spec = engine_obj.build_jobspec(xyz_path, workdir, **bkw)
-        handle = self.executor.submit(spec)
+        ex = executor or self.executor               # per-user executor, else app default
+        handle = ex.submit(spec)
         record.remote_job_id = handle.job_id
         record.status = _JS.SUBMITTED
         while True:
-            status = self.executor.poll(handle)
+            status = ex.poll(handle)
             if status in (_JS.DONE, _JS.FAILED):
                 break
             record.status = status
             time.sleep(3)
-        result = self.executor.result(handle, local_dir=os.path.join(workdir, "out"))
+        result = ex.result(handle, local_dir=os.path.join(workdir, "out"))
         out_dir = result.output_dir or os.path.join(workdir, "out")
         return engine_obj.parse(result, out_dir), out_dir, result
 
-    def _run_calc(self, calc_id: str, inchikey: str, engine: str) -> None:
+    def _run_calc(self, calc_id: str, inchikey: str, engine: str, executor=None) -> None:
         """Background: prep geometry(ies), run the engine, parse. With
         ``n_conformers > 1`` it runs the engine per RDKit conformer and
         Boltzmann-averages the descriptors (the auto-qchem conformer workflow)."""
@@ -699,7 +876,7 @@ class Services:
             if n_conf <= 1:
                 xyz = os.path.join(workdir, "mol.xyz")
                 smiles_to_xyz(smiles, xyz, calc_id)
-                out, out_dir, result = self._run_geometry(engine_obj, workdir, xyz, bkw, record)
+                out, out_dir, result = self._run_geometry(engine_obj, workdir, xyz, bkw, record, executor)
                 self._energy[calc_id] = out.energy_h
                 confs = self._collect_conformers(out, out_dir)
                 rows = self._extract_descriptors(engine_obj, out_dir) + self._geometric_rows(confs)
@@ -716,7 +893,7 @@ class Services:
                     os.makedirs(cdir, exist_ok=True)
                     xyz = os.path.join(cdir, "mol.xyz")
                     open(xyz, "w").write(xyz_text)
-                    out, out_dir, result = self._run_geometry(engine_obj, cdir, xyz, bkw, record)
+                    out, out_dir, result = self._run_geometry(engine_obj, cdir, xyz, bkw, record, executor)
                     cgeoms = self._collect_conformers(out, out_dir)
                     per_conf_rows.append(self._extract_descriptors(engine_obj, out_dir)
                                          + self._geometric_rows(cgeoms))

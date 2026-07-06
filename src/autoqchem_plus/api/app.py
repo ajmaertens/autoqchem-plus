@@ -191,11 +191,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # --- calculations: submit gated, status open ---
     @app.post("/calculations", response_model=CalculationOut, status_code=202,
               dependencies=[Depends(require_api_key)])
-    def submit_calculation(calc: CalculationIn):
+    def submit_calculation(calc: CalculationIn, user: Optional[str] = Depends(current_user)):
         try:
             record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow,
                                                  conformer_source=calc.conformer_source,
-                                                 options=calc.options)
+                                                 options=calc.options, user=user)
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {calc.inchikey} not found")
         except ValueError as exc:
