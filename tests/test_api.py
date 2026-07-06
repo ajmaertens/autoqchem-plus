@@ -514,3 +514,65 @@ def test_campaign_live_reconciles_stale_detail_against_results(tmp_path, monkeyp
     statuses = [r["status"] for r in body["live"]["detail"]]
     assert statuses == ["done", "done", "done"]     # stale running/failed reconciled
     assert body["live"]["running"] == 0             # counter recomputed from reconciled rows
+
+
+def _mol_with_data(services, inchikey="XXDATAXXXXXXXX-XXXXXXXXXX-N", smiles="CCCCO"):
+    """Seed a molecule that carries a done calculation + a descriptor."""
+    services.add_molecule({"inchikey": inchikey, "canonical_smiles": smiles, "formula": "C4H10O"})
+    # a fabricated done calc so molecule_has_data() is True
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    cid = "calc-seeded-1"
+    services._jobs.put(cid, JobRecord(
+        spec=JobSpec(name=cid, command=["orca"], metadata={"inchikey": inchikey}),
+        status=JobStatus.DONE, executor="local"))
+    services._descriptors[cid] = [{"name": "homo", "scope": "global", "value": -8.0, "units": "eV"}]
+    return inchikey
+
+
+def test_delete_no_data_molecule_is_open():
+    services = Services()
+    client = TestClient(create_app(services))
+    r = client.post("/molecules", json={"canonical_smiles": "CCO"})
+    ik = r.json()["inchikey"]
+    assert services.molecule_has_data(ik) is False
+    d = client.delete(f"/molecules/{ik}")
+    assert d.status_code == 200 and d.json()["deleted"] == ik
+    assert client.get(f"/molecules/{ik}").status_code == 404       # actually gone
+
+
+def test_delete_missing_molecule_404():
+    client = TestClient(create_app(Services()))
+    assert client.delete("/molecules/NOPE-NOPE-N").status_code == 404
+
+
+def test_delete_data_molecule_requires_admin():
+    services = Services()
+    ik = _mol_with_data(services)
+    client = TestClient(create_app(services))
+    assert services.molecule_has_data(ik) is True
+    # anonymous / non-admin -> 403, molecule survives
+    d = client.delete(f"/molecules/{ik}")
+    assert d.status_code == 403
+    assert client.get(f"/molecules/{ik}").status_code == 200
+
+
+def test_admin_can_delete_data_molecule(monkeypatch):
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    ik = _mol_with_data(services)
+    client = TestClient(create_app(services))
+    tok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+    assert client.get("/auth/me", headers=hdr).json()["is_admin"] is True
+    d = client.delete(f"/molecules/{ik}", headers=hdr)
+    assert d.status_code == 200
+    assert client.get(f"/molecules/{ik}").status_code == 404
+
+
+def test_admin_mode_treats_any_writer_as_admin(monkeypatch):
+    monkeypatch.setenv("AQP_ADMIN", "1")
+    services = Services()
+    ik = _mol_with_data(services)
+    client = TestClient(create_app(services))
+    d = client.delete(f"/molecules/{ik}")               # no user, but deployment is admin-mode
+    assert d.status_code == 200

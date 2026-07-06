@@ -108,6 +108,12 @@ class Services:
 
         from .auth import UserStore
         self._users = UserStore()
+        # Admins may delete molecules that carry calculation data. Two ways to grant it:
+        #   AQP_ADMIN_USERS=alice,bob  -> those usernames register/load as admins
+        #   AQP_ADMIN=1                -> deployment-level admin (single-owner boxes):
+        #                                 every writer is treated as admin
+        self._admin_users = {u.strip() for u in os.environ.get("AQP_ADMIN_USERS", "").split(",") if u.strip()}
+        self._admin_mode = os.environ.get("AQP_ADMIN", "").strip().lower() in ("1", "true", "yes")
         self._projects: Dict[str, dict] = {}         # project id -> project
         self._project_counter = 0
         self._campaigns: Dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
@@ -247,6 +253,32 @@ class Services:
                 inchi=payload.get("inchi"), formula=payload.get("formula"),
                 tags=payload.get("tags"))
         return payload
+
+    def molecule_has_data(self, inchikey: str) -> bool:
+        """Does this molecule carry any calculation? A freshly drawn molecule (an
+        accidental add) has none -- that's the 'mistake' anyone may clean up."""
+        return bool(self._calc_ids_for(inchikey))
+
+    def delete_molecule(self, inchikey: str) -> None:
+        """Remove a molecule and everything hanging off it (calcs, descriptors,
+        conformers, energies), drop it from any project, and mirror the delete to
+        the durable store. Raises MoleculeNotFound if it isn't there."""
+        if inchikey not in self._molecules:
+            raise MoleculeNotFound(inchikey)
+        for cid in self._calc_ids_for(inchikey):
+            self._jobs.remove(cid)
+            self._descriptors.pop(cid, None)
+            self._conformers.pop(cid, None)
+            self._energy.pop(cid, None)
+        self._molecules.pop(inchikey, None)
+        for proj in self._projects.values():
+            proj.get("molecules", set()).discard(inchikey)
+        if self.store is not None:
+            try:
+                self.store.delete_molecule(inchikey)
+            except Exception:
+                pass                                   # store best-effort; memory is authoritative
+        self._persist_projects()
 
     # --- dataset browsing / query (Phase C) ---
     def list_tags(self) -> List[str]:
@@ -991,9 +1023,14 @@ class Services:
 
     # --- users / auth ---
     def register_user(self, username: str, password: str) -> str:
-        token = self._users.register(username, password)   # -> token
+        is_admin = username.strip() in self._admin_users
+        token = self._users.register(username, password, is_admin=is_admin)   # -> token
         self._persist_users()
         return token
+
+    def is_admin(self, username: Optional[str]) -> bool:
+        """True if the deployment is in admin mode, or the user is a named admin."""
+        return self._admin_mode or self._users.is_admin(username)
 
     def login_user(self, username: str, password: str) -> str:
         token = self._users.authenticate(username, password)

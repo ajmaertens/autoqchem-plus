@@ -37,6 +37,7 @@ class JobStore(Protocol):
     def get(self, key: str) -> Optional[JobRecord]: ...
     def by_status(self, status: JobStatus) -> dict[str, JobRecord]: ...
     def all(self) -> dict[str, JobRecord]: ...
+    def remove(self, key: str) -> None: ...
 
 
 class InMemoryJobStore:
@@ -56,3 +57,6 @@ class InMemoryJobStore:
 
     def all(self) -> dict[str, JobRecord]:
         return dict(self._records)
+
+    def remove(self, key: str) -> None:
+        self._records.pop(key, None)

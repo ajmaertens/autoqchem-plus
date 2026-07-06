@@ -195,6 +195,8 @@
   .dl{display:inline-flex;align-items:center;gap:7px;padding:12px 18px;border-radius:var(--rs);font-weight:700;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
   .dl:hover{background:var(--hover);text-decoration:none}
   .divide{margin-top:20px;border-top:1px dashed var(--line);padding-top:18px}
+  .del-mol{margin-top:8px;width:auto;background:transparent;color:#c0392b;border:1px solid #e2b6b0;font-size:12px;padding:6px 12px}
+  .del-mol:hover{background:#fbeae7;border-color:#c0392b}
   #molstar-box{width:100%;height:340px;position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
   .msp-plugin .msp-layout-standard{border:0}
   .tip{position:fixed;pointer-events:none;background:#0b0f14;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:11.5px;color:var(--ink);z-index:50;display:none;box-shadow:var(--shadow)}
@@ -424,6 +426,7 @@ function App(){
   const [training,setTraining]=useState(false); const [trained,setTrained]=useState(null);
   const [pfeat,setPfeat]=useState({}); const [pred,setPred]=useState(null);
   const [user,setUser]=useState(null); const [uname,setUname]=useState(''); const [pw,setPw]=useState('');
+  const [isAdmin,setIsAdmin]=useState(false);
   const [projects,setProjects]=useState([]); const [pname,setPname]=useState(''); const [ppub,setPpub]=useState(false);
   const [campaigns,setCampaigns]=useState([]); const [campName,setCampName]=useState(''); const [campCsv,setCampCsv]=useState('');
   const [campEngine,setCampEngine]=useState('mlip'); const [campBusy,setCampBusy]=useState(false); const [campOpen,setCampOpen]=useState(null);
@@ -431,7 +434,7 @@ function App(){
 
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
     refreshMols(); loadTags(); browse(); loadCols();
-    if(authToken)api('/auth/me').then(m=>setUser(m.username)).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
+    if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
   useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
@@ -458,6 +461,19 @@ function App(){
   const addMol=async()=>{try{const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({canonical_smiles:smiles.trim(),tags:tags.split(',').map(s=>s.trim()).filter(Boolean)})});
     drawMol(m);loadTags();browse();}catch(e){alert('Add failed: '+e.message);}};
+  // Does the drawn molecule carry data? /molecules doesn't report a calc count,
+  // so cross-reference the dataset (which does). Unknown -> treat as no-data.
+  const molHasData=m=>{if(!m)return false; if(m.n_calcs!=null)return m.n_calcs>0;
+    const d=dataset.find(x=>x.inchikey===m.inchikey); return !!(d&&d.n_calcs>0);};
+  // Remove a molecule. Allowed for a no-data molecule (a mistake) or for admins;
+  // the server enforces the same rule, so a stray click can't nuke the dataset.
+  const delMol=async()=>{if(!mol)return;
+    if(!confirm(`Remove ${mol.canonical_smiles} from the dataset? This can't be undone.`))return;
+    try{await api('/molecules/'+encodeURIComponent(mol.inchikey),{method:'DELETE'});
+      setMol(null);setDetail(null);loadTags();browse();}
+    catch(e){alert(/admin/i.test(e.message)
+      ?'This molecule has calculation data — only an admin can delete it.'
+      :'Delete failed: '+e.message);}};
   const isDFT=e=>e==='gaussian'||e==='orca';
   const submit=async()=>{if(!mol)return alert('Add a molecule first');
     const options={};
@@ -504,11 +520,12 @@ function App(){
       body:JSON.stringify({target:trained.target,features:pfeat})}));}catch(e){setPred({err:e.message});}};
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);return '/export/descriptors.csv?'+p.toString();};
 
-  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();};
+  const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();
+    api('/auth/me').then(m=>setIsAdmin(!!m.is_admin)).catch(()=>setIsAdmin(false));};
   const authAction=async(kind)=>{try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:uname.trim(),password:pw})});setToken(r.token,r.username);setUname('');setPw('');}
     catch(e){alert(kind+' failed: '+e.message);}};
-  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);loadProjects();};
+  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);loadProjects();};
   const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
   const createProject=async()=>{if(!pname.trim())return;try{await api('/projects',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name:pname.trim(),is_public:ppub})});setPname('');setPpub(false);loadProjects();}catch(e){alert('Create failed: '+e.message);}};
@@ -677,6 +694,7 @@ function App(){
           <button onClick=${addMol}>Add / draw molecule</button>
           <div className="struct">${mol?html`<img src=${`/molecules/${mol.inchikey}/svg?t=${Date.now()}`}/>`:html`<span className="mut">structure preview</span>`}</div>
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
+          ${mol&&(isAdmin||!molHasData(mol))&&html`<button className="del-mol" onClick=${delMol} title=${isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}>🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`}
           <div className="row" style=${{marginTop:'6px'}}>
             <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
             <div><label>Conformer source</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>

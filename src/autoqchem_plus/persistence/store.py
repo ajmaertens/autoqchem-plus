@@ -68,6 +68,17 @@ class SqlStore:
                              "n_calcs": len(m.calculations)})
             return rows
 
+    def delete_molecule(self, inchikey: str) -> bool:
+        """Remove a molecule and everything under it (calcs -> conformers ->
+        descriptors cascade via the ORM relationships). Returns False if absent."""
+        with Session(self.engine) as s:
+            mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
+            if mol is None:
+                return False
+            s.delete(mol)
+            s.commit()
+            return True
+
     def list_tags(self) -> List[str]:
         with Session(self.engine) as s:
             return sorted(t.name for t in s.scalars(select(Tag)))
