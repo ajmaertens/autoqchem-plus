@@ -82,6 +82,11 @@ class SSHRemote:
         except OSError:
             pass
         self._ctl = os.path.join(ctl_dir, "aqp_cm_%C")
+        # Trust-on-first-use known_hosts: a multi-user app can't pre-seed every
+        # cluster's host key, and BatchMode suppresses the interactive prompt, so
+        # a strict default fails every first connect ("Host key verification
+        # failed"). Keep it in the same writable dir as the control socket.
+        self._known_hosts = os.path.join(ctl_dir, "aqp_known_hosts")
 
     def _opts(self) -> list:
         # Per-user identity is passed via -o (accepted by both ssh AND scp, unlike
@@ -90,6 +95,11 @@ class SSHRemote:
         # leakage between users. Absent user/key -> ssh_config alias, as before.
         opts = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
                 "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
+                # accept-new: trust a cluster's key on first connect but still
+                # reject a CHANGED key later (MITM protection); known_hosts must be
+                # a writable path since BatchMode can't prompt.
+                "-o", "StrictHostKeyChecking=accept-new",
+                "-o", f"UserKnownHostsFile={self._known_hosts}",
                 "-o", "ControlMaster=auto", "-o", f"ControlPath={self._ctl}",
                 "-o", "ControlPersist=120s"]
         if self.user:

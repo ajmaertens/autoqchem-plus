@@ -53,6 +53,10 @@ def test_ssh_remote_run_uses_login_shell():
     argv = calls["argv"]
     assert argv[0] == "ssh" and argv[-2:] == ["hoffman2", "bash -l"]
     assert "BatchMode=yes" in argv and "ConnectTimeout=15" in argv   # fail-fast opts
+    # trust-on-first-use: a user's first cluster connect must not fail on an
+    # unknown host key (BatchMode can't prompt) -> accept-new + writable known_hosts
+    assert "StrictHostKeyChecking=accept-new" in argv
+    assert any(a.startswith("UserKnownHostsFile=") for a in argv)
     assert calls["input"] == "echo hi"          # script piped to a login shell
 
 
