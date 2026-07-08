@@ -261,12 +261,21 @@ class Services:
             priv, public_key = compute.generate_ssh_keypair()
         self._compute_counter += 1
         pid = f"cp-{self._compute_counter}"
+        # Prefer the preset's shared-scratch hint over node-local /tmp: on a real
+        # cluster /tmp is per-node, so a job whose inputs were scp'd via the login
+        # node can't see them on the compute node where it runs -> nonzero exit.
+        scratch_default = f"/tmp/aqp_{username}"
+        hint = (preset or {}).get("scratch_hint")
+        if hint and username:
+            resolved = hint.replace("<u>", username[:1]).replace("<user>", username)
+            if "<" not in resolved:                    # fully templated -> usable
+                scratch_default = resolved
         prof = {
             "id": pid, "owner": owner, "label": label, "scheduler": scheduler,
             "host": host, "port": int(payload.get("port") or 22), "username": username,
             "auth_mode": auth_mode, "public_key": public_key,
             "private_key_enc": compute.encrypt(priv),
-            "scratch_base": payload.get("scratch_base") or f"/tmp/aqp_{username}",
+            "scratch_base": payload.get("scratch_base") or scratch_default,
             "module_init": payload.get("module_init"),
             "module_map": payload.get("module_map"),
             "defaults": payload.get("defaults") or {}, "verified_at": None,
