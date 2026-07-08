@@ -775,6 +775,10 @@ def test_compute_preset_applied(monkeypatch):
     assert prof["host"] == "hoffman2.idre.ucla.edu"
     assert prof["module_init"] and "modules.sh" in prof["module_init"]
     assert prof["label"] == "Hoffman2 (UCLA)"
+    # scratch defaults to the preset's SHARED scratch (not node-local /tmp), with
+    # <u>/<user> resolved -- else a job's inputs staged via the login node are
+    # invisible on the compute node that runs it.
+    assert prof["scratch_base"] == "/u/scratch/a/alice/aqp"
 
 
 def test_compute_profile_test_connection(monkeypatch):
