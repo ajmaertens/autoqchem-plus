@@ -106,7 +106,7 @@ def test_train_dataset_model_endpoint():
         services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": []}
         a, b = float(rng.normal()), float(rng.normal())
         cid = f"c{i}"
-        services._jobs.put(cid, JobRecord(
+        services._register_job(cid, JobRecord(
             spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
             status=JobStatus.DONE, executor="local"))
         services._descriptors[cid] = [
@@ -169,7 +169,7 @@ def test_train_with_custom_target_values():
         services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": []}
         a, b = float(rng.normal()), float(rng.normal())
         cid = f"c{i}"
-        services._jobs.put(cid, JobRecord(
+        services._register_job(cid, JobRecord(
             spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
             status=JobStatus.DONE, executor="local"))
         services._descriptors[cid] = [
@@ -199,7 +199,7 @@ def test_common_substructure_features():
         ik = f"IK{i}"
         services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": ["alcohols"]}
         cid = f"c{i}"
-        services._jobs.put(cid, JobRecord(
+        services._register_job(cid, JobRecord(
             spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
             status=JobStatus.DONE, executor="local"))
         # atom indices: 0,1 are C; the O is the last heavy atom of the SMILES
@@ -522,11 +522,28 @@ def _mol_with_data(services, inchikey="XXDATAXXXXXXXX-XXXXXXXXXX-N", smiles="CCC
     # a fabricated done calc so molecule_has_data() is True
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
     cid = "calc-seeded-1"
-    services._jobs.put(cid, JobRecord(
+    services._register_job(cid, JobRecord(
         spec=JobSpec(name=cid, command=["orca"], metadata={"inchikey": inchikey}),
         status=JobStatus.DONE, executor="local"))
     services._descriptors[cid] = [{"name": "homo", "scope": "global", "value": -8.0, "units": "eV"}]
     return inchikey
+
+
+def test_calc_id_index_is_maintained_and_o1():
+    """The inchikey->calc_ids index (keeps dataset-browser rows O(1) at 58k, not
+    O(page x total_calcs)) tracks registers and clears on delete."""
+    services = Services()
+    ik = _mol_with_data(services)
+    # index resolves the molecule's calc without scanning all jobs
+    assert services._calc_ids_for(ik) == ["calc-seeded-1"]
+    assert services._calc_ids_by_ik.get(ik) == ["calc-seeded-1"]
+    # a molecule with no calc has an empty (not scanned) result
+    services.add_molecule({"inchikey": "EMPTYXXXXXXXXX-XXXXXXXXXX-N", "canonical_smiles": "C"})
+    assert services._calc_ids_for("EMPTYXXXXXXXXX-XXXXXXXXXX-N") == []
+    # delete clears the index entry
+    services.delete_molecule(ik)
+    assert services._calc_ids_for(ik) == []
+    assert ik not in services._calc_ids_by_ik
 
 
 def test_delete_no_data_molecule_is_open():
@@ -631,7 +648,7 @@ def test_analytics_caps_and_samples_large_selection(monkeypatch):
         ik = f"CAP{i:03d}"
         services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": []}
         cid = f"cc{i}"
-        services._jobs.put(cid, JobRecord(
+        services._register_job(cid, JobRecord(
             spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
             status=JobStatus.DONE, executor="local"))
         services._descriptors[cid] = [
@@ -652,7 +669,7 @@ def test_analytics_result_is_cached():
         ik = f"CACHE{i}"
         services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": []}
         cid = f"k{i}"
-        services._jobs.put(cid, JobRecord(
+        services._register_job(cid, JobRecord(
             spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
             status=JobStatus.DONE, executor="local"))
         services._descriptors[cid] = [
