@@ -1045,6 +1045,28 @@ def test_production_entrypoint_hardened(monkeypatch, tmp_path):
     assert isinstance(demo.build_production_services().executor, SGEExecutor)
 
 
+def test_store_init_fails_loudly_on_unreachable_dsn(monkeypatch):
+    """A configured AQP_DATABASE_URL that can't connect must RAISE at boot (so the
+    container restarts and recovers), not silently degrade to an empty in-memory
+    corpus served behind a healthy /health."""
+    monkeypatch.setenv("AQP_DATABASE_URL", "sqlite:////no_such_dir_zzz/aqp.db")
+    monkeypatch.setenv("AQP_STORE_CONNECT_ATTEMPTS", "1")   # fail fast, no backoff sleep
+    monkeypatch.delenv("AQP_NO_PERSIST", raising=False)
+    from autoqchem_plus.api import demo
+    with pytest.raises(RuntimeError, match="unreachable"):
+        demo._default_store()
+
+
+def test_store_init_sqlite_fallback_stays_lenient(monkeypatch, tmp_path):
+    """With NO explicit DSN the dev SQLite fallback is used and must succeed (the
+    fail-loud policy is only for a configured durable store)."""
+    monkeypatch.delenv("AQP_DATABASE_URL", raising=False)
+    monkeypatch.delenv("AQP_NO_PERSIST", raising=False)
+    monkeypatch.setenv("AQP_DATA_DIR", str(tmp_path))
+    from autoqchem_plus.api import demo
+    assert demo._default_store() is not None
+
+
 def test_ssh_control_path_configurable(monkeypatch, tmp_path):
     """AQP_SSH_CONTROL_DIR relocates the ControlMaster socket off ~/.ssh (so a
     read-only key mount in a container doesn't break it)."""

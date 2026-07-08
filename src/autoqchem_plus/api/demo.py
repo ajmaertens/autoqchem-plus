@@ -188,6 +188,7 @@ def _default_store():
     url = os.environ.get("AQP_DATABASE_URL")
     if url == "":
         return None
+    explicit = bool(url)                               # a real DSN was configured
     if not url:
         ds = _default_dataset()
         name = f"aqp_{os.path.splitext(os.path.basename(ds))[0]}.db" if ds else "aqp_demo.db"
@@ -196,11 +197,31 @@ def _default_store():
             os.makedirs(data_dir, exist_ok=True)
             name = os.path.join(data_dir, name)
         url = f"sqlite:///{name}"
-    try:
-        from ..persistence.store import SqlStore
-        return SqlStore(url)
-    except Exception:
-        return None
+    from ..persistence.store import SqlStore
+    if not explicit:
+        # dev SQLite fallback: an in-memory app is an acceptable degradation.
+        try:
+            return SqlStore(url)
+        except Exception:
+            return None
+    # Production: the store IS the corpus. A brief DB outage at boot (e.g. an RDS
+    # failover, or the Space restarting while RDS is momentarily unreachable) must
+    # NOT silently degrade to an empty in-memory app that serves 0 molecules behind
+    # a healthy-looking /health. Retry with backoff, then fail loudly so the
+    # container exits and is restarted -- it recovers once the DB is reachable.
+    import time
+    attempts = max(1, int(os.environ.get("AQP_STORE_CONNECT_ATTEMPTS", "5")))
+    last = None
+    for i in range(attempts):
+        try:
+            return SqlStore(url)
+        except Exception as exc:                        # noqa: BLE001 -- reported below
+            last = exc
+            if i < attempts - 1:
+                time.sleep(min(2 ** i, 15))
+    raise RuntimeError(
+        f"AQP_DATABASE_URL is set but the database was unreachable after {attempts} "
+        f"attempts; refusing to start with an empty corpus. Last error: {last}")
 
 
 # 24 diverse molecules with tags -> a realistic dataset to inspect the UI + analytics
