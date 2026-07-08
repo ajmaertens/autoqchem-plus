@@ -143,6 +143,10 @@ class Services:
         # default -> full hydration, unchanged. Only meaningful with a store.
         self._lazy = os.environ.get("AQP_LAZY_CORPUS", "").strip().lower() in ("1", "true", "yes")
         self._calc_has_desc: Dict[str, bool] = {}    # calc_id -> has >=1 descriptor (light)
+        # inchikey -> [calc_id]: keeps _calc_ids_for (hence every dataset-browser
+        # row) O(1) instead of scanning all jobs per molecule -- without it, browse
+        # is O(page x total_calcs) and stalls at 58k (scaling.md).
+        self._calc_ids_by_ik: Dict[str, List[str]] = {}
         self._corpus_cache_cap = int(os.environ.get("AQP_CORPUS_CACHE", "4096"))
         self._lazy_lru: list = []                    # calc_ids with heavy data resident (LRU order)
 
@@ -181,9 +185,9 @@ class Services:
             spec = JobSpec(name=cid, command=[calc.get("engine", "")],
                            metadata={"inchikey": calc["inchikey"], "engine": calc.get("engine", ""),
                                      "workflow": calc.get("workflow", "single_point")})
-            self._jobs.put(cid, JobRecord(spec=spec, status=status,
-                                          executor=calc.get("executor") or "store",
-                                          remote_job_id=calc.get("remote_job_id")))
+            self._register_job(cid, JobRecord(spec=spec, status=status,
+                                              executor=calc.get("executor") or "store",
+                                              remote_job_id=calc.get("remote_job_id")))
             self._energy[cid] = calc.get("energy_h")
             if self._lazy:
                 # light only: heavy rows load on demand; keep the has-descriptors flag
@@ -461,7 +465,7 @@ class Services:
         if mlip_model:
             meta["mlip_model"] = mlip_model
         spec = JobSpec(name=cid, command=[engine], metadata=meta)
-        self._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
+        self._register_job(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="local"))
         self._descriptors[cid] = descriptors
         self._calc_has_desc[cid] = bool(descriptors)
         self._energy[cid] = energy_h
@@ -534,6 +538,7 @@ class Services:
             self._conformers.pop(cid, None)
             self._energy.pop(cid, None)
             self._calc_has_desc.pop(cid, None)
+        self._calc_ids_by_ik.pop(inchikey, None)       # drop the index entry too
         self._molecules.pop(inchikey, None)
         for proj in self._projects.values():
             proj.get("molecules", set()).discard(inchikey)
@@ -797,9 +802,18 @@ class Services:
         mol = Chem.MolFromSmiles(smiles)
         return bool(mol and mol.HasSubstructMatch(smarts))
 
+    def _register_job(self, cid: str, record) -> None:
+        """Put a job AND maintain the inchikey->calc_ids index. Every job insert
+        must go through here so _calc_ids_for stays O(1)."""
+        self._jobs.put(cid, record)
+        ik = record.spec.metadata.get("inchikey")
+        if ik:
+            lst = self._calc_ids_by_ik.setdefault(ik, [])
+            if cid not in lst:
+                lst.append(cid)
+
     def _calc_ids_for(self, inchikey: str) -> List[str]:
-        return [cid for cid, rec in self._jobs.all().items()
-                if rec.spec.metadata.get("inchikey") == inchikey]
+        return list(self._calc_ids_by_ik.get(inchikey, []))
 
     @staticmethod
     def _identity_from_smiles(smiles: str) -> dict:
@@ -832,7 +846,7 @@ class Services:
                                  "conformer_source": conformer_source, "options": dict(options or {})})
         record = JobRecord(spec=spec, status=JobStatus.CREATED,
                            executor=(ex.name if ex else "local"), n_submissions=1)
-        self._jobs.put(calc_id, record)
+        self._register_job(calc_id, record)
         self._energy[calc_id] = None
 
         if ex and engine in self._engines:
@@ -881,8 +895,8 @@ class Services:
                     "conformer_source": conformer_source, "options": dict(options or {}),
                     "campaign_id": camp_id, "created_at": datetime.utcnow().isoformat()}
             spec = JobSpec(name=calc_id, command=[engine], metadata=meta)
-            self._jobs.put(calc_id, JobRecord(spec=spec, status=JobStatus.CREATED,
-                           executor=(self.executor.name if self.executor else "local"), n_submissions=1))
+            self._register_job(calc_id, JobRecord(spec=spec, status=JobStatus.CREATED,
+                              executor=(self.executor.name if self.executor else "local"), n_submissions=1))
             self._energy[calc_id] = None
             calc_ids.append(calc_id)
 

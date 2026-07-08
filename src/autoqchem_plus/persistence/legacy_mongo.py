@@ -120,7 +120,7 @@ class LegacyMongoImporter:
         spec = JobSpec(name=cid, command=["legacy"],
                        metadata={"inchikey": mol.get("inchikey"), "engine": "gaussian",
                                  "workflow": "legacy"})
-        services._jobs.put(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="legacy"))
+        services._register_job(cid, JobRecord(spec=spec, status=JobStatus.DONE, executor="legacy"))
         services._descriptors[cid] = rows
         services._energy[cid] = next((r["value"] for r in rows
                                       if r["name"] in ("G", "E_scf", "E")), None)
