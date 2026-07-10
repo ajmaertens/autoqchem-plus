@@ -16,6 +16,52 @@ Spaces' filesystem is ephemeral without paid persistent storage, so the demo
 re-seeds bundled sample data on each cold start (idempotent: it seeds only when
 the store is empty, otherwise hydrates what's there).
 
+## Production v1.0 — HuggingFace Space + managed Postgres (the live setup)
+
+The public app at **https://amaertens-autoqchem-plus.hf.space** runs this shape:
+the **app** on a Docker HF Space, the **data** on managed Postgres (AWS RDS). The
+app is stateless and reads the corpus lazily, so the Space stays on the free CPU
+tier while the database holds the 58k-molecule corpus. Nothing about the image
+changes — production is entirely a matter of **Space settings** (the Dockerfile's
+`AQP_DEMO_OFFLINE=1` is overridden at runtime because `AQP_PRODUCTION` wins in
+`_select_services()`).
+
+**1. Provision a Postgres instance.** Any managed Postgres works (RDS shown):
+single-AZ `db.t4g.micro`, 20 GB, storage-encrypted, backups on. Because HF Space
+egress IPs are dynamic you can't tightly allowlist them — make the endpoint
+publicly reachable but protect it with a **long random password**, `sslmode=require`
+in the DSN, **and** force TLS server-side (RDS: a parameter group with
+`rds.force_ssl=1`). Create a database `autoqchem_plus`.
+
+**2. Load the corpus.** Either stream the legacy Mongo corpus straight in
+(`python scripts/import_legacy.py --url <postgres-dsn>`, read-only on Mongo,
+resumable), or copy an existing SqlStore across with a table-by-table SQLAlchemy
+copy (both ends share the ORM; reset the Postgres serial sequences afterward).
+
+**3. Configure the Space** (Settings → Variables and secrets). Variables:
+`AQP_PRODUCTION=1`, `AQP_ADMIN_USERS=<you>`, `AQP_LAZY_CORPUS=1`,
+`AQP_SSH_CONTROL_DIR=/data`. Secrets (masked): `AQP_DATABASE_URL` (the
+`postgresql+psycopg://…?sslmode=require` DSN), `AQP_SECRET_KEY` (encrypts each
+user's stored cluster key), `AUTOQCHEM_API_KEY` (write-gate). The Space rebuilds
+and boots by hydrating the light working set (molecule metadata + calc summaries)
+from Postgres; heavy descriptor/conformer rows load on demand.
+
+**4. Claim admin.** Register the username in `AQP_ADMIN_USERS` through the app's
+normal signup — it is granted admin on registration (the app login is **not** any
+cluster login; see below).
+
+**5. Compute is per-user.** Nothing cluster-side is baked into the deployment.
+Each user opens **Compute**, adds their own cluster (Hoffman2 preset or generic
+SGE/SLURM), installs the app-shown public key in their `~/.ssh/authorized_keys`,
+and their jobs run **under their own account**. Outbound SSH from the Space works;
+the transport trusts a cluster's host key on first connect (`accept-new`).
+
+**Boot resilience.** With `AQP_DATABASE_URL` set, the app treats the store as the
+corpus: if the DB is briefly unreachable at boot it retries with backoff
+(`AQP_STORE_CONNECT_ATTEMPTS`, default 5) and then **fails loudly** so the
+container restarts and recovers, rather than silently coming up with an empty
+in-memory corpus behind a healthy `/health`.
+
 ## Offline demo container (anywhere)
 ```bash
 docker build -t autoqchem-plus .
@@ -60,7 +106,11 @@ docker run -p 7860:7860 \
 | `AQP_SECRET_KEY` | encrypts per-user HPC private keys at rest — **set in any real deployment** |
 | `AQP_SSH_CONTROL_DIR` | writable dir for the SSH ControlMaster socket (point off `~/.ssh` when the key is mounted read-only) |
 | `AQP_MANAGED_COMPUTE` | `1` = expose this box's own cluster as a shared pool; unset = per-user only (public) |
-| `AQP_DATABASE_URL` | Postgres DSN for durable persistence; empty string = ephemeral in-memory |
+| `AQP_DATABASE_URL` | Postgres DSN for durable persistence (`postgresql+psycopg://…?sslmode=require`); empty string = ephemeral in-memory |
+| `AQP_STORE_CONNECT_ATTEMPTS` | boot retries when a configured `AQP_DATABASE_URL` is unreachable (default `5`); still unreachable → the app fails loudly instead of serving an empty corpus |
+| `AQP_LAZY_CORPUS` | `1` = keep only the light working set resident and load heavy descriptor/conformer rows on demand — required to serve the 58k corpus on a small instance |
+| `AQP_CORPUS_CACHE` | LRU cap for lazily-loaded calc rows (default `4096`) |
+| `AQP_ANALYTICS_CAP` | max molecules a single feature-analytics run samples (default `3000`) |
 | `AQP_DATA_DIR` | writable dir for the default SQLite store (containers set `/data`) |
 | `AQP_NO_PERSIST` | set to force an ephemeral in-memory app (ignores the store) |
 | `AQP_HOFFMAN2_HOST` | ssh_config alias for the shared-pool cluster (with `AQP_MANAGED_COMPUTE`) |
