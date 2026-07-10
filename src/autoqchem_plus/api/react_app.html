@@ -255,6 +255,9 @@ const I={
   campaigns:html`<svg viewBox="0 0 24 24"><path d="M4 4h16v4H4z"/><path d="M4 10h10v4H4z"/><path d="M4 16h13v4H4z"/></svg>`,
   compute:html`<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`,
   moderation:html`<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>`,
+  calculate:html`<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 8.5A2 2 0 0 0 6.7 21h10.6a2 2 0 0 0 1.7-3.5L14 9V3"/><path d="M7.5 15h9"/></svg>`,
+  molnav:html`<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.3"/><circle cx="18" cy="7" r="2.3"/><circle cx="17.5" cy="17.5" r="2.1"/><path d="M8 16.4l7.8-8M8.7 17.6l6.6.2"/></svg>`,
+  analysis:html`<svg viewBox="0 0 24 24"><path d="M4 4v16h16"/><circle cx="9" cy="13" r="1.6"/><circle cx="14" cy="9" r="1.6"/><circle cx="18.5" cy="14.5" r="1.6"/></svg>`,
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
   atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
@@ -557,7 +560,7 @@ function App(){
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
       pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
-  const openDetail=async id=>{setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
+  const openDetail=async id=>{go('molecule');setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
     const meta=calcs.find(x=>x.id===id)||{};
     const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
@@ -631,10 +634,13 @@ function App(){
     {group:'Workspace',items:[
       {id:'dashboard',label:'Dashboard',icon:I.dashboard},
       {id:'campaigns',label:'Campaigns',icon:I.campaigns,count:campaigns.length||null},
-      {id:'dataset',label:'Dataset',icon:I.dataset,count:molTotal||null},
       {id:'projects',label:'Projects',icon:I.projects,count:projects.length||null},
     ]},
-    {group:'Analysis',items:[
+    {group:'Tools',items:[
+      {id:'calculate',label:'Calculate',icon:I.calculate},
+      {id:'molecule',label:'Molecule',icon:I.molnav},
+      {id:'dataset',label:'Dataset',icon:I.dataset,count:molTotal||null},
+      {id:'analysis',label:'Analysis',icon:I.analysis},
       {id:'predict',label:'Predict',icon:I.predict},
     ]},
     {group:'Account',items:[
@@ -642,9 +648,12 @@ function App(){
       ...(isAdmin?[{id:'moderation',label:'Moderation',icon:I.moderation,count:modQueue.filter(s=>s.status==='pending').length||null}]:[]),
     ]},
   ];
-  const PAGE={dashboard:['Dashboard','Submit calculations and monitor the cluster'],
+  const PAGE={dashboard:['Dashboard','Your workspace at a glance'],
     campaigns:['Campaigns','Batch-featurize thousands of molecules and track them on the cluster'],
-    dataset:['Dataset','Browse molecules, export descriptors, run feature analytics'],
+    calculate:['Calculate','Draw or add a molecule, then featurize it on the cluster'],
+    molecule:['Molecule','3D structure and the descriptors extracted for it'],
+    dataset:['Dataset','Browse the molecule corpus and export descriptor matrices'],
+    analysis:['Analysis','Feature correlation, common substructure, and the chemical-space map'],
     projects:['Projects','Organize and share molecule collections'],
     predict:['Predict','Property prediction with uncertainty'],
     compute:['Compute','Connect your own HPC — jobs run under your cluster account'],
@@ -758,7 +767,7 @@ function App(){
         <div className="h-txt">
           <h1>Welcome to Auto-QChem+ 👋</h1>
           <p>An engine-agnostic DFT + MLIP platform. Draw a molecule, submit it to the cluster (xTB · ORCA · Gaussian · CREST · MLIP), and browse the descriptors it extracts.</p>
-          <button style=${{width:'auto'}} onClick=${()=>document.getElementById('smiles-input').focus()}>New calculation</button>
+          <button style=${{width:'auto'}} onClick=${()=>go('calculate')}>New calculation</button>
         </div>
         <div className="glyph">${I.atom}</div>
       </div>
@@ -776,7 +785,18 @@ function App(){
           <div className="s-val">${nDone.toLocaleString()}</div><div className="s-foot">finished with descriptors</div>
           <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#8C8DB7"/></div></div>
       </div>
-      <div className="grid2">
+      ${calcs.length?html`<section className="card">
+        <div className="card-h"><h2>Recent calculations</h2><span className="ct">${calcs.length}</span>
+          <a className="link" style=${{marginLeft:'auto',cursor:'pointer'}} onClick=${()=>go('calculate')}>Open calculator →</a></div>
+        <div className="calc-scroll" style=${{maxHeight:'360px'}}><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th></tr></thead>
+          <tbody>${calcs.slice(0,15).map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+            <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
+            <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td></tr>`)}</tbody></table></div>
+        <div className="hint">Showing the ${Math.min(15,calcs.length)} most recent · click a row for its 3D structure + descriptors.</div></section>`
+        :html`<section className="card"><div className="empty">No calculations yet — <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>add a molecule and submit one</a>.</div></section>`}
+    </div>`,
+
+    calculate:html`<div className="grid2">
         <section className="card">
           <div className="card-h"><h2>New calculation</h2></div>
           <label>SMILES</label><input id="smiles-input" value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
@@ -803,9 +823,10 @@ function App(){
             <option>uma-s</option><option>uma-m</option><option>esen-sm</option><option>esen-md</option><option>mace</option><option>mock</option></select></div>`:''}
           <button onClick=${submit}>Submit → cluster</button>
         </section>
-        <div>${calcCard}${detailCard}</div>
-      </div>
-    </div>`,
+        ${calcCard}
+      </div>`,
+
+    molecule:detailCard||html`<section className="card"><div className="empty">Select a molecule in <a style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>Dataset</a>, or click a calculation in <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>Calculate</a>, to inspect its 3D structure and descriptors here.</div></section>`,
 
     campaigns:html`<div>
       ${campLive&&(()=>{
@@ -923,7 +944,7 @@ function App(){
         <div className="thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
         <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${m.visibility==='private'?html`<span className="chip" style=${{background:'#fbeae7',color:'#c0392b'}}>staged</span>`:''}${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
-      </div>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the dashboard.'}</div>`}</div>
+      </div>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the Calculate tab.'}</div>`}</div>
       ${user&&dsScope==='mine'?html`<div className="divide">
         <div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Publish to the shared corpus</div>
         <p className="mut" style=${{fontSize:'12.5px',margin:'0 0 10px'}}>Your added molecules are staged privately. Request to add the staged ones shown above to the shared dataset — an admin reviews it.</p>
@@ -948,7 +969,20 @@ function App(){
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><a className="dl" href=${exportUrl()} download>⬇ Download CSV</a></div>
         </div>
       </div>
-      <div className="divide">
+    </section></div>`,
+
+    analysis:html`<div>
+      <section className="card">
+        <div className="card-h"><h2>Selection</h2></div>
+        <div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all molecules</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
+          <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
+          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
+        </div>
+        <div className="hint">Runs on ${dsTag?`tag “${dsTag}”`:'the whole corpus'} · descriptor pool = ${preset} preset, ${agg} aggregation. Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
+      </section>
+      <section className="card">
+      <div className="divide" style=${{borderTop:0,marginTop:0,paddingTop:0}}>
         <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
           <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
           ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
@@ -1030,7 +1064,7 @@ function App(){
                 <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>Clustered in the <b style=${{color:'var(--ink)'}}>${analytics.clusters.embedding_dims||2}-D</b> UMAP embedding (best of 2–10 by silhouette), shown in 2D. KMeans <b style=${{color:'var(--ink)'}}>k = ${analytics.clusters.n_clusters}</b> at the silhouette peak${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''}.</div></div>
             </div></div>`}
       </div>
-    </section>${detail&&detailCard}</div>`,
+    </section></div>`,
 
     projects:html`<section className="card">
       <div className="card-h"><h2>Projects / folders</h2>${projects.length?html`<span className="ct">${projects.length}</span>`:''}</div>
