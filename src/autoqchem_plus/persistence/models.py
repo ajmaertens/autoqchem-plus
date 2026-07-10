@@ -89,6 +89,11 @@ class Calculation(Base):
     executor = Column(String)
     remote_job_id = Column(String)
     energy_h = Column(Float)
+    # the composite method string (sp//opt, e.g. "wB97-XD/def2-TZVPP/SMD(DCM)//eSEN-sm")
+    # and how conformers were generated (rdkit|crest) -- kept denormalized so the job
+    # queue / detail can show them without reconstructing from the method row.
+    level_of_theory = Column(String)
+    conformer_source = Column(String)
     created_at = Column(DateTime, default=datetime.utcnow)
     molecule = relationship("Molecule", back_populates="calculations")
     method = relationship("Method")

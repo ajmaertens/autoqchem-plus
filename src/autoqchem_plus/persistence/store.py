@@ -34,12 +34,18 @@ class SqlStore:
         create_all() doesn't ALTER existing tables, so add the new molecule columns
         if absent. Existing rows -> visibility='public' (they're the canonical set)."""
         from sqlalchemy import inspect, text
-        cols = {c["name"] for c in inspect(self.engine).get_columns("molecule")}
+        insp = inspect(self.engine)
+        cols = {c["name"] for c in insp.get_columns("molecule")}
+        ccols = {c["name"] for c in insp.get_columns("calculation")}
         stmts = []
         if "visibility" not in cols:
             stmts.append("ALTER TABLE molecule ADD COLUMN visibility VARCHAR DEFAULT 'public'")
         if "contributor" not in cols:
             stmts.append("ALTER TABLE molecule ADD COLUMN contributor VARCHAR")
+        if "level_of_theory" not in ccols:
+            stmts.append("ALTER TABLE calculation ADD COLUMN level_of_theory VARCHAR")
+        if "conformer_source" not in ccols:
+            stmts.append("ALTER TABLE calculation ADD COLUMN conformer_source VARCHAR")
         if stmts:
             with self.engine.begin() as conn:
                 for stmt in stmts:
@@ -171,7 +177,8 @@ class SqlStore:
                            workflow: str = "single_point", status: str = "done",
                            energy_h: float = None, executor: str = None,
                            remote_job_id: str = None, descriptors: Optional[list] = None,
-                           conformers: Optional[list] = None, external_id: str = None) -> int:
+                           conformers: Optional[list] = None, external_id: str = None,
+                           level_of_theory: str = None, conformer_source: str = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
@@ -183,7 +190,8 @@ class SqlStore:
                 s.add(method)
             calc = Calculation(molecule=mol, method=method, workflow=workflow, status=status,
                                energy_h=energy_h, executor=executor, remote_job_id=remote_job_id,
-                               external_id=external_id)
+                               external_id=external_id, level_of_theory=level_of_theory,
+                               conformer_source=conformer_source)
             s.add(calc)
             # conformer 0 always exists and carries the (aggregated) descriptors + its
             # geometry; extra conformers carry their own geometries for the 3D viewer.
@@ -247,6 +255,7 @@ class SqlStore:
                     "workflow": calc.workflow, "status": calc.status,
                     "failure_kind": calc.failure_kind, "energy_h": calc.energy_h,
                     "executor": calc.executor, "remote_job_id": calc.remote_job_id,
+                    "level_of_theory": calc.level_of_theory, "conformer_source": calc.conformer_source,
                     "descriptors": descriptors, "conformers": geoms})
             return {"molecules": molecules, "calculations": calculations}
 
@@ -280,6 +289,7 @@ class SqlStore:
                       "engine": c.method.engine if c.method else "", "workflow": c.workflow,
                       "status": c.status, "failure_kind": c.failure_kind, "energy_h": c.energy_h,
                       "executor": c.executor, "remote_job_id": c.remote_job_id,
+                      "level_of_theory": c.level_of_theory, "conformer_source": c.conformer_source,
                       "has_descriptors": c.id in with_desc}
                      for c in s.scalars(select(Calculation))]
             return {"molecules": molecules, "calculations": calcs}
@@ -316,7 +326,9 @@ class SqlStore:
                         mol.tags.append(tag)
                 calc = Calculation(molecule=mol, method=method, workflow=r.get("workflow", "legacy"),
                                    status=r.get("status", "done"), energy_h=r.get("energy_h"),
-                                   executor=r.get("executor", "legacy"), external_id=r.get("external_id"))
+                                   executor=r.get("executor", "legacy"), external_id=r.get("external_id"),
+                                   level_of_theory=r.get("level_of_theory"),
+                                   conformer_source=r.get("conformer_source"))
                 s.add(calc)
                 conf0 = None
                 for i, c in enumerate(r.get("conformers") or [{}]):
