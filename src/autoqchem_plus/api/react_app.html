@@ -129,9 +129,35 @@
   h1,h2,h3{text-wrap:balance}
   .energy,.s-val,td.mono,.tabular,.num{font-variant-numeric:tabular-nums}
   /* theme toggle in the topbar */
-  .themebtn{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);
-    background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:7px 12px;cursor:pointer;transition:.15s;white-space:nowrap}
-  .themebtn:hover{color:var(--ink);border-color:var(--acc-d)}
+  .themebtn{width:34px;height:34px;flex:none;margin:0;box-shadow:none;padding:0;font-size:14px;line-height:1;color:var(--mut);
+    background:var(--surface);border:1px solid var(--line);border-radius:50%;cursor:pointer;transition:.15s;
+    display:inline-flex;align-items:center;justify-content:center}
+  .themebtn:hover{color:var(--ink);border-color:var(--acc-d);background:var(--hover)}
+  /* ---- descriptor console: segmented toggle, cluster strip, rich job queue ---- */
+  .seg{display:inline-flex;background:var(--surface2);border:1px solid var(--line-s);border-radius:9px;padding:3px;gap:3px}
+  .seg span{font-weight:600;font-size:12.5px;color:var(--mut);padding:8px 14px;border-radius:6px;cursor:pointer;transition:.12s;flex:1;text-align:center;white-space:nowrap;user-select:none}
+  .seg span:hover{color:var(--ink)}
+  .seg span.on{background:var(--acc);color:#fff}
+  .cluster-strip{display:flex;gap:28px;flex-wrap:wrap;align-items:center;padding:14px 20px;margin-bottom:22px;
+    background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+  .cluster-strip .cs-k{font-family:var(--mono);font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+  .cluster-strip .cs-v{font-weight:700;font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums;margin-top:4px;display:flex;align-items:center;gap:7px}
+  .cluster-strip .cs-v small{font-family:var(--mono);font-size:11px;font-weight:500;color:var(--mut)}
+  .cluster-strip .sp{flex:1}
+  .dot-live{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(34,197,94,.16);display:inline-block}
+  .jst{font-family:var(--mono);font-weight:600;font-size:9.5px;padding:3px 8px;border-radius:20px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+  .jst.created,.jst.submitted{color:var(--mut);background:var(--surface2);border:1px solid var(--line-s)}
+  .jst.running{color:var(--acc-l);background:var(--acc-soft)}
+  .jst.done{color:var(--ok);background:rgba(34,197,94,.12)}
+  .jst.failed{color:var(--err);background:rgba(255,86,48,.12)}
+  .jprog{width:70px;height:6px;border-radius:20px;background:var(--line-s);overflow:hidden;display:inline-block;vertical-align:middle}
+  .jprog>span{display:block;height:100%;background:var(--acc);transition:width .5s linear}
+  .jprog.done>span{background:var(--ok)}
+  .jprog.failed>span{background:var(--err)}
+  .jobs-head{display:flex;align-items:center;gap:12px;margin:0 0 14px;flex-wrap:wrap}
+  .jobs-head h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600}
+  .spinr{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-1px}
+  tr.jrow-new{animation:jflash 1s ease}
   .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
   .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
@@ -484,6 +510,7 @@ function DescTable({rows,cols}){
 function App(){
   const [view,setView]=useState('dashboard');
   const [theme,setTheme]=useState(()=>localStorage.getItem('aqp_theme')||'dark');
+  const [consoleMode,setConsoleMode]=useState('single');   // Calculate page: single molecule vs batch campaign
   useEffect(()=>{document.documentElement.setAttribute('data-theme',theme);localStorage.setItem('aqp_theme',theme);},[theme]);
   const [engines,setEngines]=useState([]);
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
@@ -670,8 +697,7 @@ function App(){
       {id:'projects',label:'Projects',icon:I.projects,count:projects.length||null},
     ]},
     {group:'Tools',items:[
-      {id:'calculate',label:'Console',icon:I.calculate,count:campaigns.length||null},
-      {id:'molecule',label:'Molecule',icon:I.molnav},
+      {id:'calculate',label:'Calculate',icon:I.calculate,count:campaigns.length||null},
       {id:'dataset',label:'Dataset',icon:I.dataset,count:molTotal||null},
       {id:'analysis',label:'Analysis',icon:I.analysis},
       {id:'predict',label:'Predict',icon:I.predict},
@@ -682,7 +708,7 @@ function App(){
     ]},
   ];
   const PAGE={dashboard:['Dashboard','Your workspace at a glance'],
-    calculate:['Console','Submit single calculations, launch batch campaigns, and monitor the cluster'],
+    calculate:['Descriptor calculation','Submit single molecules or a CSV batch to the cluster, and watch the job queue live'],
     molecule:['Molecule','3D structure and the descriptors extracted for it'],
     dataset:['Dataset','Browse the molecule corpus and export descriptor matrices'],
     analysis:['Analysis','Feature correlation, common substructure, and the chemical-space map'],
@@ -697,8 +723,8 @@ function App(){
   const fcalcs=calcs.filter(c=>(calcFilter==='all'||c.status===calcFilter)
     &&(!cq||(c.id+' '+c.engine+' '+(c.inchikey||'')+' '+(c.remote_job_id||'')).toLowerCase().includes(cq)));
   const calcCard=html`<section className="card">
-    <div className="card-h"><h2>Calculations</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}
-      ${calcs.length?html`<input className="calc-search" placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
+    <div className="jobs-head"><h2>Job queue</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}
+      ${calcs.length?html`<input className="calc-search" style=${{marginLeft:'auto'}} placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
     ${calcs.length?html`
       <div className="fchips">
         <button className=${'fchip'+(calcFilter==='all'?' on':'')} onClick=${()=>setCalcFilter('all')}>All <b>${calcs.length}</b></button>
@@ -706,14 +732,23 @@ function App(){
           <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
             <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
       </div>
-      <div className="calc-scroll"><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th><th>SGE</th></tr></thead>
-        <tbody>${fcalcs.length?fcalcs.map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
-          <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
-          <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td>
-          <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`)
-          :html`<tr><td colSpan="5" className="empty">no calculations match this filter</td></tr>`}</tbody></table></div>
+      <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th></tr></thead>
+        <tbody>${fcalcs.length?fcalcs.map(c=>{
+          const prog=(c.status==='done'||c.status==='failed')?100:c.status==='running'?65:c.status==='submitted'?30:8;
+          const pcls=c.status==='done'?' done':c.status==='failed'?' failed':'';
+          return html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+            <td className="mono">${c.id}</td>
+            <td className="mono mut">${c.inchikey?c.inchikey.slice(0,14):'—'}</td>
+            <td><span className="eng">${c.engine}</span></td>
+            <td><span className=${'jst '+c.status}>${c.status}</span></td>
+            <td><span className=${'jprog'+pcls}><span style=${{width:prog+'%'}}></span></span></td>
+            <td className="mono">${c.status==='done'&&c.energy_h!=null?html`<span className="energy">${c.energy_h.toFixed(4)}</span>`
+              :c.status==='failed'?html`<span style=${{color:'var(--err)'}}>${c.failure_kind||'failed'}</span>`
+              :html`<span className="mut">—</span>`}</td>
+            <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`;})
+          :html`<tr><td colSpan="7" className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
       <div className="hint">${fcalcs.length} of ${calcs.length} shown · click a row for its 3D structure + descriptors.</div>`
-      :html`<div className="empty">No calculations yet — add a molecule and submit one.</div>`}
+      :html`<div className="empty">No jobs yet — submit a molecule or a batch to fill the queue.</div>`}
   </section>`;
 
   const ENG_ORDER={gaussian:0,orca:1,xtb:2,mlip:3,crest:4};
@@ -793,7 +828,37 @@ function App(){
     <div className="s-foot">${foot}</div></div>`;
 
   // ---- views ----
-  // batch/campaign management, folded into the Console page (was its own tab)
+  const clusterStrip=html`<div className="cluster-strip">
+    <div><div className="cs-k">Cluster</div><div className="cs-v"><span className="dot-live"></span>Hoffman2 · online</div></div>
+    <div><div className="cs-k">Running</div><div className="cs-v">${counts.running||0}${(counts.running||0)?html`<span className="spinr"></span>`:''}</div></div>
+    <div><div className="cs-k">Queued</div><div className="cs-v">${(counts.submitted||0)+(counts.created||0)}</div></div>
+    <div><div className="cs-k">Done</div><div className="cs-v">${counts.done||0}</div></div>
+    ${(counts.failed||0)?html`<div><div className="cs-k">Failed</div><div className="cs-v" style=${{color:'var(--err)'}}>${counts.failed}</div></div>`:''}
+    <div className="sp"></div>
+    <div><div className="cs-k">Engines</div><div className="cs-v"><small>${engines.join(' · ')||'—'}</small></div></div>
+    <div><div className="cs-k">Scheduler</div><div className="cs-v"><small>SGE · qsub</small></div></div>
+  </div>`;
+  // batch/campaign management, folded into the Calculate page (was its own tab)
+  const campaignForm=html`        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
+        <div className="row">
+          <div style=${{flex:'1 1 220px'}}><label>Campaign name</label>
+            <input placeholder="e.g. amide library v1" value=${campName} onInput=${e=>setCampName(e.target.value)}/></div>
+          <div style=${{flex:'0 0 170px'}}><label>Engine</label>
+            <select value=${campEngine} onChange=${e=>setCampEngine(e.target.value)}>
+              ${engines.map(en=>html`<option key=${en} value=${en}>${en}</option>`)}</select></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
+            <label className="sec" style=${{width:'auto',margin:0,padding:'10px 14px',cursor:'pointer'}}>⬆ CSV file
+              <input type="file" accept=".csv,.smi,.txt" style=${{display:'none'}} onChange=${onCsvFile}/></label></div>
+        </div>
+        <div style=${{marginTop:'12px'}}><label>SMILES (CSV or one per line)</label>
+          <textarea rows="5" style=${{width:'100%',fontFamily:'var(--mono)',fontSize:'12.5px'}}
+            placeholder="One SMILES per line — e.g. CC(=O)O — or a smiles[,name,tags] CSV with a header row"
+            value=${campCsv} onInput=${e=>setCampCsv(e.target.value)}></textarea></div>
+        <div style=${{marginTop:'12px',display:'flex',gap:'12px',alignItems:'center'}}>
+          <button style=${{width:'auto'}} disabled=${campBusy} onClick=${submitCampaign}>${campBusy?'Submitting…':'Launch campaign'}</button>
+          <span className="mut" style=${{fontSize:'12px'}}>${campCsv.trim()?`${campCsv.trim().split(/\\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length} line(s)`:''}</span>
+        </div>`;
+
   const campaignConsole=html`<div>
       ${campLive&&(()=>{
         const L=campLive.live||{}, wf=campLive.workflows||{};
@@ -837,29 +902,6 @@ function App(){
               <td className="mut mono">${r.detail||''}</td></tr>`)}</tbody></table>
             ${shown.length>200?html`<div className="mut" style=${{padding:'8px',fontSize:'12px'}}>…and ${shown.length-200} more (refine the filter)</div>`:''}</div>
         </section>`;})()}
-      <section className="card">
-        <div className="card-h"><h2>New featurization campaign</h2></div>
-        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
-        <div className="row">
-          <div style=${{flex:'1 1 220px'}}><label>Campaign name</label>
-            <input placeholder="e.g. amide library v1" value=${campName} onInput=${e=>setCampName(e.target.value)}/></div>
-          <div style=${{flex:'0 0 170px'}}><label>Engine</label>
-            <select value=${campEngine} onChange=${e=>setCampEngine(e.target.value)}>
-              ${engines.map(en=>html`<option key=${en} value=${en}>${en}</option>`)}</select></div>
-          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
-            <label className="sec" style=${{width:'auto',margin:0,padding:'10px 14px',cursor:'pointer'}}>⬆ CSV file
-              <input type="file" accept=".csv,.smi,.txt" style=${{display:'none'}} onChange=${onCsvFile}/></label></div>
-        </div>
-        <div style=${{marginTop:'12px'}}><label>SMILES (CSV or one per line)</label>
-          <textarea rows="5" style=${{width:'100%',fontFamily:'var(--mono)',fontSize:'12.5px'}}
-            placeholder="One SMILES per line — e.g. CC(=O)O — or a smiles[,name,tags] CSV with a header row"
-            value=${campCsv} onInput=${e=>setCampCsv(e.target.value)}></textarea></div>
-        <div style=${{marginTop:'12px',display:'flex',gap:'12px',alignItems:'center'}}>
-          <button style=${{width:'auto'}} disabled=${campBusy} onClick=${submitCampaign}>${campBusy?'Submitting…':'Launch campaign'}</button>
-          <span className="mut" style=${{fontSize:'12px'}}>${campCsv.trim()?`${campCsv.trim().split(/\\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length} line(s)`:''}</span>
-        </div>
-      </section>
-
       ${campaigns.length?campaigns.map(c=>{
         const t=c.total||1, k=c.counts||{}, run=(k.running||0)+(k.submitted||0), queued=k.created||0;
         const pct=n=>(100*n/t)+'%';
@@ -928,9 +970,14 @@ function App(){
     </div>`,
 
     calculate:html`<div>
+      ${clusterStrip}
       <div className="grid2">
         <section className="card">
-          <div className="card-h"><h2>New calculation</h2></div>
+          <div className="seg" style=${{width:'100%',marginBottom:'18px'}}>
+            <span className=${consoleMode==='single'?'on':''} onClick=${()=>setConsoleMode('single')}>Single molecule</span>
+            <span className=${consoleMode==='batch'?'on':''} onClick=${()=>setConsoleMode('batch')}>Batch campaign</span>
+          </div>
+          ${consoleMode==='single'?html`
           <label>SMILES</label><input id="smiles-input" value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
           <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
           <button onClick=${addMol}>Add / draw molecule</button>
@@ -954,14 +1001,17 @@ function App(){
           ${engine==='mlip'?html`<div><label>MLIP model</label><select value=${mlipModel} onChange=${e=>setMlipModel(e.target.value)}>
             <option>uma-s</option><option>uma-m</option><option>esen-sm</option><option>esen-md</option><option>mace</option><option>mock</option></select></div>`:''}
           <button onClick=${submit}>Submit → cluster</button>
+          `:campaignForm}
         </section>
         ${calcCard}
       </div>
-      <div className="sec-rule"><span className="eyebrow">Batch campaigns</span></div>
-      ${campaignConsole}
+      ${(campaigns.length||campLive)?html`<div className="sec-rule"><span className="eyebrow">Campaigns</span></div>${campaignConsole}`:''}
     </div>`,
 
-    molecule:detailCard||html`<section className="card"><div className="empty">Select a molecule in <a style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>Dataset</a>, or click a calculation in <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>Calculate</a>, to inspect its 3D structure and descriptors here.</div></section>`,
+    molecule:detail?html`<div>
+        <div style=${{margin:'0 0 14px'}}><a style=${{cursor:'pointer',fontFamily:'var(--mono)',fontSize:'12.5px'}} onClick=${()=>go('dataset')}>← Back to Dataset</a></div>
+        ${detailCard}</div>`
+      :html`<section className="card"><div className="empty">Select a molecule in the <a style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>Dataset</a> browser, or click a job in <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>Calculate</a>, to inspect its 3D structure and descriptors here.</div></section>`,
 
     dataset:html`<div><section className="card">
       <div className="card-h"><h2>Dataset browser</h2>${dsTotal?html`<span className="ct">${dsTotal}</span>`:''}
@@ -1243,7 +1293,7 @@ function App(){
       <div className="brand"><div className="mark">A</div><div className="name">Auto-QChem+<small>DFT · MLIP platform</small></div></div>
       ${NAV.map(g=>html`<div key=${g.group}>
         <div className="navgroup">${g.group}</div>
-        ${g.items.map(it=>html`<div key=${it.id} className=${'navitem'+(view===it.id?' active':'')} onClick=${()=>go(it.id)}>
+        ${g.items.map(it=>html`<div key=${it.id} className=${'navitem'+((view===it.id||(view==='molecule'&&it.id==='dataset'))?' active':'')} onClick=${()=>go(it.id)}>
           ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</div>`)}
       </div>`)}
       <div className="side-foot"><span className="on"><i></i>Hoffman2 online</span>
@@ -1253,7 +1303,7 @@ function App(){
       <div className="topbar">
         <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
         <div className="spacer"></div>
-        <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} title="Toggle light / dark theme">${theme==='dark'?'☀ Light':'☾ Dark'}</button>
+        <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
         ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:html`compute on <b>Hoffman2</b>`}</span>`;})()}
         ${user?html`<span className="pill">signed in as <b>${user}</b></span>
             <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
@@ -1266,7 +1316,7 @@ function App(){
       <main className="content">
         <div key=${view} className="route-in">
           <div className="page-head">
-            <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===view))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules · ${engines.length} engines</span>`:''}</div>
+            <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules · ${engines.length} engines</span>`:''}</div>
             <h1 className="page-h">${PAGE[view][0]}</h1>
             <p className="crumb">${PAGE[view][1]}</p>
           </div>
