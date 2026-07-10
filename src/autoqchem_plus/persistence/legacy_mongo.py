@@ -16,6 +16,48 @@ from __future__ import annotations
 import os
 from typing import List, Optional
 
+# --- legacy metadata.gaussian_config -> conventional level of theory ------------
+# auto-qchem runs opt+freq and the property single-point at ONE DFT level, so the
+# level of theory is a single "functional/basis[/SCRF(solvent)]" (not a composite
+# sp//opt). Heavy atoms use LANL2DZ via genecp -- the auto-qchem standard, implied.
+_FUNC = {"b3lyp": "B3LYP", "apfd": "APFD", "m062x": "M06-2X", "m06": "M06",
+         "pbe1pbe": "PBE1PBE", "wb97xd": "wB97XD", "uhf": "UHF", "hf": "HF"}
+_BASIS = {"def2svp": "def2-SVP", "def2tzvp": "def2-TZVP", "def2tzvpp": "def2-TZVPP",
+          "6-31g(d)": "6-31G*"}
+
+
+def _norm_func(t, extra_disp=False):
+    t = (t or "").strip(); tl = t.lower(); disp = ""
+    if extra_disp or "gd3bj" in tl or "empiricaldispersion" in tl or tl.startswith("emp"):
+        disp = "-D3(BJ)"
+        toks = [w for w in t.split() if not any(x in w.lower() for x in ("disp", "gd3bj", "emp="))]
+        t = toks[-1] if toks else t; tl = t.lower()
+    return _FUNC.get(tl, t) + disp
+
+
+def level_of_theory_from_config(gc: Optional[dict]) -> Optional[str]:
+    """Build the conventional level-of-theory string from a legacy
+    ``metadata.gaussian_config`` ({theory, light_basis_set, heavy_basis_set,
+    solvent}). Returns None if there's no config."""
+    if not gc:
+        return None
+    norm_b = lambda b: _BASIS.get((b or "").strip().lower(), (b or "").strip())
+    theory = gc.get("theory") or ""
+    light_raw = gc.get("light_basis_set") or ""
+    heavy_raw = gc.get("heavy_basis_set") or ""
+    solv = (gc.get("solvent") or "").strip()
+    disp = "gd3bj" in light_raw.lower() or "empiricaldispersion" in light_raw.lower()
+    light_raw = " ".join(w for w in light_raw.split()
+                         if not any(x in w.lower() for x in ("disp", "gd3bj", "empiricaldispersion")))
+    func, light = _norm_func(theory, extra_disp=disp), norm_b(light_raw)
+    basis = light
+    if heavy_raw and heavy_raw.lower() != light_raw.lower() and heavy_raw.upper() != "LANL2DZ":
+        basis = f"{light}/{norm_b(heavy_raw)}"
+    lot = f"{func}/{basis}"
+    if solv and solv.lower() != "none":
+        lot += f"/SCRF({solv.lower()})"     # lowercase so casing variants group as one
+    return lot
+
 
 class LegacyMongoImporter:
     def __init__(self, host: str = "autoqchem.org", port: int = 27017,

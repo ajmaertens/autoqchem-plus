@@ -759,7 +759,7 @@ function App(){
         <tbody>${fcalcs.length?fcalcs.map(c=>{
           const prog=(c.status==='done'||c.status==='failed')?100:c.status==='running'?65:c.status==='submitted'?30:8;
           const pcls=c.status==='done'?' done':c.status==='failed'?' failed':'';
-          const conf=c.conformer_source==='crest'?'CREST':c.conformer_source==='rdkit'?'RDKit ETKDG':'—';
+          const conf=c.conformer_source==='crest'?'CREST':c.conformer_source==='rdkit'?'RDKit ETKDG':c.conformer_source==='openbabel'?'OpenBabel':'—';
           const lot=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':'—');
           return html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
             <td className="mono">${c.id}</td>
@@ -855,7 +855,7 @@ function App(){
     <div className="s-foot">${foot}</div></div>`;
 
   // ---- views ----
-  const confLabel=c=>c==='crest'?'CREST':c==='rdkit'?'RDKit ETKDG':c;
+  const confLabel=c=>c==='crest'?'CREST':c==='rdkit'?'RDKit ETKDG':c==='openbabel'?'OpenBabel':c;
   const datasetMethodsCard=dsMethods&&html`<div className=${'ds-methods '+(dsMethods.recorded?(dsMethods.complete?'ok':'warn'):'')}>
     <div className="dm-head"><span className="eyebrow">Dataset consistency</span>
       ${dsMethods.recorded?html`<span className=${'dm-badge '+(dsMethods.complete?'ok':'warn')}>${dsMethods.complete?'✓ complete':`⚠ mixed · ${dsMethods.levels_of_theory.length} levels`}</span>`
