@@ -108,6 +108,12 @@ class Services:
         # (selection, params) so a standing dataset is computed once (scaling.md P3)
         self._analytics_cap = int(os.environ.get("AQP_ANALYTICS_CAP", "3000"))
         self._analytics_cache: Dict[str, dict] = {}
+        # MCS/common-substructure runs one on-demand descriptor fetch per molecule
+        # (a DB round-trip each in the lazy corpus), so bound it to a small
+        # representative sample and cache the result -- the core + per-position
+        # mean/std are stable well under a hundred molecules.
+        self._mcs_cap = int(os.environ.get("AQP_MCS_CAP", "150"))
+        self._mcs_cache: Dict[str, dict] = {}
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
@@ -640,16 +646,18 @@ class Services:
             self._lazy_load_calc(cid)
         return self._conformers.get(cid, [])
 
-    def _cap_selection(self, molecules: list) -> "tuple[list, Optional[dict]]":
-        """Bound an interactive-analytics selection to AQP_ANALYTICS_CAP molecules.
-        Above the cap, take a deterministic inchikey-strided sample (representative
-        + stable, so the cache key is stable). Returns (molecules, sampled|None)."""
+    def _cap_selection(self, molecules: list, cap: Optional[int] = None) -> "tuple[list, Optional[dict]]":
+        """Bound an interactive-analytics selection to ``cap`` (default
+        AQP_ANALYTICS_CAP) molecules. Above the cap, take a deterministic
+        inchikey-strided sample (representative + stable, so the cache key is
+        stable). Returns (molecules, sampled|None)."""
+        cap = cap or self._analytics_cap
         n = len(molecules)
-        if n <= self._analytics_cap:
+        if n <= cap:
             return molecules, None
         ordered = sorted(molecules, key=lambda m: m["inchikey"])
-        step = n / self._analytics_cap
-        sampled = [ordered[int(i * step)] for i in range(self._analytics_cap)]
+        step = n / cap
+        sampled = [ordered[int(i * step)] for i in range(cap)]
         return sampled, {"n": len(sampled), "of": n}
 
     def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
@@ -1444,6 +1452,32 @@ class Services:
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
 
+    def dataset_methods(self, molecules: list) -> dict:
+        """Distinct (level_of_theory, conformer_source) combinations across the
+        selection's calculations -- powers the dataset-completeness indicator.
+        A dataset is only sound for cross-molecule feature analysis when every
+        molecule was computed at the SAME level of theory + conformer protocol."""
+        from collections import Counter
+        molecules, _ = self._cap_selection(molecules, 4000)   # bound the scan
+        combos: Counter = Counter()
+        n_calcs = 0
+        for m in molecules:
+            for cid in self._calc_ids_for(m["inchikey"]):
+                rec = self._jobs.get(cid)
+                if rec is None:
+                    continue
+                md = rec.spec.metadata
+                combos[(md.get("level_of_theory"), md.get("conformer_source"))] += 1
+                n_calcs += 1
+        items = [{"level_of_theory": lot, "conformer_source": conf, "n": n}
+                 for (lot, conf), n in sorted(combos.items(), key=lambda kv: -kv[1])]
+        lots = sorted({lot for lot, _ in combos if lot})
+        confs = sorted({conf for _, conf in combos if conf})
+        return {"n_molecules": len(molecules), "n_calcs": n_calcs, "combos": items,
+                "levels_of_theory": lots, "conformer_sources": confs,
+                "recorded": bool(lots or confs),
+                "complete": bool(lots) and len(lots) == 1 and len(confs) <= 1}
+
     def substructure_features(self, molecules: list, smarts: Optional[str] = None) -> dict:
         """Common-substructure atomic features (roadmap: MCS core + Get_Properties).
 
@@ -1457,11 +1491,22 @@ class Services:
 
         from ..analytics.substructure import find_mcs
 
-        molecules, sampled = self._cap_selection(molecules)   # bounded MCS at scale (P3)
+        # Bound to a small representative sample: the loop does one on-demand
+        # descriptor fetch per molecule (a DB round-trip each on the lazy corpus),
+        # which dominates the latency -- the MCS + per-position stats are stable
+        # well under ~150 molecules.
+        molecules, sampled = self._cap_selection(molecules, self._mcs_cap)
         pairs = [(m, self._molecules[m["inchikey"]]["canonical_smiles"])
                  for m in molecules if m["inchikey"] in self._molecules]
         if len(pairs) < 2:
             return {"note": "need >= 2 molecules to find a common substructure"}
+
+        # Cache by the (stable) sampled selection + any explicit SMARTS, so a
+        # repeat click returns instantly instead of re-fetching every molecule.
+        ckey = repr((tuple(sorted(m["inchikey"] for m, _ in pairs)), smarts or ""))
+        cached = self._mcs_cache.get(ckey)
+        if cached is not None:
+            return {**cached, "cached": True}
 
         if smarts:
             query = Chem.MolFromSmarts(smarts)
@@ -1469,7 +1514,7 @@ class Services:
                 raise ValueError(f"invalid SMARTS: {smarts}")
             source = "user"
         else:
-            smarts = find_mcs([s for _, s in pairs])
+            smarts = find_mcs([s for _, s in pairs], timeout=5)
             if not smarts:
                 return {"note": "no common substructure found across these molecules"}
             query = Chem.MolFromSmarts(smarts)
@@ -1507,6 +1552,9 @@ class Services:
                "n_molecules": len(pairs), "n_matched": matched, "positions": positions}
         if sampled:
             out["sampled"] = sampled
+        if len(self._mcs_cache) > 64:                    # simple bound; drop and refill
+            self._mcs_cache.clear()
+        self._mcs_cache[ckey] = out
         return out
 
     def substructure_svg(self, smarts: str) -> str:
@@ -1712,11 +1760,33 @@ class Services:
 
     def dataset_feature_columns(self, molecules: list, preset: str = "all",
                                 aggregation: str = "mean") -> dict:
-        molecules, _ = self._cap_selection(molecules)         # bound the pivot at scale (P3)
+        molecules, sampled = self._cap_selection(molecules)   # bound the pivot at scale (P3)
         columns, _ = self.export_descriptor_matrix(molecules, preset=preset,
                                                    aggregation=aggregation, include_substructure=True)
-        return {"columns": columns,
-                "targets": [c for c in columns if self._is_modelable_target(c)]}
+        # Base descriptor names grouped by their TRUE scope (from the raw rows) --
+        # the aggregated column names aren't a reliable global/atomic signal since
+        # global descriptors also pick up conformer-aggregation suffixes. Sample a
+        # few molecules' descriptors (bounded; cached after).
+        _agg_suffix = ("_boltz", "_lowe", "_mean", "_min", "_max", "_std")
+
+        def _base(n):    # strip one trailing conformer-aggregation suffix -> the descriptor
+            for s in _agg_suffix:
+                if n.endswith(s):
+                    return n[:-len(s)]
+            return n
+        base = {"global": set(), "atomic": set()}
+        for m in molecules[:40]:
+            for r in self._descriptors_for(m.get("calc_id")):
+                sc, name = r.get("scope"), r.get("name")
+                if sc in base and name:
+                    base[sc].add(_base(name))
+        groups = {"global": sorted(base["global"]), "atomic": sorted(base["atomic"]),
+                  "substructure": sorted(c for c in columns if c.startswith("core"))}
+        out = {"columns": columns, "groups": groups,
+               "targets": [c for c in columns if self._is_modelable_target(c)]}
+        if sampled:
+            out["sampled"] = sampled
+        return out
 
     def train_dataset_model(self, molecules: list, *, target: str, preset: str = "all",
                             aggregation: str = "mean", split: str = "scaffold",

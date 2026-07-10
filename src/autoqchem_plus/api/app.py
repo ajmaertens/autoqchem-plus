@@ -424,6 +424,15 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.get("/dataset/methods")
+    def dataset_methods(tag: Optional[str] = None, substructure: Optional[str] = None,
+                        smiles: Optional[str] = None):
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return services.dataset_methods(mols)
+
     @app.get("/analytics/dataset")
     def analytics_dataset(tag: Optional[str] = None, substructure: Optional[str] = None,
                           smiles: Optional[str] = None, preset: str = "all",

@@ -159,6 +159,24 @@
   .spinr{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-1px}
   tr.jrow-new{animation:jflash 1s ease}
   .lot-col{font-family:var(--mono);font-size:11.5px;color:var(--acc-l);white-space:nowrap}
+  /* dataset consistency / level-of-theory panel */
+  .ds-methods{border:1px solid var(--line);border-radius:var(--r);background:var(--surface2);padding:14px 18px;margin:14px 0}
+  .ds-methods.ok{border-color:rgba(34,197,94,.4)}
+  .ds-methods.warn{border-color:rgba(255,171,0,.45)}
+  .dm-head{display:flex;align-items:center;gap:12px}
+  .dm-badge{margin-left:auto;font-family:var(--mono);font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:20px;color:var(--mut);background:var(--surface);border:1px solid var(--line-s)}
+  .dm-badge.ok{color:var(--ok);background:rgba(34,197,94,.12);border-color:transparent}
+  .dm-badge.warn{color:var(--warn);background:rgba(255,171,0,.12);border-color:transparent}
+  .dm-body{margin-top:10px}
+  .dm-body>div{font-size:13px;margin:4px 0;display:flex;gap:12px;flex-wrap:wrap;align-items:baseline}
+  .dm-k{font-family:var(--mono);font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);min-width:130px}
+  .dm-note{font-size:12px;margin-top:9px;line-height:1.5;max-width:74ch}
+  /* analysis feature-set table */
+  .feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  @media(max-width:900px){.feat-grid{grid-template-columns:1fr}}
+  .feat-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:280px;overflow:auto;padding:2px}
+  .feat-chips span{font-family:var(--mono);font-size:11px;color:var(--mut);background:var(--surface2);
+    border:1px solid var(--line-s);border-radius:6px;padding:3px 8px;white-space:nowrap}
   .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
   .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
@@ -525,6 +543,7 @@ function App(){
   const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
+  const [dsMethods,setDsMethods]=useState(null); const [featCols,setFeatCols]=useState(null);
   const [dsCursor,setDsCursor]=useState(null); const [dsTotal,setDsTotal]=useState(0); const [dsMore,setDsMore]=useState(false);
   const [molTotal,setMolTotal]=useState(0);   // global molecule count (unfiltered) for nav/dashboard
   const [dsScope,setDsScope]=useState('shared'); const [submissions,setSubmissions]=useState([]);
@@ -574,7 +593,10 @@ function App(){
   const loadTags=()=>api('/tags').then(setTagList).catch(()=>{});
   const drawMol=m=>setMol(m);
   const query=()=>{const p=new URLSearchParams();if(dsTag)p.set('tag',dsTag);if(dsSub.trim())p.set('substructure',dsSub.trim());return p;};
-  const browse=()=>api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':'')).then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});
+  const browse=()=>{api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':'')).then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});loadDatasetMethods();};
+  const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}api('/dataset/methods?'+query().toString()).then(setDsMethods).catch(()=>setDsMethods(null));};
+  const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
+  useEffect(()=>{if(view==='analysis'){loadFeatCols();loadDatasetMethods();}},[view,dsTag,preset,agg]);
   const loadSubmissions=()=>{if(!authToken){setSubmissions([]);return;}api('/submissions').then(setSubmissions).catch(()=>setSubmissions([]));};
   const requestPublish=async()=>{if(!subTag.trim())return alert('Give the molecules a tag for the shared corpus');
     const staged=dataset.filter(m=>m.visibility==='private').map(m=>m.inchikey);
@@ -833,6 +855,19 @@ function App(){
     <div className="s-foot">${foot}</div></div>`;
 
   // ---- views ----
+  const confLabel=c=>c==='crest'?'CREST':c==='rdkit'?'RDKit ETKDG':c;
+  const datasetMethodsCard=dsMethods&&html`<div className=${'ds-methods '+(dsMethods.recorded?(dsMethods.complete?'ok':'warn'):'')}>
+    <div className="dm-head"><span className="eyebrow">Dataset consistency</span>
+      ${dsMethods.recorded?html`<span className=${'dm-badge '+(dsMethods.complete?'ok':'warn')}>${dsMethods.complete?'✓ complete':`⚠ mixed · ${dsMethods.levels_of_theory.length} levels`}</span>`
+        :html`<span className="dm-badge">method not recorded</span>`}</div>
+    ${dsMethods.recorded?html`<div className="dm-body">
+      <div><span className="dm-k">Level of theory</span> <span>${dsMethods.levels_of_theory.length?dsMethods.levels_of_theory.map((l,i)=>html`${i?', ':''}<span key=${i} className="lot-col">${l}</span>`):html`<span className="mut">—</span>`}</span></div>
+      <div><span className="dm-k">Conformer protocol</span> <span className="mono">${dsMethods.conformer_sources.length?dsMethods.conformer_sources.map(confLabel).join(' · '):html`<span className="mut">—</span>`}</span></div>
+      ${dsMethods.complete
+        ?html`<div className="dm-note mut">All ${dsMethods.n_molecules} molecules share one level of theory + conformer protocol — sound for cross-molecule feature analysis.</div>`
+        :html`<div className="dm-note mut">Feature analysis compares descriptors across molecules, so a dataset is only <b style=${{color:'var(--ink)'}}>complete</b> when every molecule uses the same level of theory + conformer protocol. This selection mixes <b style=${{color:'var(--warn)'}}>${dsMethods.levels_of_theory.length}</b> level(s) of theory — narrow it (e.g. by workflow) before comparing features.</div>`}
+    </div>`:html`<div className="dm-note mut">These calculations were imported/created without a recorded level of theory (the legacy corpus lacks method detail).</div>`}
+  </div>`;
   const clusterStrip=html`<div className="cluster-strip">
     <div><div className="cs-k">Cluster</div><div className="cs-v"><span className="dot-live"></span>Hoffman2 · online</div></div>
     <div><div className="cs-k">Running</div><div className="cs-v">${counts.running||0}${(counts.running||0)?html`<span className="spinr"></span>`:''}</div></div>
@@ -1031,6 +1066,7 @@ function App(){
       </div>
       ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Filter “${q}” — ${shown.length} of ${dataset.length} loaded match.</div>`:
         html`<div className="hint">Showing ${dataset.length} of ${dsTotal} molecules${dsCursor?' — Load more for the rest':''}.</div>`}
+      ${datasetMethodsCard}
       <div className="grid">${shown.length?shown.map(m=>html`<div key=${m.inchikey} className="molcard"
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
         <div className="thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div>
@@ -1072,6 +1108,20 @@ function App(){
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
         </div>
         <div className="hint">Runs on ${dsTag?`tag “${dsTag}”`:'the whole corpus'} · descriptor pool = ${preset} preset, ${agg} aggregation. Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
+        ${datasetMethodsCard}
+      </section>
+      <section className="card">
+        <div className="card-h"><h2>Feature set — descriptors</h2>${featCols?html`<span className="ct">${featCols.groups.global.length+featCols.groups.atomic.length}</span>`:''}</div>
+        ${featCols?html`
+          ${featCols.sampled?html`<div className="hint">From a representative sample of ${featCols.sampled.n} of ${featCols.sampled.of} molecules.</div>`:''}
+          <div className="hint" style=${{marginBottom:'12px'}}>The molecular descriptors computed for this dataset — the starting point that the common-substructure atomic features below build on. Analysis expands these into a <b style=${{color:'var(--ink)'}}>${featCols.columns.length}</b>-column feature matrix at the ${preset} preset / ${agg} aggregation.</div>
+          <div className="feat-grid">
+            <div><div className="mut" style=${{fontWeight:600,marginBottom:'8px'}}>Global · ${featCols.groups.global.length}</div>
+              <div className="feat-chips">${featCols.groups.global.length?featCols.groups.global.map(c=>html`<span key=${c}>${c}</span>`):html`<span className="mut">none</span>`}</div></div>
+            <div><div className="mut" style=${{fontWeight:600,marginBottom:'8px'}}>Atomic · ${featCols.groups.atomic.length}</div>
+              <div className="feat-chips">${featCols.groups.atomic.length?featCols.groups.atomic.map(c=>html`<span key=${c}>${c}</span>`):html`<span className="mut">none at the “${preset}” preset</span>`}</div></div>
+          </div>`
+          :html`<div className="empty">Pick a tag above to see its descriptor feature set.</div>`}
       </section>
       <section className="card">
       <div className="divide" style=${{borderTop:0,marginTop:0,paddingTop:0}}>
