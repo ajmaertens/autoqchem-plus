@@ -182,9 +182,13 @@ class Services:
                 status = JobStatus(calc.get("status") or "done")
             except ValueError:
                 status = JobStatus.DONE
-            spec = JobSpec(name=cid, command=[calc.get("engine", "")],
-                           metadata={"inchikey": calc["inchikey"], "engine": calc.get("engine", ""),
-                                     "workflow": calc.get("workflow", "single_point")})
+            meta = {"inchikey": calc["inchikey"], "engine": calc.get("engine", ""),
+                    "workflow": calc.get("workflow", "single_point")}
+            if calc.get("level_of_theory"):
+                meta["level_of_theory"] = calc["level_of_theory"]
+            if calc.get("conformer_source"):
+                meta["conformer_source"] = calc["conformer_source"]
+            spec = JobSpec(name=cid, command=[calc.get("engine", "")], metadata=meta)
             self._register_job(cid, JobRecord(spec=spec, status=status,
                                               executor=calc.get("executor") or "store",
                                               remote_job_id=calc.get("remote_job_id")))
@@ -474,7 +478,9 @@ class Services:
             try:
                 self.store.record_calculation(inchikey, engine, status="done", energy_h=energy_h,
                                               workflow=workflow, descriptors=descriptors,
-                                              conformers=conformers, external_id=cid)
+                                              conformers=conformers, external_id=cid,
+                                              level_of_theory=level_of_theory,
+                                              conformer_source=conformer_source)
             except Exception:
                 pass
         return cid
@@ -1131,7 +1137,9 @@ class Services:
                         status="done", energy_h=self._energy[calc_id], executor=record.executor,
                         remote_job_id=record.remote_job_id, external_id=calc_id,
                         descriptors=self._descriptors[calc_id],
-                        conformers=self._conformers[calc_id])
+                        conformers=self._conformers[calc_id],
+                        level_of_theory=record.spec.metadata.get("level_of_theory"),
+                        conformer_source=record.spec.metadata.get("conformer_source"))
                 except Exception as exc:
                     record.detail = f"persist warning: {exc}"
             record.failure_kind = failure_kind

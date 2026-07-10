@@ -158,6 +158,7 @@
   .jobs-head h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600}
   .spinr{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-1px}
   tr.jrow-new{animation:jflash 1s ease}
+  .lot-col{font-family:var(--mono);font-size:11.5px;color:var(--acc-l);white-space:nowrap}
   .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
   .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
@@ -732,21 +733,25 @@ function App(){
           <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
             <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
       </div>
-      <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th></tr></thead>
+      <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th></tr></thead>
         <tbody>${fcalcs.length?fcalcs.map(c=>{
           const prog=(c.status==='done'||c.status==='failed')?100:c.status==='running'?65:c.status==='submitted'?30:8;
           const pcls=c.status==='done'?' done':c.status==='failed'?' failed':'';
+          const conf=c.conformer_source==='crest'?'CREST':c.conformer_source==='rdkit'?'RDKit ETKDG':'—';
+          const lot=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':'—');
           return html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
             <td className="mono">${c.id}</td>
             <td className="mono mut">${c.inchikey?c.inchikey.slice(0,14):'—'}</td>
             <td><span className="eng">${c.engine}</span></td>
+            <td className="mono mut">${conf}</td>
+            <td className="lot-col" title=${lot}>${lot}</td>
             <td><span className=${'jst '+c.status}>${c.status}</span></td>
             <td><span className=${'jprog'+pcls}><span style=${{width:prog+'%'}}></span></span></td>
             <td className="mono">${c.status==='done'&&c.energy_h!=null?html`<span className="energy">${c.energy_h.toFixed(4)}</span>`
               :c.status==='failed'?html`<span style=${{color:'var(--err)'}}>${c.failure_kind||'failed'}</span>`
               :html`<span className="mut">—</span>`}</td>
             <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`;})
-          :html`<tr><td colSpan="7" className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
+          :html`<tr><td colSpan="9" className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
       <div className="hint">${fcalcs.length} of ${calcs.length} shown · click a row for its 3D structure + descriptors.</div>`
       :html`<div className="empty">No jobs yet — submit a molecule or a batch to fill the queue.</div>`}
   </section>`;
