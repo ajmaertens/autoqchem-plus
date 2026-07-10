@@ -46,6 +46,12 @@ class SqlStore:
             stmts.append("ALTER TABLE calculation ADD COLUMN level_of_theory VARCHAR")
         if "conformer_source" not in ccols:
             stmts.append("ALTER TABLE calculation ADD COLUMN conformer_source VARCHAR")
+        # FK indexes are NOT auto-created for pre-existing tables (create_all only
+        # covers new tables). Without ix_descriptor_conformer_id, the lazy corpus'
+        # per-calc descriptor fetch full-scans the multi-million-row descriptor
+        # table (~3s each) -- the cause of the slow analysis/detail pages at 58k.
+        stmts.append("CREATE INDEX IF NOT EXISTS ix_descriptor_conformer_id ON descriptor (conformer_id)")
+        stmts.append("CREATE INDEX IF NOT EXISTS ix_calculation_molecule_id ON calculation (molecule_id)")
         if stmts:
             with self.engine.begin() as conn:
                 for stmt in stmts:

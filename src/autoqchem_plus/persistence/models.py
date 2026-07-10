@@ -80,7 +80,7 @@ class Calculation(Base):
     __tablename__ = "calculation"
     id = Column(Integer, primary_key=True)
     external_id = Column(String, index=True)       # the app's calc id (e.g. "calc-7")
-    molecule_id = Column(ForeignKey("molecule.id", ondelete="CASCADE"), nullable=False)
+    molecule_id = Column(ForeignKey("molecule.id", ondelete="CASCADE"), nullable=False, index=True)
     method_id = Column(ForeignKey("method.id"))
     workflow = Column(String, default="single_point")
     status = Column(String, default="created")
@@ -128,7 +128,9 @@ class AppState(Base):
 class Descriptor(Base):
     __tablename__ = "descriptor"
     id = Column(Integer, primary_key=True)
-    conformer_id = Column(ForeignKey("conformer.id", ondelete="CASCADE"), nullable=False)
+    # index is essential: the lazy corpus fetches descriptors by conformer_id, and
+    # without it every fetch full-scans the (multi-million-row) descriptor table.
+    conformer_id = Column(ForeignKey("conformer.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String, nullable=False)
     scope = Column(String, nullable=False)   # global | atomic
     atom_index = Column(Integer)
