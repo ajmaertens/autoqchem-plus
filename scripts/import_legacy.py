@@ -17,7 +17,8 @@ from collections import defaultdict
 
 sys.path.insert(0, "src")
 
-from autoqchem_plus.persistence.legacy_mongo import LegacyMongoImporter   # noqa: E402
+from autoqchem_plus.persistence.legacy_mongo import (   # noqa: E402
+    LegacyMongoImporter, level_of_theory_from_config)
 from autoqchem_plus.persistence.store import SqlStore                     # noqa: E402
 
 CKPT = "scripts/_legacy_import.json"
@@ -39,11 +40,14 @@ def _record(mol, tags, rep):
     rows = LegacyMongoImporter.descriptor_rows(rep)
     geom = LegacyMongoImporter.geometry_xyz(rep)
     energy = next((r["value"] for r in rows if r["name"] in ("G", "E_scf", "E")), None)
+    md = mol.get("metadata") or {}
     return {
         "inchikey": mol.get("inchikey"), "canonical_smiles": mol["can"],
         "inchi": mol.get("inchi"), "formula": _formula(mol["can"]),
         "tags": tags, "engine": "gaussian", "workflow": "legacy",
         "external_id": f"legacy-{mol['_id']}", "energy_h": energy,
+        "level_of_theory": level_of_theory_from_config(md.get("gaussian_config")),
+        "conformer_source": md.get("conformer_engine"),
         "descriptors": rows,
         "conformers": [{"energy_h": energy, "xyz": geom}] if geom else [],
     }
