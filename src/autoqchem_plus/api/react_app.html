@@ -16,9 +16,10 @@
     --surface:#212B36;    /* cards */
     --surface2:#1A222C;   /* insets / thumbs bg */
     --hover:rgba(145,158,171,.08);
-    --line:rgba(145,158,171,.20);
-    --ink:#FFFFFF; --mut:#919EAB; --dim:#637381;
+    --line:rgba(145,158,171,.20); --line-s:rgba(145,158,171,.12);
+    --ink:#FFFFFF; --mut:#919EAB; --dim:#7A8896;   /* dim lifted for legibility */
     --acc:#5983BC; --acc-d:#47699B; --acc-l:#93B1DB; --acc-soft:rgba(89,131,188,.12);
+    --gold:#F2B84B; --gold-soft:rgba(242,184,75,.12);   /* the ONE "look here" highlight */
     --gray:#A8A8A8; --gray-soft:rgba(168,168,168,.14);
     --purple:#8C8DB7; --purple-l:#AEAFD2; --purple-soft:rgba(140,141,183,.16);
     --info:#00B8D9; --warn:#FFAB00; --err:#FF5630; --ok:#22C55E;
@@ -26,27 +27,52 @@
     --shadow:0 0 2px 0 rgba(0,0,0,.24),0 12px 24px -4px rgba(0,0,0,.24);
     --shadow-acc:0 8px 16px 0 rgba(89,131,188,.24);
     --font:'Public Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-    --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+    --mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+    /* serif display face for the editorial headings (system fonts -> no network) */
+    --font-display:"Iowan Old Style","Palatino Linotype",Palatino,"Hoefler Text",Georgia,serif;
+    --grid-line:rgba(145,158,171,.05);
   }
   *{box-sizing:border-box}
   body{margin:0;font-family:var(--font);font-size:14px;line-height:1.55;color:var(--ink);background:var(--bg);
-       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+       background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),
+         linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);background-size:28px 28px}
   ::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#2f3b48;border-radius:9px}
   a{color:var(--acc-l);text-decoration:none}a:hover{text-decoration:underline}
+
+  /* ---- motion (matches the aqp-bo animation vocabulary) ---- */
+  @keyframes routeIn{from{opacity:0;transform:translateY(8px)}}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}}
+  @keyframes popin{from{opacity:0;transform:scale(.4)}}
+  @keyframes growY{from{transform:scaleY(0)}}
+  @keyframes growbar{from{transform:scaleX(0)}}
+  @keyframes jflash{from{background:var(--acc-soft)}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .route-in{animation:routeIn .28s ease}
+  .route-in>.card,.route-in>.hero,.route-in>.stats>.card{animation:fadeUp .34s cubic-bezier(.2,.7,.2,1) backwards}
+  .route-in>.stats>.card:nth-child(2){animation-delay:.05s}
+  .route-in>.stats>.card:nth-child(3){animation-delay:.1s}
+  .route-in>.card+.card{animation-delay:.06s}
+  .spinr{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;
+    display:inline-block;animation:spin .7s linear infinite;vertical-align:-2px}
+  @media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
 
   /* ---- app shell ---- */
   .app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
   .sidebar{background:var(--bg);border-right:1px dashed var(--line);padding:22px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}
   .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}
-  .brand .mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc-l),var(--acc));
-    display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:17px;flex:0 0 auto;box-shadow:var(--shadow-acc)}
-  .brand .name{font-weight:800;font-size:16px;letter-spacing:.2px}
-  .brand .name small{display:block;font-weight:600;font-size:11px;color:var(--dim);letter-spacing:.3px}
-  .navgroup{margin:14px 0 6px;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--dim)}
-  .navitem{display:flex;align-items:center;gap:14px;padding:11px 12px;margin:2px 0;border-radius:10px;color:var(--mut);
-    font-weight:600;cursor:pointer;transition:background .15s,color .15s;user-select:none}
+  .brand .mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--purple));
+    display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:17px;flex:0 0 auto;box-shadow:var(--shadow-acc)}
+  .brand .name{font-family:var(--font-display);font-weight:600;font-size:19px;letter-spacing:-.01em}
+  .brand .name small{display:block;font-family:var(--mono);font-weight:500;font-size:9.5px;color:var(--dim);
+    letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
+  .navgroup{margin:16px 0 6px;padding:0 12px;font-family:var(--mono);font-size:10px;font-weight:500;
+    letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+  .navitem{display:flex;align-items:center;gap:14px;padding:10px 12px;margin:2px 0;border-radius:9px;color:var(--mut);
+    font-weight:600;cursor:pointer;transition:background .15s,color .15s,border-color .15s;user-select:none;
+    border-left:2px solid transparent}
   .navitem:hover{background:var(--hover);color:var(--ink)}
-  .navitem.active{background:var(--acc-soft);color:var(--acc-l);font-weight:700}
+  .navitem.active{background:var(--acc-soft);color:var(--ink);font-weight:700;border-left-color:var(--acc)}
   .navitem svg{width:22px;height:22px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
   .navitem .count{margin-left:auto;font-size:11px;font-weight:700;background:var(--acc-soft);color:var(--acc-l);border-radius:20px;padding:1px 8px}
   .side-foot{margin-top:22px;padding:14px;border-radius:12px;background:var(--surface);font-size:12px;color:var(--mut)}
@@ -72,29 +98,31 @@
 
   /* ---- content ---- */
   .content{padding:28px 32px 60px;max-width:1360px}
-  .page-h{font-size:22px;font-weight:800;margin:0 0 3px}
+  .page-h{font-family:var(--font-display);font-size:29px;font-weight:600;letter-spacing:-.015em;margin:0 0 4px;line-height:1.06}
   .crumb{color:var(--mut);font-size:13.5px;margin:0 0 22px}
   .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
   .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
 
-  .card{background:var(--surface);border-radius:var(--r);padding:24px;box-shadow:var(--shadow)}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px;box-shadow:var(--shadow);
+    transition:border-color .15s}
   .card+.card{margin-top:22px}
   .stats>.card+.card{margin-top:0}   /* grid handles spacing; keep stat cards equal height */
   .stats{align-items:stretch}
   .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
-  .card-h h2{margin:0;font-size:17px;font-weight:700;letter-spacing:.1px}
+  .card-h h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600;letter-spacing:-.004em}
   .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
   .card-h .link{margin-left:auto;font-size:12.5px;font-weight:600}
 
   /* hero */
   .hero{display:flex;align-items:center;gap:20px;background:
-      radial-gradient(120% 140% at 100% 0%,rgba(0,167,111,.20),transparent 60%),var(--surface);
-    border:1px solid var(--acc-soft);border-radius:var(--r);padding:28px 30px;margin-bottom:22px;box-shadow:var(--shadow)}
+      radial-gradient(120% 140% at 100% 0%,var(--acc-soft),transparent 60%),var(--surface);
+    border:1px solid var(--line);border-radius:var(--r);padding:28px 30px;margin-bottom:22px;box-shadow:var(--shadow)}
   .hero .h-txt{flex:1;min-width:0}
-  .hero h1{margin:0 0 8px;font-size:24px;font-weight:800}
-  .hero p{margin:0 0 18px;color:var(--mut);font-size:14.5px;max-width:560px}
-  .hero .glyph{flex:0 0 auto;width:130px;height:130px;border-radius:20px;background:var(--surface2);
+  .hero h1{margin:0 0 8px;font-family:var(--font-display);font-size:clamp(24px,3vw,32px);font-weight:600;letter-spacing:-.015em;line-height:1.05}
+  .hero p{margin:0 0 18px;color:var(--mut);font-size:14.5px;max-width:60ch}
+  .hero .glyph{flex:0 0 auto;width:130px;height:130px;border-radius:20px;
+    background:radial-gradient(120% 120% at 30% 0%,var(--gold-soft),transparent 60%),var(--surface2);
     display:flex;align-items:center;justify-content:center}
   .hero .glyph svg{width:88px;height:88px}
 
@@ -103,7 +131,7 @@
   .stat .s-label{color:var(--mut);font-weight:600;font-size:13.5px}
   .stat .s-ico{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center}
   .stat .s-ico svg{width:24px;height:24px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  .stat .s-val{font-size:30px;font-weight:800;margin:12px 0 2px;letter-spacing:.3px}
+  .stat .s-val{font-size:30px;font-weight:800;margin:12px 0 2px;letter-spacing:.3px;font-variant-numeric:tabular-nums}
   .stat .s-foot{color:var(--mut);font-size:12.5px}
 
   /* forms */
@@ -160,7 +188,7 @@
   .attn{border:1px solid #d98a8a55;background:#d98a8a11;border-radius:10px;padding:12px;margin-top:12px}
   .attn-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12.5px}
   .attn-row:last-child{border-bottom:none}
-  .camp-card{cursor:pointer;transition:border-color .12s}.camp-card:hover{border-color:var(--acc)}
+  .camp-card{cursor:pointer;transition:border-color .15s,transform .15s}.camp-card:hover{border-color:var(--acc-d);transform:translateY(-2px)}
   /* batch calculations controls */
   .card-h .calc-search{margin-left:auto;width:210px;padding:8px 11px;font-size:13px}
   .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -1164,9 +1192,11 @@ function App(){
             <button style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('register')}>Register</button>`}
       </div>
       <main className="content">
-        <h1 className="page-h">${PAGE[view][0]}</h1>
-        <p className="crumb">${PAGE[view][1]}</p>
-        ${views[view]}
+        <div key=${view} className="route-in">
+          <h1 className="page-h">${PAGE[view][0]}</h1>
+          <p className="crumb">${PAGE[view][1]}</p>
+          ${views[view]}
+        </div>
       </main>
     </div>
   </div>`;
