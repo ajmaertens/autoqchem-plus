@@ -882,6 +882,72 @@ class Services:
     #: max concurrent calcs a campaign worker drives (bounds cluster + thread load)
     CAMPAIGN_CONCURRENCY = 8
 
+    @staticmethod
+    def _lot_preview(engine: str, opts: dict) -> str:
+        """The level-of-theory string a batch *would* run at (for preflight)."""
+        if engine in ("gaussian", "orca"):
+            s = f"{opts.get('functional') or 'B3LYP'}/{opts.get('basis') or 'def2-SVP'}"
+            solv, model = opts.get("solvent"), opts.get("solvation_model")
+            if solv and model and model != "none":
+                s += f"/{model.upper()}({solv})"
+            return s
+        if engine == "xtb":
+            return "GFN2-xTB"
+        if engine == "mlip":
+            return opts.get("mlip_model") or "MLIP"
+        if engine == "crest":
+            return "CREST (GFN2-xTB)"
+        return engine
+
+    def campaign_preflight(self, rows: "List[dict]", engine: str,
+                           conformer_source: str = "rdkit",
+                           options: Optional[dict] = None) -> dict:
+        """Validate + summarize a batch WITHOUT submitting: valid/invalid/duplicate
+        counts, the level of theory, and estimated work. This is the review screen
+        the audit asked for -- 'never wait until submission to tell the user
+        something failed.'"""
+        from rdkit import Chem
+        opts = options or {}
+        valid, invalid, seen = [], [], set()
+        n_dup = 0
+        for row in rows:
+            smi = (row.get("smiles") or "").strip()
+            if not smi:
+                continue
+            m = Chem.MolFromSmiles(smi)
+            if m is None:
+                invalid.append(smi)
+                continue
+            can = Chem.MolToSmiles(m)
+            if can in seen:
+                n_dup += 1
+                continue
+            seen.add(can)
+            valid.append(can)
+        n_unique = len(valid)
+        n_conf = None if conformer_source == "crest" else max(1, int(opts.get("n_conformers", 5) or 5))
+        warnings = []
+        if invalid:
+            warnings.append(f"{len(invalid)} invalid SMILES will be skipped")
+        if n_dup:
+            warnings.append(f"{n_dup} duplicate structure(s) will be de-duplicated")
+        if engine not in self.known_engines:
+            warnings.append(f"engine '{engine}' is not available in this deployment "
+                            f"(available: {', '.join(sorted(self.known_engines))})")
+        if not n_unique:
+            warnings.append("no valid unique molecules to submit")
+        return {
+            "engine": engine, "engine_available": engine in self.known_engines,
+            "level_of_theory": self._lot_preview(engine, opts),
+            "conformer_source": conformer_source, "n_conformers": n_conf,
+            "n_rows": len([r for r in rows if (r.get("smiles") or "").strip()]),
+            "n_valid": n_unique, "n_invalid": len(invalid), "n_duplicates": n_dup,
+            "invalid": invalid[:50],
+            "est_calculations": n_unique,
+            "est_conformers": n_unique * (n_conf or 1),
+            "warnings": warnings,
+        }
+
     def submit_campaign(self, name: str, rows: "List[dict]", engine: str,
                         workflow: str = "single_point", conformer_source: str = "rdkit",
                         options: Optional[dict] = None, owner: Optional[str] = None) -> dict:

@@ -315,6 +315,28 @@ def test_calculations_pagination_summary_and_single_row():
     assert client.get("/calculations/nope").status_code == 404
 
 
+def test_campaign_preflight_validates_without_submitting():
+    services = Services()
+    client = TestClient(create_app(services))
+    csv = "smiles\nCCO\nOCC\nnot_a_smiles\nc1ccccc1"   # CCO==OCC duplicate; one invalid
+    r = client.post("/campaigns/preflight",
+                    json={"csv": csv, "engine": "xtb", "options": {"n_conformers": "3"}})
+    assert r.status_code == 200
+    p = r.json()
+    assert p["n_rows"] == 4 and p["n_valid"] == 2 and p["n_invalid"] == 1 and p["n_duplicates"] == 1
+    assert p["invalid"] == ["not_a_smiles"]
+    assert p["level_of_theory"] == "GFN2-xTB"
+    assert p["n_conformers"] == 3 and p["est_conformers"] == 6      # 2 unique x 3
+    assert any("invalid" in w for w in p["warnings"])
+    # nothing was submitted
+    assert services.calculations_summary()["total"] == 0
+    # unavailable engine is flagged, not run
+    r2 = client.post("/campaigns/preflight", json={"csv": "CCO", "engine": "nope"}).json()
+    assert r2["engine_available"] is False and any("not available" in w for w in r2["warnings"])
+    # empty upload -> 400
+    assert client.post("/campaigns/preflight", json={"csv": "  ", "engine": "xtb"}).status_code == 400
+
+
 def test_predict_missing_model_404_and_missing_features_422():
     client = TestClient(create_app(Services()))
     assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404
