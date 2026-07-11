@@ -313,8 +313,24 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         )
 
     @app.get("/calculations", response_model=List[CalculationOut])
-    def list_calculations():
-        return services.list_calculations()
+    def list_calculations(limit: int = 200, inchikey: Optional[str] = None):
+        # Bounded by default: the corpus holds tens of thousands of legacy calcs,
+        # so an unbounded dump is a multi-MB, multi-second response that the job
+        # queue must never fetch (use /calculations/summary for totals).
+        return services.list_calculations(limit=limit if limit > 0 else None,
+                                          inchikey=inchikey)
+
+    @app.get("/calculations/summary")
+    def calculations_summary():
+        """Total count + per-status breakdown, without serializing every row."""
+        return services.calculations_summary()
+
+    @app.get("/calculations/{calc_id}", response_model=CalculationOut)
+    def get_calculation(calc_id: str):
+        try:
+            return services.calculation_row(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
 
     @app.get("/failures/glossary")
     def failures_glossary():

@@ -1432,23 +1432,51 @@ class Services:
             raise KeyError(calc_id)
         return record
 
-    def list_calculations(self) -> List[dict]:
-        """All calculations, most recent first (for the job dashboard)."""
-        rows = []
-        for cid, rec in self._jobs.all().items():
-            m = rec.spec.metadata
-            rows.append({
-                "id": cid, "inchikey": str(m.get("inchikey", "")),
-                "engine": str(m.get("engine", "")), "workflow": str(m.get("workflow", "")),
-                "status": rec.status.value,
-                "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
-                "energy_h": self._energy.get(cid), "remote_job_id": rec.remote_job_id,
-                "rmsd_vs_dft": m.get("rmsd_vs_dft"),
-                "level_of_theory": m.get("level_of_theory"),
-                "conformer_source": m.get("conformer_source"),
-                "mlip_model": m.get("mlip_model") or (m.get("options") or {}).get("mlip_model"),
-            })
-        return list(reversed(rows))
+    def _calc_row(self, cid: str, rec) -> dict:
+        """Serialize one calc record for the job queue / detail."""
+        m = rec.spec.metadata
+        return {
+            "id": cid, "inchikey": str(m.get("inchikey", "")),
+            "engine": str(m.get("engine", "")), "workflow": str(m.get("workflow", "")),
+            "status": rec.status.value,
+            "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
+            "energy_h": self._energy.get(cid), "remote_job_id": rec.remote_job_id,
+            "rmsd_vs_dft": m.get("rmsd_vs_dft"),
+            "level_of_theory": m.get("level_of_theory"),
+            "conformer_source": m.get("conformer_source"),
+            "mlip_model": m.get("mlip_model") or (m.get("options") or {}).get("mlip_model"),
+        }
+
+    def list_calculations(self, limit: Optional[int] = None,
+                          inchikey: Optional[str] = None) -> List[dict]:
+        """Calculations, most recent first. Bounded by ``limit`` (the corpus holds
+        tens of thousands of legacy calcs, so the job queue must never fetch them
+        all -- see calculations_summary for totals). ``inchikey`` returns just one
+        molecule's calcs (for the detail view's multi-engine strip)."""
+        pairs = list(self._jobs.all().items())
+        if inchikey:
+            pairs = [(c, r) for c, r in pairs if r.spec.metadata.get("inchikey") == inchikey]
+        elif limit:
+            pairs = pairs[-limit:]                     # only the most-recent `limit`
+        return [self._calc_row(c, r) for c, r in reversed(pairs)]
+
+    def calculation_row(self, calc_id: str) -> dict:
+        """One calc's serialized row (for opening a detail without the full list)."""
+        rec = self._jobs.get(calc_id)
+        if rec is None:
+            raise KeyError(calc_id)
+        return self._calc_row(calc_id, rec)
+
+    def calculations_summary(self) -> dict:
+        """Cheap totals for the dashboard/cluster strip: total count + per-status
+        breakdown, counted without serializing every row."""
+        from collections import Counter
+        counts: Counter = Counter()
+        for rec in self._jobs.all().values():
+            counts[rec.status.value] += 1
+        total = sum(counts.values())
+        done = counts.get("done", 0) + counts.get("uploaded", 0)
+        return {"total": total, "done": done, "counts": dict(counts)}
 
     def molecule_svg(self, inchikey: str) -> str:
         """2D depiction of a molecule as an SVG string (RDKit, no external deps).
