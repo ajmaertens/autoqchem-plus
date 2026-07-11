@@ -219,6 +219,36 @@ def test_common_substructure_features():
     assert o_pos["features"]["charge"]["mean"] == pytest.approx(-0.41, abs=0.01)
 
 
+def test_series_comparison_aligns_per_molecule_core_values():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    from rdkit import Chem
+    services = Services()
+    # a small alcohol series sharing a C-C-O core; give each its own O charge
+    data = [("CCO", -0.40), ("CCCO", -0.42), ("CCCCO", -0.41)]
+    for i, (smi, oq) in enumerate(data):
+        ik = f"IK{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi,
+                                   "tags": ["alcohols"], "calc_id": f"c{i}"}
+        cid = f"c{i}"
+        services._register_job(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        n = Chem.MolFromSmiles(smi).GetNumAtoms()
+        services._descriptors[cid] = [
+            {"name": "npa_charge", "scope": "atomic", "atom_index": n - 1,
+             "atom_label": "O", "value": oq, "units": "e"}]
+    client = TestClient(create_app(services))
+    # dataset-scoped: no tag -> 400
+    assert client.get("/analytics/series").status_code == 400
+    r = client.get("/analytics/series?tag=alcohols").json()
+    assert r["source"] == "mcs" and r["n_matched"] == 3
+    assert "npa_charge" in r["descriptors"]
+    # the O core position carries each molecule's own charge (the difference-map data)
+    o_pos = next(p["position"] for p in r["positions"] if p["element"] == "O")
+    o_vals = sorted(m["values"]["npa_charge"][o_pos] for m in r["molecules"])
+    assert o_vals == [-0.42, -0.41, -0.40]
+
+
 def _calc_with_conformer(services, engine="xtb", lot="GFN2-xTB", status=None, n_conf=2):
     """Register a molecule + one calc (with a conformer geometry) for provenance tests."""
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
