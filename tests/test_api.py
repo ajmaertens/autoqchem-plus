@@ -315,6 +315,26 @@ def test_calculations_pagination_summary_and_single_row():
     assert client.get("/calculations/nope").status_code == 404
 
 
+def test_render_svg_arbitrary_smiles():
+    client = TestClient(create_app(Services()))
+    r = client.get("/render/svg?smiles=CCO")           # not a saved molecule
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg")
+    assert "<svg" in r.text
+    # empty / invalid degrade to a placeholder, never 500
+    assert client.get("/render/svg?smiles=").status_code == 200
+    assert client.get("/render/svg?smiles=not~a~smiles").status_code == 200
+
+
+def test_get_calculation_row_has_level_of_theory():
+    # regression: the served GET /calculations/{id} must be the rich row
+    # (level_of_theory present), not the older thin duplicate.
+    services = Services()
+    cid = _calc_with_conformer(services, engine="xtb", lot="GFN2-xTB")
+    client = TestClient(create_app(services))
+    row = client.get(f"/calculations/{cid}").json()
+    assert row["level_of_theory"] == "GFN2-xTB" and row["conformer_source"] == "rdkit"
+
+
 def test_campaign_preflight_validates_without_submitting():
     services = Services()
     client = TestClient(create_app(services))

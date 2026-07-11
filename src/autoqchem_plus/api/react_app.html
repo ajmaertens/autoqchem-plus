@@ -641,6 +641,7 @@ function App(){
   const [failGloss,setFailGloss]=useState({});   // failure_kind -> {title,cause,action,retryable}
   const [retrying,setRetrying]=useState({});      // calc_id -> true while a retry is in flight
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
+  const [previewSmiles,setPreviewSmiles]=useState('CCO');   // debounced -> live 2D structure preview
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
   const [confSource,setConfSource]=useState('rdkit'); const [nConf,setNConf]=useState(5); const [functional,setFunctional]=useState('B3LYP');
   const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
@@ -677,6 +678,7 @@ function App(){
   const [cpForm,setCpForm]=useState({preset:'hoffman2',username:'',label:'',host:'',scratch_base:''});
   const [cpNew,setCpNew]=useState(null); const [cpTest,setCpTest]=useState({}); const [cpBusy,setCpBusy]=useState(false);
 
+  useEffect(()=>{ const t=setTimeout(()=>setPreviewSmiles(smiles.trim()),350); return()=>clearTimeout(t); },[smiles]);
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);});
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
@@ -1181,7 +1183,9 @@ function App(){
           <label>SMILES</label><input id="smiles-input" value=${smiles} onInput=${e=>setSmiles(e.target.value)}/>
           <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
           <button onClick=${addMol}>Add / draw molecule</button>
-          <div className="struct">${mol?html`<img src=${`/molecules/${mol.inchikey}/svg?t=${Date.now()}`}/>`:html`<span className="mut">structure preview</span>`}</div>
+          <div className="struct">${previewSmiles?html`<img src=${`/render/svg?smiles=${encodeURIComponent(previewSmiles)}`} alt="structure preview"/>`
+            :mol?html`<img src=${`/molecules/${mol.inchikey}/svg`}/>`
+            :html`<span className="mut">structure preview</span>`}</div>
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
           ${mol&&(isAdmin||!molHasData(mol))&&html`<button className="del-mol" onClick=${delMol} title=${isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}>🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`}
           <div className="row" style=${{marginTop:'6px'}}>
