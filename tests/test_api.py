@@ -288,6 +288,33 @@ def test_retry_calculation_only_on_failed():
     assert client.post("/calculations/calc-999/retry").status_code == 404
 
 
+def test_calculations_pagination_summary_and_single_row():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    services = Services()
+    mol = services.add_molecule({"canonical_smiles": "CCO", "tags": ["t"]})
+    ik = mol["inchikey"]
+    for i in range(25):
+        cid = f"calc-{i}"
+        st = JobStatus.DONE if i % 2 == 0 else JobStatus.FAILED
+        services._register_job(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["xtb"],
+                         metadata={"inchikey": ik if i < 3 else f"OTHER{i}", "engine": "xtb"}),
+            status=st, executor="local"))
+    client = TestClient(create_app(services))
+    # default + explicit limit bound the payload; most-recent first
+    assert len(client.get("/calculations?limit=10").json()) == 10
+    assert client.get("/calculations?limit=10").json()[0]["id"] == "calc-24"
+    # inchikey filter returns only that molecule's calcs (ignores limit)
+    only = client.get(f"/calculations?inchikey={ik}").json()
+    assert {c["id"] for c in only} == {"calc-0", "calc-1", "calc-2"}
+    # summary counts everything without serializing rows
+    s = client.get("/calculations/summary").json()
+    assert s["total"] == 25 and s["done"] == 13 and s["counts"]["failed"] == 12
+    # single-row lookup
+    assert client.get("/calculations/calc-5").json()["id"] == "calc-5"
+    assert client.get("/calculations/nope").status_code == 404
+
+
 def test_predict_missing_model_404_and_missing_features_422():
     client = TestClient(create_app(Services()))
     assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404

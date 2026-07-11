@@ -593,6 +593,8 @@ function App(){
   const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
   const [mlipModel,setMlipModel]=useState('uma-s');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
+  const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // totals without shipping 50k rows
+  const RECENT_CALCS=200;   // the job queue shows the most-recent N; totals come from the summary
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
   const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
@@ -631,7 +633,8 @@ function App(){
   useEffect(()=>{ if(isAdmin)loadModeration(); else setModQueue([]); },[isAdmin]);
   useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
 
-  const pollCalcs=useCallback(()=>api('/calculations').then(setCalcs).catch(()=>{}),[]);
+  const pollCalcs=useCallback(()=>{api('/calculations?limit='+RECENT_CALCS).then(setCalcs).catch(()=>{});
+    api('/calculations/summary').then(setCalcSummary).catch(()=>{});},[]);
   const retryCalc=async(id,e)=>{if(e)e.stopPropagation();setRetrying(r=>({...r,[id]:true}));
     try{await api('/calculations/'+id+'/retry',{method:'POST'});pollCalcs();}
     catch(err){alert('Retry failed: '+err.message);}
@@ -708,10 +711,16 @@ function App(){
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
       pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
   const openDetail=async id=>{go('molecule');setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
-    const meta=calcs.find(x=>x.id===id)||{};
-    const[d,c]=await Promise.all([api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
-      api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]}))]);
-    setDetail({id,inchikey:meta.inchikey,desc:d,confs:c.conformers,viewCalc:id,viewEngine:meta.engine});};
+    // fetch the calc row (+ the molecule's sibling calcs) from the server rather
+    // than the bounded recent list, so opening a corpus molecule still has its
+    // level of theory, multi-engine strip, and failure state.
+    const meta=await api('/calculations/'+id).catch(()=>calcs.find(x=>x.id===id)||{});
+    const ik=meta.inchikey;
+    const[d,c,mc]=await Promise.all([
+      api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
+      api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]})),
+      ik?api('/calculations?inchikey='+encodeURIComponent(ik)).catch(()=>[]):Promise.resolve([])]);
+    setDetail({id,inchikey:ik,meta,molCalcs:mc||[],desc:d,confs:c.conformers,viewCalc:id,viewEngine:meta.engine});};
   // switch the 3D viewer to another engine's optimized geometry (keeps DFT descriptors)
   const showEngine=async c=>{setConfIx(0);
     const r=await api(`/calculations/${c.id}/conformers`).catch(()=>({conformers:[]}));
@@ -775,7 +784,6 @@ function App(){
   const ql=q.trim().toLowerCase();
   const shown=ql?dataset.filter(m=>[(m.formula||''),(m.canonical_smiles||''),(m.inchikey||''),...(m.tags||[])]
     .join(' ').toLowerCase().includes(ql)):dataset;
-  const nDone=calcs.filter(c=>c.status==='done').length;
 
   const NAV=[
     {group:'Workspace',items:[
@@ -809,7 +817,7 @@ function App(){
   const fcalcs=calcs.filter(c=>(calcFilter==='all'||c.status===calcFilter)
     &&(!cq||(c.id+' '+c.engine+' '+(c.inchikey||'')+' '+(c.remote_job_id||'')).toLowerCase().includes(cq)));
   const calcCard=html`<section className="card">
-    <div className="jobs-head"><h2>Job queue</h2>${calcs.length?html`<span className="ct">${calcs.length}</span>`:''}
+    <div className="jobs-head"><h2>Job queue</h2>${calcSummary.total?html`<span className="ct">${calcSummary.total.toLocaleString()}</span>`:''}
       ${calcs.length?html`<input className="calc-search" style=${{marginLeft:'auto'}} placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
     ${calcs.length?html`
       <div className="fchips">
@@ -840,7 +848,7 @@ function App(){
               :html`<span className="mut">—</span>`}</td>
             <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`;})
           :html`<tr><td colSpan="9" className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
-      <div className="hint">${fcalcs.length} of ${calcs.length} shown · click a row for its 3D structure + descriptors.</div>`
+      <div className="hint">${fcalcs.length} of ${calcs.length} shown${calcSummary.total>calcs.length?html` · most recent ${calcs.length} of ${calcSummary.total.toLocaleString()} total runs`:''} · click a row for its 3D structure + descriptors.</div>`
       :html`<div className="empty">No jobs yet — submit a molecule or a batch to fill the queue.</div>`}
   </section>`;
 
@@ -850,7 +858,7 @@ function App(){
   // one-line method description for a calc: level of theory (DFT) / MLIP model / method,
   // plus how conformers were generated (RDKit vs CREST).
   const methodInfo=c=>{
-    if(!c) return null;
+    if(!c||!c.engine) return null;
     let label='Method', text=c.engine;
     if(c.level_of_theory){label='Level of theory';text=c.level_of_theory;}
     else if(c.engine==='mlip'){label='MLIP potential';text=MLIP_NAMES[c.mlip_model]||c.mlip_model||'MLIP';}
@@ -860,11 +868,10 @@ function App(){
     return {label,text,conf};
   };
   const detailCard=detail&&(()=>{
-   const molCalcs=(detail.inchikey?calcs.filter(c=>c.inchikey===detail.inchikey):[])
-     .slice().sort((a,b)=>(ENG_ORDER[a.engine]??9)-(ENG_ORDER[b.engine]??9));
+   const molCalcs=(detail.molCalcs||[]).slice().sort((a,b)=>(ENG_ORDER[a.engine]??9)-(ENG_ORDER[b.engine]??9));
    // method line for the calc currently in focus (the viewed engine), incl. conformers
-   const mi=methodInfo(calcs.find(c=>c.id===detail.viewCalc)||calcs.find(c=>c.id===detail.id));
-   const fc=calcs.find(c=>c.id===(detail.viewCalc||detail.id));   // focused calc, for failure state
+   const mi=methodInfo(molCalcs.find(c=>c.id===detail.viewCalc)||detail.meta||{});
+   const fc=molCalcs.find(c=>c.id===(detail.viewCalc||detail.id))||detail.meta;   // focused calc, for failure state
    const fg=fc&&fc.status==='failed'?(failGloss[fc.failure_kind]||{title:fc.failure_kind||'failed'}):null;
    return html`<section className="card">
     <div className="card-h"><h2>Structure & descriptors</h2><span className="ct">${detail.id}</span>
@@ -946,15 +953,14 @@ function App(){
         :html`<div className="dm-note mut">Feature analysis compares descriptors across molecules, so a dataset is only <b style=${{color:'var(--ink)'}}>complete</b> when every molecule uses the same level of theory + conformer protocol. This selection mixes <b style=${{color:'var(--warn)'}}>${dsMethods.levels_of_theory.length}</b> level(s) of theory — narrow it (e.g. by workflow) before comparing features.</div>`}
     </div>`:html`<div className="dm-note mut">These calculations were imported/created without a recorded level of theory (the legacy corpus lacks method detail).</div>`}
   </div>`;
+  const cc=calcSummary.counts||{};   // true corpus-wide status counts (from the summary, not the loaded page)
   const clusterStrip=html`<div className="cluster-strip">
-    <div><div className="cs-k">Cluster</div><div className="cs-v"><span className="dot-live"></span>Hoffman2 · online</div></div>
-    <div><div className="cs-k">Running</div><div className="cs-v">${counts.running||0}${(counts.running||0)?html`<span className="spinr"></span>`:''}</div></div>
-    <div><div className="cs-k">Queued</div><div className="cs-v">${(counts.submitted||0)+(counts.created||0)}</div></div>
-    <div><div className="cs-k">Done</div><div className="cs-v">${counts.done||0}</div></div>
-    ${(counts.failed||0)?html`<div><div className="cs-k">Failed</div><div className="cs-v" style=${{color:'var(--err)'}}>${counts.failed}</div></div>`:''}
+    <div><div className="cs-k">Running</div><div className="cs-v">${cc.running||0}${(cc.running||0)?html`<span className="spinr"></span>`:''}</div></div>
+    <div><div className="cs-k">Queued</div><div className="cs-v">${(cc.submitted||0)+(cc.created||0)}</div></div>
+    <div><div className="cs-k">Done</div><div className="cs-v">${(calcSummary.done||0).toLocaleString()}</div></div>
+    ${(cc.failed||0)?html`<div><div className="cs-k">Failed</div><div className="cs-v" style=${{color:'var(--err)'}}>${cc.failed}</div></div>`:''}
     <div className="sp"></div>
     <div><div className="cs-k">Engines</div><div className="cs-v"><small>${engines.join(' · ')||'—'}</small></div></div>
-    <div><div className="cs-k">Scheduler</div><div className="cs-v"><small>SGE · qsub</small></div></div>
   </div>`;
   // batch/campaign management, folded into the Calculate page (was its own tab)
   const campaignForm=html`        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
@@ -1069,15 +1075,15 @@ function App(){
           <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#5983BC"/></div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
           <span className="s-ico" style=${{background:'var(--gray-soft)'}}>${statIco.calc}</span></div>
-          <div className="s-val"><${CountUp} value=${calcs.length}/></div><div className="s-foot">submitted this session</div>
+          <div className="s-val"><${CountUp} value=${calcSummary.total}/></div><div className="s-foot">total runs</div>
           <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#A8A8A8"/></div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Completed</span>
           <span className="s-ico" style=${{background:'var(--purple-soft)'}}>${statIco.done}</span></div>
-          <div className="s-val"><${CountUp} value=${nDone}/></div><div className="s-foot">finished with descriptors</div>
+          <div className="s-val"><${CountUp} value=${calcSummary.done}/></div><div className="s-foot">finished with descriptors</div>
           <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#8C8DB7"/></div></div>
       </div>
       ${calcs.length?html`<section className="card">
-        <div className="card-h"><h2>Recent calculations</h2><span className="ct">${calcs.length}</span>
+        <div className="card-h"><h2>Recent calculations</h2><span className="ct">${calcSummary.total.toLocaleString()}</span>
           <a className="link" style=${{marginLeft:'auto',cursor:'pointer'}} onClick=${()=>go('calculate')}>Open calculator →</a></div>
         <div className="calc-scroll" style=${{maxHeight:'360px'}}><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th></tr></thead>
           <tbody>${calcs.slice(0,15).map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
