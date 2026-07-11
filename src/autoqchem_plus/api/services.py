@@ -1308,10 +1308,71 @@ class Services:
             raise KeyError(calc_id)
         return self._conformers_for(calc_id)
 
+    #: Hartree -> kcal/mol, for conformer relative energies
+    _HARTREE_KCAL = 627.5094740631
+
+    def conformers_with_populations(self, calc_id: str) -> list:
+        """Conformers annotated with relative energy (kcal/mol vs the lowest) and
+        Boltzmann population, so the carousel can show which conformer dominates.
+        Populations are only meaningful with >=2 conformers that all have an
+        energy; otherwise the fields are None (single-conformer / legacy)."""
+        from ..featurize.aggregate import boltzmann_weights
+        confs = self.get_conformers(calc_id)
+        energies = [c.get("energy_h") for c in confs]
+        have_all = len(confs) > 1 and all(e is not None for e in energies)
+        weights = boltzmann_weights(energies) if have_all else None
+        emin = min((e for e in energies if e is not None), default=None)
+        out = []
+        for i, c in enumerate(confs):
+            e = c.get("energy_h")
+            out.append({
+                "index": i, "energy_h": e, "xyz": c["xyz"],
+                "rel_energy_kcal": (round((e - emin) * self._HARTREE_KCAL, 2)
+                                    if (e is not None and emin is not None) else None),
+                "boltzmann_weight": (round(weights[i], 4) if weights else None),
+            })
+        return out
+
     def get_descriptors(self, calc_id: str) -> list:
         if self._jobs.get(calc_id) is None:
             raise KeyError(calc_id)
         return self._descriptors_for(calc_id)
+
+    def calc_depiction(self, calc_id: str) -> Optional[dict]:
+        """2D depiction of the calc's GEOMETRY (not its SMILES) with per-atom draw
+        coordinates. Rendering from the geometry keeps the atom order identical to
+        the descriptor rows' ``atom_index``, so the UI can overlay clickable atoms
+        that line up with the atomic-descriptor table. Returns None (UI degrades to
+        a plain table) if there's no geometry or bonds can't be perceived."""
+        confs = self.get_conformers(calc_id)          # raises KeyError for unknown calc
+        if not confs or not confs[0].get("xyz"):
+            return None
+        try:
+            from rdkit import Chem
+            from rdkit.Chem import rdDepictor
+            from rdkit.Chem.Draw import rdMolDraw2D
+            mol = Chem.MolFromXYZBlock(confs[0]["xyz"])
+            if mol is None:
+                return None
+            try:
+                from rdkit.Chem import rdDetermineBonds
+                rdDetermineBonds.DetermineBonds(mol, charge=0)   # perceive; does not reorder atoms
+            except Exception:
+                pass
+            rdDepictor.Compute2DCoords(mol)
+            w, h = 320, 240
+            drawer = rdMolDraw2D.MolDraw2DSVG(w, h)
+            drawer.drawOptions().clearBackground = False
+            drawer.DrawMolecule(mol)
+            drawer.FinishDrawing()
+            atoms = []
+            for i in range(mol.GetNumAtoms()):
+                pt = drawer.GetDrawCoords(i)
+                atoms.append({"idx": i, "element": mol.GetAtomWithIdx(i).GetSymbol(),
+                              "x": round(pt.x, 1), "y": round(pt.y, 1)})
+            return {"svg": drawer.GetDrawingText(), "width": w, "height": h, "atoms": atoms}
+        except Exception:
+            return None
 
     def descriptors_csv(self, calc_id: str) -> str:
         import csv
