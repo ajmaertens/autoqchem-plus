@@ -1544,6 +1544,14 @@ class Services:
         done = counts.get("done", 0) + counts.get("uploaded", 0)
         return {"total": total, "done": done, "counts": dict(counts)}
 
+    def render_smiles_svg(self, smiles: str) -> str:
+        """2D depiction of an arbitrary (possibly not-yet-saved) SMILES -- powers
+        the live structure preview as the user types. Returns a neutral
+        placeholder for empty/invalid input rather than erroring."""
+        if not (smiles or "").strip():
+            return self._SVG_PLACEHOLDER
+        return self._render_svg(smiles.strip())
+
     def molecule_svg(self, inchikey: str) -> str:
         """2D depiction of a molecule as an SVG string (RDKit, no external deps).
 

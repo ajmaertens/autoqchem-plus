@@ -555,21 +555,16 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return Response(content=svg, media_type="image/svg+xml",
                         headers={"Cache-Control": cache})
 
-    @app.get("/calculations/{calc_id}", response_model=CalculationOut)
-    def get_calculation(calc_id: str):
-        try:
-            record = services.get_calculation(calc_id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
-        meta = record.spec.metadata
-        return CalculationOut(
-            id=calc_id, inchikey=str(meta.get("inchikey", "")),
-            engine=str(meta.get("engine", "")), workflow=str(meta.get("workflow", "")),
-            status=record.status.value,
-            failure_kind=record.failure_kind.value if record.failure_kind else None,
-            energy_h=services.calculation_energy(calc_id),
-            remote_job_id=record.remote_job_id,
-        )
+    @app.get("/render/svg", include_in_schema=False)
+    def render_svg(smiles: str = ""):
+        """2D depiction of an arbitrary SMILES -- powers the live preview as the
+        user types (the molecule need not be saved). Never 500s on bad input."""
+        svg = services.render_smiles_svg(smiles)
+        return Response(content=svg, media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+    # NB: GET /calculations/{calc_id} is served earlier (via services.calculation_row,
+    # which also returns level_of_theory / conformer_source); no duplicate here.
 
     @app.get("/calculations/{calc_id}/descriptors", include_in_schema=True)
     def get_descriptors(calc_id: str):
