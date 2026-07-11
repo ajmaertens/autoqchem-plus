@@ -249,6 +249,19 @@
   input::placeholder{color:var(--dim)}
   input:focus,select:focus{outline:none;border-color:var(--acc)}
   select{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23919EAB' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6l4 4 4-4'/></svg>");background-repeat:no-repeat;background-position:right 12px center}
+  /* searchable tag picker */
+  .tagpick{position:relative}
+  .tp-field{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:12px 13px;
+    background:transparent;border:1px solid var(--line);border-radius:var(--rs);cursor:pointer;font-size:14px;color:var(--ink)}
+  .tp-field.open,.tp-field:hover{border-color:var(--acc)}
+  .tp-field .tp-ph{color:var(--mut)} .tp-caret{color:var(--mut);font-size:11px}
+  .tp-menu{position:absolute;z-index:40;top:calc(100% + 5px);left:0;right:0;background:var(--surface);border:1px solid var(--line);
+    border-radius:var(--rs);box-shadow:var(--shadow);padding:8px;max-height:340px;display:flex;flex-direction:column}
+  .tp-search{width:100%;padding:9px 11px;margin:0 0 6px;font-size:13px}
+  .tp-list{overflow:auto}
+  .tp-opt{padding:8px 11px;border-radius:8px;font-size:13.5px;cursor:pointer}
+  .tp-opt:hover{background:var(--surface2)} .tp-opt.on{background:var(--acc-soft);color:var(--acc-l);font-weight:600}
+  .tp-empty,.tp-more{padding:8px 11px;font-size:12px;color:var(--mut)}
   .row{display:flex;gap:12px}.row>*{flex:1}
   button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
     font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
@@ -567,6 +580,32 @@ function CountUp({value,dur=900}){
     return ()=>cancelAnimationFrame(raf);
   },[value]);
   return html`${(n||0).toLocaleString()}`;
+}
+
+// ---------- searchable tag picker (scales past a giant <select>) ----------
+function TagPicker({value,onChange,tags,placeholder,allowAll}){
+  const [open,setOpen]=useState(false); const [q,setQ]=useState('');
+  const ref=useRef();
+  useEffect(()=>{const h=e=>{if(ref.current&&!ref.current.contains(e.target))setOpen(false);};
+    document.addEventListener('mousedown',h);return()=>document.removeEventListener('mousedown',h);},[]);
+  const ql=q.trim().toLowerCase();
+  const all=(tags||[]);
+  const matches=(ql?all.filter(t=>t.toLowerCase().includes(ql)):all);
+  const shown=matches.slice(0,50);
+  const pick=t=>{onChange(t);setQ('');setOpen(false);};
+  return html`<div className="tagpick" ref=${ref}>
+    <div className=${'tp-field'+(open?' open':'')} onClick=${()=>setOpen(o=>!o)}>
+      <span className=${value?'':'tp-ph'}>${value||placeholder||'Select…'}</span><span className="tp-caret">▾</span></div>
+    ${open?html`<div className="tp-menu">
+      <input className="tp-search" autoFocus placeholder="Search tags…" value=${q} onInput=${e=>setQ(e.target.value)}
+        onKeyDown=${e=>{if(e.key==='Enter'&&shown.length){pick(shown[0]);}else if(e.key==='Escape')setOpen(false);}}/>
+      <div className="tp-list">
+        ${allowAll&&!ql?html`<div className=${'tp-opt'+(value===''?' on':'')} onMouseDown=${()=>pick('')}>all molecules</div>`:''}
+        ${shown.length?shown.map(t=>html`<div key=${t} className=${'tp-opt'+(value===t?' on':'')} onMouseDown=${()=>pick(t)}>${t}</div>`)
+          :html`<div className="tp-empty">no tags match “${q}”</div>`}
+        ${matches.length>shown.length?html`<div className="tp-more">…${(matches.length-shown.length).toLocaleString()} more · refine your search</div>`:''}
+      </div></div>`:''}
+  </div>`;
 }
 
 // ---------- descriptor tables ----------
@@ -1146,7 +1185,7 @@ function App(){
           <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',opacity:dsScope==='mine'?1:0.5}} onClick=${()=>setDsScope('mine')}>My contributions</button>
         </div>`:''}</div>
       <div className="row" style=${{alignItems:'flex-end'}}>
-        <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
+        <div><label>Tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="all molecules" allowAll=${true}/></div>
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
@@ -1189,7 +1228,7 @@ function App(){
       <section className="card">
         <div className="card-h"><h2>Selection</h2></div>
         <div className="row" style=${{alignItems:'flex-end'}}>
-          <div><label>Dataset tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="" disabled>Select a dataset tag…</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
+          <div><label>Dataset tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="Select a dataset tag…" allowAll=${false}/></div>
           <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
         </div>
