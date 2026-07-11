@@ -347,6 +347,37 @@ def test_calculations_pagination_summary_and_single_row():
     assert client.get("/calculations/nope").status_code == 404
 
 
+def test_conformers_boltzmann_populations():
+    services = Services()
+    cid = _calc_with_conformer(services)
+    xyz = services._conformers[cid][0]["xyz"]
+    services._conformers[cid] = [{"energy_h": -154.10, "xyz": xyz},
+                                 {"energy_h": -154.098, "xyz": xyz},
+                                 {"energy_h": -154.095, "xyz": xyz}]
+    client = TestClient(create_app(services))
+    confs = client.get(f"/calculations/{cid}/conformers").json()["conformers"]
+    assert [c["rel_energy_kcal"] for c in confs][0] == 0.0          # lowest is the reference
+    ws = [c["boltzmann_weight"] for c in confs]
+    assert abs(sum(ws) - 1.0) < 0.01 and ws[0] > ws[1] > ws[2]      # ~1 (4-dp display rounding); lowest dominates
+    # single conformer -> no population (None), never crashes
+    services._conformers[cid] = [{"energy_h": -154.1, "xyz": xyz}]
+    one = client.get(f"/calculations/{cid}/conformers").json()["conformers"]
+    assert one[0]["boltzmann_weight"] is None and one[0]["rel_energy_kcal"] == 0.0
+
+
+def test_calc_depiction_atom_coords():
+    services = Services()
+    cid = _calc_with_conformer(services)   # ethanol geometry, O is atom index 2
+    client = TestClient(create_app(services))
+    dep = client.get(f"/calculations/{cid}/depiction").json()
+    assert dep["svg"] and dep["svg"].lstrip().startswith("<")
+    assert len(dep["atoms"]) == 9                                    # C2H6O
+    o = next(a for a in dep["atoms"] if a["idx"] == 2)
+    assert o["element"] == "O" and "x" in o and "y" in o            # atom-index aligned with descriptors
+    # unknown calc -> 404
+    assert client.get("/calculations/nope/depiction").status_code == 404
+
+
 def test_render_svg_arbitrary_smiles():
     client = TestClient(create_app(Services()))
     r = client.get("/render/svg?smiles=CCO")           # not a saved molecule

@@ -606,19 +606,22 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             "atomic": [r for r in rows if r["scope"] == "atomic"],
         }
 
+    @app.get("/calculations/{calc_id}/depiction")
+    def calc_depiction(calc_id: str):
+        """2D depiction + per-atom coords for the clickable-atom overlay."""
+        try:
+            dep = services.calc_depiction(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        return dep or {"svg": None, "atoms": []}
+
     @app.get("/calculations/{calc_id}/conformers")
     def get_conformers(calc_id: str):
         try:
-            confs = services.get_conformers(calc_id)
+            confs = services.conformers_with_populations(calc_id)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
-        return {
-            "calculation": calc_id,
-            "conformers": [
-                {"index": i, "energy_h": c.get("energy_h"), "xyz": c["xyz"]}
-                for i, c in enumerate(confs)
-            ],
-        }
+        return {"calculation": calc_id, "conformers": confs}
 
     @app.post("/calculations/{calc_id}/geometry")
     def measure_geometry(calc_id: str, req: GeometryMeasureIn):

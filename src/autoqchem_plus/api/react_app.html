@@ -289,6 +289,19 @@
   tr.sm-ref{outline:2px solid var(--acc);outline-offset:-2px}
   tr.sm-ref td:first-child{font-weight:700}
   tr.sm-focus td.sm-mol{box-shadow:inset 3px 0 0 var(--gold)}
+  /* conformer Boltzmann population strip */
+  .pop-strip{display:flex;gap:2px;margin-top:9px;height:14px;border-radius:5px;overflow:hidden}
+  .pop-seg{background:var(--acc-soft);min-width:3px;cursor:pointer;transition:background .12s;border-radius:2px}
+  .pop-seg:hover{background:var(--acc-l)} .pop-seg.on{background:var(--acc)}
+  /* clickable 2D atom map <-> atomic descriptor table */
+  .atommap{position:relative;background:#fff;border-radius:11px;overflow:hidden}
+  .atommap .am-svg svg{display:block;width:100%;height:auto}
+  .am-hot{position:absolute;inset:0;width:100%;height:100%}
+  .am-dot{fill:transparent;cursor:pointer;transition:fill .12s}
+  .am-dot:hover{fill:rgba(89,131,188,.22)}
+  .am-dot.on{fill:rgba(242,184,75,.4);stroke:var(--gold);stroke-width:1.5}
+  tr.clk-atom{cursor:pointer} tr.clk-atom:hover td{background:var(--surface2)}
+  tr.row-active td{background:var(--gold-soft) !important}
   .row{display:flex;gap:12px}.row>*{flex:1}
   button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
     font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
@@ -702,12 +715,29 @@ function TagPicker({value,onChange,tags,placeholder,allowAll}){
 }
 
 // ---------- descriptor tables ----------
-function DescTable({rows,cols}){
+function DescTable({rows,cols,activeAtom,onAtom}){
   if(!rows.length)return html`<div className="empty">none</div>`;
   return html`<table><thead><tr>${cols.map(c=>html`<th key=${c}>${c}</th>`)}</tr></thead><tbody>
-    ${rows.map((r,i)=>html`<tr key=${i}>${cols.map(c=>html`<td key=${c} className=${c==='value'?'mono energy':(c==='name'?'mono':'mut')}>
-      ${r[c]==null?'—':(c==='value'?(+r[c]).toFixed(4):r[c])}</td>`)}</tr>`)}
+    ${rows.map((r,i)=>{const ai=r.atom_index;const clickable=onAtom&&ai!=null;
+      const active=activeAtom!=null&&ai===activeAtom;
+      return html`<tr key=${i} className=${(clickable?'clk-atom ':'')+(active?'row-active':'')} data-atom=${ai!=null?ai:''}
+        onClick=${clickable?()=>onAtom(active?null:ai):undefined}>${cols.map(c=>html`<td key=${c} className=${c==='value'?'mono energy':(c==='name'?'mono':'mut')}>
+        ${r[c]==null?'—':(c==='value'?(+r[c]).toFixed(4):r[c])}</td>`)}</tr>`;})}
   </tbody></table>`;
+}
+
+// ---------- clickable 2D structure (atoms <-> atomic descriptor table) ----------
+function AtomMap({depiction,focus,onFocus}){
+  if(!depiction||!depiction.svg)return null;
+  const {svg,width,height,atoms}=depiction;
+  return html`<div className="atommap" style=${{width:width+'px',maxWidth:'100%'}}>
+    <div className="am-svg" dangerouslySetInnerHTML=${{__html:svg}}></div>
+    <svg className="am-hot" viewBox=${`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
+      ${atoms.map(a=>html`<circle key=${a.idx} cx=${a.x} cy=${a.y} r="11"
+        className=${'am-dot'+(focus===a.idx?' on':'')} onClick=${()=>onFocus(focus===a.idx?null:a.idx)}>
+        <title>atom ${a.idx} · ${a.element}</title></circle>`)}
+    </svg>
+  </div>`;
 }
 
 // ---------- app ----------
@@ -731,6 +761,7 @@ function App(){
   const RECENT_CALCS=200;   // the job queue shows the most-recent N; totals come from the summary
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
+  const [focusAtom,setFocusAtom]=useState(null);   // atom index linking 2D structure <-> atomic table
   const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
@@ -806,6 +837,8 @@ function App(){
   const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
   useEffect(()=>{if(view==='analysis'){loadFeatCols();loadDatasetMethods();}},[view,dsTag,preset,agg]);
   useEffect(()=>{setSeries(null);setMcs(null);},[dsTag]);   // stale core/series belong to the old tag
+  useEffect(()=>{if(focusAtom==null)return;const el=document.querySelector('#atomic-scroll tr.row-active');
+    if(el)el.scrollIntoView({block:'nearest'});},[focusAtom]);   // reveal the picked atom's rows
   const loadSubmissions=()=>{if(!authToken){setSubmissions([]);return;}api('/submissions').then(setSubmissions).catch(()=>setSubmissions([]));};
   const requestPublish=async()=>{if(!subTag.trim())return alert('Give the molecules a tag for the shared corpus');
     const staged=dataset.filter(m=>m.visibility==='private').map(m=>m.inchikey);
@@ -853,17 +886,18 @@ function App(){
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
       pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
-  const openDetail=async id=>{go('molecule');setSel(id);setConfIx(0);setMeasRes([]);setMeasAtoms('');
+  const openDetail=async id=>{go('molecule');setSel(id);setConfIx(0);setFocusAtom(null);setMeasRes([]);setMeasAtoms('');
     // fetch the calc row (+ the molecule's sibling calcs) from the server rather
     // than the bounded recent list, so opening a corpus molecule still has its
     // level of theory, multi-engine strip, and failure state.
     const meta=await api('/calculations/'+id).catch(()=>calcs.find(x=>x.id===id)||{});
     const ik=meta.inchikey;
-    const[d,c,mc]=await Promise.all([
+    const[d,c,mc,dep]=await Promise.all([
       api(`/calculations/${id}/descriptors`).catch(()=>({global:[],atomic:[]})),
       api(`/calculations/${id}/conformers`).catch(()=>({conformers:[]})),
-      ik?api('/calculations?inchikey='+encodeURIComponent(ik)).catch(()=>[]):Promise.resolve([])]);
-    setDetail({id,inchikey:ik,meta,molCalcs:mc||[],desc:d,confs:c.conformers,viewCalc:id,viewEngine:meta.engine});};
+      ik?api('/calculations?inchikey='+encodeURIComponent(ik)).catch(()=>[]):Promise.resolve([]),
+      api(`/calculations/${id}/depiction`).catch(()=>({svg:null,atoms:[]}))]);
+    setDetail({id,inchikey:ik,meta,molCalcs:mc||[],desc:d,confs:c.conformers,depiction:dep,viewCalc:id,viewEngine:meta.engine});};
   // switch the 3D viewer to another engine's optimized geometry (keeps DFT descriptors)
   const showEngine=async c=>{setConfIx(0);
     const r=await api(`/calculations/${c.id}/conformers`).catch(()=>({conformers:[]}));
@@ -1049,14 +1083,24 @@ function App(){
         ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
            style=${{width:'100%',marginTop:'12px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
         <div className="mut mono" style=${{textAlign:'center',marginTop:'6px'}}>
-          ${detail.confs.length?`${detail.viewEngine?detail.viewEngine+' · ':''}${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${detail.confs[confIx]&&detail.confs[confIx].energy_h!=null?` · E = ${detail.confs[confIx].energy_h.toFixed(6)} Eh`:''}`:'no geometry'}</div>
+          ${detail.confs.length?(()=>{const c=detail.confs[confIx]||{};
+            return `${detail.viewEngine?detail.viewEngine+' · ':''}${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${c.energy_h!=null?` · E = ${c.energy_h.toFixed(6)} Eh`:''}${c.rel_energy_kcal!=null?` · ΔE ${c.rel_energy_kcal.toFixed(2)} kcal/mol`:''}${c.boltzmann_weight!=null?` · ${(c.boltzmann_weight*100).toFixed(1)}% populated`:''}`;})():'no geometry'}</div>
+        ${detail.confs.length>1&&detail.confs.some(c=>c.boltzmann_weight!=null)?html`<div className="pop-strip" title="Boltzmann populations — click to view a conformer">
+          ${detail.confs.map((c,i)=>html`<div key=${i} className=${'pop-seg'+(i===confIx?' on':'')}
+            style=${{flexGrow:Math.max(0.02,c.boltzmann_weight||0)}} onClick=${()=>setConfIx(i)}
+            title=${`conformer ${i+1} · ${c.boltzmann_weight!=null?(c.boltzmann_weight*100).toFixed(1)+'%':'—'}${c.rel_energy_kcal!=null?' · ΔE '+c.rel_energy_kcal.toFixed(2):''}`}></div>`)}
+        </div><div className="mut" style=${{fontSize:'11px',textAlign:'center',marginTop:'3px'}}>Boltzmann population by conformer</div>`:''}
+        ${detail.depiction&&detail.depiction.svg&&detail.desc.atomic.length?html`
+          <div style=${{marginTop:'14px'}}><div className="mut" style=${{fontWeight:600,fontSize:'12.5px',marginBottom:'6px',textAlign:'center'}}>Atom map <span style=${{fontWeight:400}}>· click an atom ↔ its rows</span></div>
+            <${AtomMap} depiction=${detail.depiction} focus=${focusAtom} onFocus=${setFocusAtom}/>
+            ${focusAtom!=null?html`<div className="mono mut" style=${{fontSize:'11.5px',textAlign:'center',marginTop:'5px'}}>atom ${focusAtom} selected · <a style=${{cursor:'pointer'}} onClick=${()=>setFocusAtom(null)}>clear</a></div>`:''}</div>`:''}
       </div>
       <div style=${{flex:1,minWidth:'340px'}}>
         ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'22px'}}>
           <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global · ${detail.desc.global.length}</div>
             <div className="desc-scroll"><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div></div>
-          <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic · ${detail.desc.atomic.length}</div>
-            <div className="desc-scroll"><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']}/></div></div>
+          <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic · ${detail.desc.atomic.length}${focusAtom!=null?html` <span className="mono" style=${{color:'var(--gold)'}}>· atom ${focusAtom}</span>`:''}</div>
+            <div className="desc-scroll" id="atomic-scroll"><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']} activeAtom=${focusAtom} onAtom=${setFocusAtom}/></div></div>
         </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
       </div>
     </div>
