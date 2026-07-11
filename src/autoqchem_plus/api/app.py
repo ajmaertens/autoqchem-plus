@@ -365,6 +365,16 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.post("/campaigns/preflight")
+    def campaign_preflight(body: CampaignIn):
+        """Validate + summarize a batch before it is submitted (no side effects)."""
+        rows = parse_smiles_csv(body.csv)
+        if not rows:
+            raise HTTPException(status_code=400, detail="no SMILES rows found in the upload")
+        return services.campaign_preflight(rows, body.engine,
+                                           conformer_source=body.conformer_source,
+                                           options=body.options)
+
     @app.get("/campaigns")
     def list_campaigns():
         return services.list_campaigns()          # summaries (counts only) -> scales to 1000s
