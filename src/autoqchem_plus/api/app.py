@@ -438,6 +438,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                           smiles: Optional[str] = None, preset: str = "all",
                           aggregation: str = "mean", corr_threshold: float = 0.95,
                           n_neighbors: Optional[int] = None):
+        # Feature analytics is only meaningful within a dataset: molecules share a
+        # tag (and, ideally, a level of theory), so a descriptor is comparable
+        # across the set. Refuse the whole-corpus case rather than mixing theories.
+        if not (tag and tag.strip()):
+            raise HTTPException(status_code=400,
+                                detail="select a dataset tag -- analysis runs on one dataset, not the whole corpus")
         try:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
         except ValueError as exc:
@@ -447,6 +453,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/analytics/substructure")
     def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):
+        if not (tag and tag.strip()):
+            raise HTTPException(status_code=400,
+                                detail="select a dataset tag -- the common substructure is found within one dataset")
         try:
             mols = services.browse_molecules(tag=tag)
             return services.substructure_features(mols, smarts=smarts)
