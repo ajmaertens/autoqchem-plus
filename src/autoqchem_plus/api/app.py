@@ -569,10 +569,25 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Cache-Control": cache})
 
     @app.get("/render/svg", include_in_schema=False)
-    def render_svg(smiles: str = ""):
+    def render_svg(smiles: str = "", highlight: str = ""):
         """2D depiction of an arbitrary SMILES -- powers the live preview as the
-        user types (the molecule need not be saved). Never 500s on bad input."""
-        svg = services.render_smiles_svg(smiles)
+        user types and the structural difference map. ``highlight`` colours atoms:
+        "idx:rrggbb,idx:rrggbb" (hex). Never 500s on bad input."""
+        highlights = None
+        if highlight:
+            highlights = {}
+            for part in highlight.split(","):
+                if ":" not in part:
+                    continue
+                idx, hx = part.split(":", 1)
+                hx = hx.strip().lstrip("#")
+                try:
+                    highlights[int(idx)] = (int(hx[0:2], 16) / 255.0,
+                                            int(hx[2:4], 16) / 255.0,
+                                            int(hx[4:6], 16) / 255.0)
+                except (ValueError, IndexError):
+                    continue
+        svg = services.render_smiles_svg(smiles, highlights=highlights)
         return Response(content=svg, media_type="image/svg+xml",
                         headers={"Cache-Control": "public, max-age=3600"})
 

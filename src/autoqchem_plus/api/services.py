@@ -1544,13 +1544,14 @@ class Services:
         done = counts.get("done", 0) + counts.get("uploaded", 0)
         return {"total": total, "done": done, "counts": dict(counts)}
 
-    def render_smiles_svg(self, smiles: str) -> str:
+    def render_smiles_svg(self, smiles: str, highlights: Optional[dict] = None) -> str:
         """2D depiction of an arbitrary (possibly not-yet-saved) SMILES -- powers
-        the live structure preview as the user types. Returns a neutral
-        placeholder for empty/invalid input rather than erroring."""
+        the live structure preview as the user types, and the structural
+        difference map (``highlights`` = {atom_index: (r,g,b) 0-1}). Returns a
+        neutral placeholder for empty/invalid input rather than erroring."""
         if not (smiles or "").strip():
             return self._SVG_PLACEHOLDER
-        return self._render_svg(smiles.strip())
+        return self._render_svg(smiles.strip(), highlights=highlights)
 
     def molecule_svg(self, inchikey: str) -> str:
         """2D depiction of a molecule as an SVG string (RDKit, no external deps).
@@ -1575,11 +1576,12 @@ class Services:
         '<text x="160" y="120" text-anchor="middle" dominant-baseline="middle" '
         'font-family="sans-serif" font-size="13" fill="#94a3b8">structure unavailable</text></svg>')
 
-    def _render_svg(self, smiles: str) -> str:
+    def _render_svg(self, smiles: str, highlights: Optional[dict] = None) -> str:
         """RDKit 2D depiction, or a neutral placeholder if drawing is unavailable.
         rdMolDraw2D links libXrender/libXext at import -- if the host lacks them
         (or the SMILES won't parse) we degrade to a placeholder instead of 500ing
-        the whole thumbnail grid."""
+        the whole thumbnail grid. ``highlights`` = {atom_index: (r,g,b) 0-1}
+        colours the given atoms (the structural difference map)."""
         try:
             from rdkit import Chem
             from rdkit.Chem.Draw import rdMolDraw2D
@@ -1589,7 +1591,12 @@ class Services:
                 return self._SVG_PLACEHOLDER
             drawer = rdMolDraw2D.MolDraw2DSVG(320, 240)
             drawer.drawOptions().clearBackground = False
-            drawer.DrawMolecule(mol)
+            if highlights:
+                colors = {i: c for i, c in highlights.items() if 0 <= i < mol.GetNumAtoms()}
+                drawer.DrawMolecule(mol, highlightAtoms=list(colors),
+                                    highlightAtomColors=colors)
+            else:
+                drawer.DrawMolecule(mol)
             drawer.FinishDrawing()
             return drawer.GetDrawingText()
         except Exception:
@@ -1889,7 +1896,8 @@ class Services:
                 pos_vals.append(d)
                 has_any = has_any or bool(d)
             if has_any:
-                rows.append({"inchikey": m["inchikey"], "smiles": smi, "pos_vals": pos_vals})
+                rows.append({"inchikey": m["inchikey"], "smiles": smi,
+                             "match": list(match), "pos_vals": pos_vals})
 
         positions = [{"position": p,
                       "element": (max(elem_ct[p], key=elem_ct[p].get) if elem_ct[p] else "?")}
@@ -1904,7 +1912,8 @@ class Services:
         for r in rows:
             values = {d: [r["pos_vals"][p].get(d) if p < len(r["pos_vals"]) else None
                           for p in range(n_pos)] for d in descriptors}
-            mol_out.append({"inchikey": r["inchikey"], "smiles": r["smiles"], "values": values})
+            mol_out.append({"inchikey": r["inchikey"], "smiles": r["smiles"],
+                            "match": r["match"], "values": values})
 
         out = {"smarts": smarts, "source": source, "n_atoms": n_pos,
                "positions": positions, "descriptors": descriptors,

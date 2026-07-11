@@ -247,6 +247,8 @@ def test_series_comparison_aligns_per_molecule_core_values():
     o_pos = next(p["position"] for p in r["positions"] if p["element"] == "O")
     o_vals = sorted(m["values"]["npa_charge"][o_pos] for m in r["molecules"])
     assert o_vals == [-0.42, -0.41, -0.40]
+    # each molecule exposes its core-position -> atom-index map (drives the structural map)
+    assert all(len(m["match"]) == r["n_atoms"] for m in r["molecules"])
 
 
 def _calc_with_conformer(services, engine="xtb", lot="GFN2-xTB", status=None, n_conf=2):
@@ -353,6 +355,9 @@ def test_render_svg_arbitrary_smiles():
     # empty / invalid degrade to a placeholder, never 500
     assert client.get("/render/svg?smiles=").status_code == 200
     assert client.get("/render/svg?smiles=not~a~smiles").status_code == 200
+    # highlight colours atoms (structural difference map); out-of-range/garbage never 500
+    assert client.get("/render/svg?smiles=OC(=O)C&highlight=0:5e63d8,1:2f8f83").status_code == 200
+    assert client.get("/render/svg?smiles=CCO&highlight=99:ffffff,x:zz").status_code == 200
 
 
 def test_get_calculation_row_has_level_of_theory():
