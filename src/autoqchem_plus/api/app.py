@@ -508,6 +508,19 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.get("/analytics/series")
+    def analytics_series(tag: Optional[str] = None, smarts: Optional[str] = None):
+        """Per-molecule atomic descriptors aligned to the shared MCS core -- the
+        molecular-series difference map. Dataset-scoped like the other analytics."""
+        if not (tag and tag.strip()):
+            raise HTTPException(status_code=400,
+                                detail="select a dataset tag -- series comparison runs within one dataset")
+        try:
+            mols = services.browse_molecules(tag=tag)
+            return services.series_comparison(mols, smarts=smarts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.get("/substructure/svg", include_in_schema=False)
     def substructure_svg(smarts: str):
         try:

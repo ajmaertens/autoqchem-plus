@@ -275,6 +275,17 @@
   .pf-invalid{margin-top:8px;font-size:12px}
   .pf-invalid summary{cursor:pointer;color:var(--err)}
   .pf-invalid .mono{margin-top:6px;max-height:120px;overflow:auto;color:var(--mut);font-size:11.5px}
+  /* molecular-series difference map */
+  table.seriesmap{border-collapse:separate;border-spacing:2px;font-size:12px}
+  table.seriesmap th{font-family:var(--mono);font-size:10.5px;font-weight:600;color:var(--mut);text-align:center;padding:4px 6px;white-space:nowrap}
+  table.seriesmap th.sm-corner{text-align:left}
+  .sm-mol{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 0;white-space:nowrap}
+  .sm-thumb{width:44px;height:34px;background:#fff;border-radius:6px;overflow:hidden;flex:0 0 auto;display:flex;align-items:center;justify-content:center}
+  .sm-thumb img{max-width:100%;max-height:100%}
+  .sm-mol .mono{font-size:11px;color:var(--mut)}
+  td.sm-cell{width:58px;height:34px;text-align:center;border-radius:5px;font-variant-numeric:tabular-nums;color:#0d1b2a;font-weight:600;cursor:default;text-shadow:0 1px 2px rgba(255,255,255,.5)}
+  tr.sm-ref{outline:2px solid var(--acc);outline-offset:-2px}
+  tr.sm-ref td:first-child{font-weight:700}
   .row{display:flex;gap:12px}.row>*{flex:1}
   button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
     font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
@@ -595,6 +606,54 @@ function CountUp({value,dur=900}){
   return html`${(n||0).toLocaleString()}`;
 }
 
+// ---------- molecular-series difference map (aligned core, per-molecule) ----------
+function SeriesMap({data}){
+  const [desc,setDesc]=useState(data.descriptors[0]);
+  const [refIk,setRefIk]=useState('');   // '' = series mean, else a reference molecule
+  const tip=()=>document.getElementById('tip');
+  const positions=data.positions, mols=data.molecules;
+  const M=mols.map(m=>(m.values[desc]||positions.map(()=>null)));
+  const refMol=refIk?mols.find(m=>m.inchikey===refIk):null;
+  const refRow=refMol?refMol.values[desc]:null;
+  const colMean=positions.map((_,p)=>{const vs=M.map(r=>r[p]).filter(v=>v!=null);
+    return vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:null;});
+  const base=refRow||colMean;
+  const scale=positions.map((_,p)=>{let mx=0;M.forEach(r=>{if(r[p]!=null&&base[p]!=null)mx=Math.max(mx,Math.abs(r[p]-base[p]));});return mx||1;});
+  const N=[94,79,162],Z=[236,240,245],T=[14,124,123],mix=(a,b,t)=>Math.round(a+(b-a)*t);
+  const color=(v,p)=>{if(v==null||base[p]==null)return 'transparent';
+    const t=Math.max(-1,Math.min(1,(v-base[p])/scale[p]));
+    const c=t<0?[mix(Z[0],N[0],-t),mix(Z[1],N[1],-t),mix(Z[2],N[2],-t)]:[mix(Z[0],T[0],t),mix(Z[1],T[1],t),mix(Z[2],T[2],t)];
+    return `rgb(${c[0]},${c[1]},${c[2]})`;};
+  const short=ik=>ik?ik.slice(0,10):'—';
+  const show=(e,p,v,d)=>{const t=tip();t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
+    t.innerHTML=v==null?'no value':`${desc} @ core${p.position} (${p.element})<br/>value ${v.toFixed(4)}${d!=null?`<br/>Δ ${d>=0?'+':''}${d.toFixed(4)}`:''}`;};
+  const hide=()=>{tip().style.display='none';};
+  return html`<div>
+    <div style=${{display:'flex',gap:'18px',flexWrap:'wrap',alignItems:'flex-end',marginBottom:'12px'}}>
+      <label style=${{margin:0}}>Atomic descriptor
+        <select style=${{marginTop:'5px'}} value=${desc} onChange=${e=>setDesc(e.target.value)}>${data.descriptors.map(d=>html`<option key=${d}>${d}</option>`)}</select></label>
+      <label style=${{margin:0}}>Difference from
+        <select style=${{marginTop:'5px'}} value=${refIk} onChange=${e=>setRefIk(e.target.value)}>
+          <option value="">series mean</option>${mols.map(m=>html`<option key=${m.inchikey} value=${m.inchikey}>${short(m.inchikey)}</option>`)}</select></label>
+    </div>
+    <div style=${{overflowX:'auto',maxWidth:'100%'}}>
+      <table className="seriesmap"><thead><tr><th className="sm-corner">molecule</th>
+        ${positions.map(p=>html`<th key=${p.position}>core${p.position}<div className="mut">${p.element}</div></th>`)}</tr></thead>
+        <tbody>${mols.map((m,i)=>html`<tr key=${m.inchikey} className=${refIk===m.inchikey?'sm-ref':''}>
+          <td className="sm-mol"><div className="sm-thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div><span className="mono">${short(m.inchikey)}</span></td>
+          ${positions.map((p,pi)=>{const v=M[i][pi];const d=(v!=null&&base[pi]!=null)?v-base[pi]:null;
+            return html`<td key=${pi} className="sm-cell" style=${{background:color(v,pi)}}
+              onMouseMove=${e=>show(e,p,v,d)} onMouseLeave=${hide}>${v==null?'':v.toFixed(3)}</td>`;})}
+        </tr>`)}</tbody></table>
+    </div>
+    <div style=${{display:'flex',alignItems:'center',gap:'8px',marginTop:'9px',fontSize:'11.5px',flexWrap:'wrap'}} className="mut">
+      <b style=${{color:'rgb(94,79,162)'}}>below</b>
+      <span style=${{display:'inline-block',width:'64px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(94,79,162),rgb(236,240,245),rgb(14,124,123))'}}></span>
+      <b style=${{color:'rgb(14,124,123)'}}>above</b>
+      <span>${refIk?html`Δ from <span className="mono">${short(refIk)}</span>`:'Δ from series mean'} · colour scaled per core position · cell shows raw ${desc} (hover for Δ)</span></div>
+  </div>`;
+}
+
 // ---------- searchable tag picker (scales past a giant <select>) ----------
 function TagPicker({value,onChange,tags,placeholder,allowAll}){
   const [open,setOpen]=useState(false); const [q,setQ]=useState('');
@@ -661,6 +720,7 @@ function App(){
   const [subTag,setSubTag]=useState(''); const [subNote,setSubNote]=useState('');
   const [modQueue,setModQueue]=useState([]); const [modTag,setModTag]=useState({});
   const [mcs,setMcs]=useState(null); const [nNbr,setNNbr]=useState('auto');
+  const [series,setSeries]=useState(null);   // null | 'loading' | series-comparison result
   const [preset,setPreset]=useState('min_max'); const [agg,setAgg]=useState('boltzmann');
   const [mlCols,setMlCols]=useState([]); const [mlTargets,setMlTargets]=useState([]); const [mlTarget,setMlTarget]=useState('');
   const [predMode,setPredMode]=useState('column'); const [targetLabel,setTargetLabel]=useState('yield'); const [targetVals,setTargetVals]=useState({});
@@ -724,6 +784,7 @@ function App(){
   const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}api('/dataset/methods?'+query().toString()).then(setDsMethods).catch(()=>setDsMethods(null));};
   const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
   useEffect(()=>{if(view==='analysis'){loadFeatCols();loadDatasetMethods();}},[view,dsTag,preset,agg]);
+  useEffect(()=>{setSeries(null);setMcs(null);},[dsTag]);   // stale core/series belong to the old tag
   const loadSubmissions=()=>{if(!authToken){setSubmissions([]);return;}api('/submissions').then(setSubmissions).catch(()=>setSubmissions([]));};
   const requestPublish=async()=>{if(!subTag.trim())return alert('Give the molecules a tag for the shared corpus');
     const staged=dataset.filter(m=>m.visibility==='private').map(m=>m.inchikey);
@@ -796,6 +857,8 @@ function App(){
     try{setAnalytics(await api('/analytics/dataset?'+p.toString()));}catch(e){setAnalytics({note:e.message});}};
   const findMcs=()=>{if(!dsTag)return;setMcs('loading');
     api('/analytics/substructure?tag='+encodeURIComponent(dsTag)).then(setMcs).catch(e=>setMcs({note:e.message}));};
+  const compareSeries=()=>{if(!dsTag)return;setSeries('loading');
+    api('/analytics/series?tag='+encodeURIComponent(dsTag)).then(setSeries).catch(e=>setSeries({note:e.message}));};
   const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);setMlTargets(r.targets||[]);
     setMlTarget(t=>t||((r.targets||[]).find(x=>['homo_lumo_gap','logp','dipole'].includes(x))||(r.targets||[])[0]||''));}).catch(()=>{});
   const trainModel=async()=>{
@@ -1373,6 +1436,25 @@ function App(){
                 <div className="mono" style=${{fontSize:'12.5px'}}>${(analytics.clusters.embedding||'').toUpperCase()}${analytics.clusters.n_neighbors?` · n_neighbors ${analytics.clusters.n_neighbors}`:''}${analytics.clusters.explained_variance?` · variance ${analytics.clusters.explained_variance.map(v=>(v*100).toFixed(0)+'%').join(' / ')}`:''}</div>
                 <div className="mut" style=${{fontSize:'11.5px',marginTop:'6px',lineHeight:1.5}}>Clustered in the <b style=${{color:'var(--ink)'}}>${analytics.clusters.embedding_dims||2}-D</b> UMAP embedding (best of 2–10 by silhouette), shown in 2D. KMeans <b style=${{color:'var(--ink)'}}>k = ${analytics.clusters.n_clusters}</b> at the silhouette peak${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''}.</div></div>
             </div></div>`}
+      </div>
+      <div className="divide">
+        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}><div className="mut" style=${{fontWeight:600}}>Molecular series comparison — atomic difference map</div>
+          <button className="sec" disabled=${!dsTag} style=${{width:'auto',margin:0,padding:'8px 14px',opacity:dsTag?1:.5,cursor:dsTag?'pointer':'not-allowed'}} onClick=${compareSeries}>Compare series</button>
+          ${!dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>select a dataset tag above</span>`:''}</div>
+        <div className="hint" style=${{marginTop:'4px'}}>Aligns every molecule onto the shared core (the <b style=${{color:'var(--ink)'}}>same atom</b> across the series) and shows each atomic descriptor at each conserved position — pick a reference molecule to read it as a difference map. Reveals how a substituent shifts charge/steric descriptors across a ligand series.</div>
+        ${series==='loading'?html`<div style=${{marginTop:'12px'}}><div className="mut" style=${{display:'flex',alignItems:'center',gap:'8px'}}><span className="spinr"></span>aligning the series onto the common core…</div>
+            <div className="skel" style=${{marginTop:'12px',height:'220px'}}></div></div>`:
+          series&&series.note?html`<div className="empty">${series.note}</div>`:
+          series&&series.molecules?html`<div style=${{marginTop:'12px'}}>
+            ${series.sampled?html`<div className="hint">From a representative sample of ${series.sampled.n} of ${series.sampled.of} molecules.</div>`:''}
+            <div style=${{display:'flex',gap:'24px',flexWrap:'wrap',alignItems:'flex-start',marginTop:'10px'}}>
+              <div style=${{flex:'0 0 auto'}}>
+                <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'180px'}}><img loading="lazy" src=${`/substructure/svg?smarts=${encodeURIComponent(series.smarts)}`} style=${{width:'100%'}}/></div>
+                <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${series.smarts}</div>
+                <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${series.source==='mcs'?'MCS':'query'} core · ${series.n_atoms} atoms · ${series.n_matched} molecules · ${series.descriptors.length} descriptors</div>
+              </div>
+              <div style=${{flex:1,minWidth:'340px'}}><${SeriesMap} data=${series}/></div>
+            </div></div>`:''}
       </div>
     </section></div>`,
 

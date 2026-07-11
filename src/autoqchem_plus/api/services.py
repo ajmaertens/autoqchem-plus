@@ -1828,6 +1828,94 @@ class Services:
         self._mcs_cache[ckey] = out
         return out
 
+    def series_comparison(self, molecules: list, smarts: Optional[str] = None) -> dict:
+        """Per-molecule atomic descriptors aligned to the shared MCS core -- the
+        data behind the molecular-series difference map.
+
+        Where substructure_features aggregates each core position to mean/std,
+        this keeps every molecule's own value at every aligned core atom, for
+        every atomic descriptor, so the UI can render a molecules x core-positions
+        matrix and colour it as a difference map (Δ from a chosen reference)."""
+        from collections import defaultdict
+
+        from rdkit import Chem
+
+        from ..analytics.substructure import find_mcs
+
+        molecules, sampled = self._cap_selection(molecules, self._mcs_cap)
+        pairs = [(m, self._molecules[m["inchikey"]]["canonical_smiles"])
+                 for m in molecules if m["inchikey"] in self._molecules]
+        if len(pairs) < 2:
+            return {"note": "need >= 2 molecules to compare a series"}
+
+        ckey = repr(("series", tuple(sorted(m["inchikey"] for m, _ in pairs)), smarts or ""))
+        cached = self._mcs_cache.get(ckey)
+        if cached is not None:
+            return {**cached, "cached": True}
+
+        if smarts:
+            query = Chem.MolFromSmarts(smarts)
+            if query is None:
+                raise ValueError(f"invalid SMARTS: {smarts}")
+            source = "user"
+        else:
+            smarts = find_mcs([s for _, s in pairs], timeout=5)
+            if not smarts:
+                return {"note": "no common substructure found across these molecules"}
+            query = Chem.MolFromSmarts(smarts)
+            source = "mcs"
+
+        n_pos = query.GetNumAtoms()
+        elem_ct = [defaultdict(int) for _ in range(n_pos)]
+        desc_names: set = set()
+        rows = []
+        for m, smi in pairs:
+            rdmol = Chem.MolFromSmiles(smi)
+            if rdmol is None:
+                continue
+            match = rdmol.GetSubstructMatch(query)
+            if not match:
+                continue
+            by_atom: dict = defaultdict(dict)
+            for r in self._descriptors_for(m.get("calc_id")):
+                if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
+                    by_atom[r["atom_index"]][r["name"]] = r["value"]
+            pos_vals = []
+            has_any = False
+            for pos, atom_idx in enumerate(match):
+                elem_ct[pos][rdmol.GetAtomWithIdx(atom_idx).GetSymbol()] += 1
+                d = by_atom.get(atom_idx, {})
+                desc_names.update(d.keys())
+                pos_vals.append(d)
+                has_any = has_any or bool(d)
+            if has_any:
+                rows.append({"inchikey": m["inchikey"], "smiles": smi, "pos_vals": pos_vals})
+
+        positions = [{"position": p,
+                      "element": (max(elem_ct[p], key=elem_ct[p].get) if elem_ct[p] else "?")}
+                     for p in range(n_pos)]
+        descriptors = sorted(desc_names)
+        if not descriptors or len(rows) < 2:
+            return {"note": "the matched core carries no atomic descriptors to compare",
+                    "smarts": smarts, "source": source}
+        # per molecule: {descriptor: [value per core position]} -- the full cube, so
+        # the UI can switch descriptor/reference with no round-trip.
+        mol_out = []
+        for r in rows:
+            values = {d: [r["pos_vals"][p].get(d) if p < len(r["pos_vals"]) else None
+                          for p in range(n_pos)] for d in descriptors}
+            mol_out.append({"inchikey": r["inchikey"], "smiles": r["smiles"], "values": values})
+
+        out = {"smarts": smarts, "source": source, "n_atoms": n_pos,
+               "positions": positions, "descriptors": descriptors,
+               "n_molecules": len(pairs), "n_matched": len(mol_out), "molecules": mol_out}
+        if sampled:
+            out["sampled"] = sampled
+        if len(self._mcs_cache) > 64:
+            self._mcs_cache.clear()
+        self._mcs_cache[ckey] = out
+        return out
+
     def substructure_svg(self, smarts: str) -> str:
         """Render a SMARTS query as an SVG (for the common-substructure panel).
         Invalid SMARTS -> ValueError (400); a drawing failure (e.g. a missing draw
