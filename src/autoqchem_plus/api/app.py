@@ -98,7 +98,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/health", response_model=Health)
     def health():
-        return Health(version=__version__, engines=list(services.known_engines))
+        return Health(version=__version__, engines=list(services.known_engines),
+                      executor=(services.executor.name if services.executor else None))
 
     # --- auth ---
     @app.post("/auth/register", response_model=TokenOut)
