@@ -701,10 +701,10 @@ function App(){
     try{const r=await api(`/calculations/${detail.id}/geometry`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({conformer:confIx,measurements:[{kind:measKind,atoms}]})});
       setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){alert('Measure failed: '+e.message);}};
-  const analyze=async()=>{setAnalytics('loading');const p=query();if(nNbr!=='auto')p.set('n_neighbors',nNbr);
+  const analyze=async()=>{if(!dsTag)return;setAnalytics('loading');const p=query();if(nNbr!=='auto')p.set('n_neighbors',nNbr);
     try{setAnalytics(await api('/analytics/dataset?'+p.toString()));}catch(e){setAnalytics({note:e.message});}};
-  const findMcs=()=>{setMcs('loading');const p=dsTag?('?tag='+encodeURIComponent(dsTag)):'';
-    api('/analytics/substructure'+p).then(setMcs).catch(e=>setMcs({note:e.message}));};
+  const findMcs=()=>{if(!dsTag)return;setMcs('loading');
+    api('/analytics/substructure?tag='+encodeURIComponent(dsTag)).then(setMcs).catch(e=>setMcs({note:e.message}));};
   const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);setMlTargets(r.targets||[]);
     setMlTarget(t=>t||((r.targets||[]).find(x=>['homo_lumo_gap','logp','dipole'].includes(x))||(r.targets||[])[0]||''));}).catch(()=>{});
   const trainModel=async()=>{
@@ -1145,11 +1145,11 @@ function App(){
       <section className="card">
         <div className="card-h"><h2>Selection</h2></div>
         <div className="row" style=${{alignItems:'flex-end'}}>
-          <div><label>Tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="">all molecules</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
+          <div><label>Dataset tag</label><select value=${dsTag} onChange=${e=>setDsTag(e.target.value)}><option value="" disabled>Select a dataset tag…</option>${tagList.map(t=>html`<option key=${t}>${t}</option>`)}</select></div>
           <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
         </div>
-        <div className="hint">Runs on ${dsTag?`tag “${dsTag}”`:'the whole corpus'} · descriptor pool = ${preset} preset, ${agg} aggregation. Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
+        <div className="hint">${dsTag?html`Runs on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`:html`<b style=${{color:'var(--gold)'}}>Pick a dataset tag to begin.</b> Analysis runs on one dataset — not the whole corpus — so descriptors are comparable across a shared level of theory.`} Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
         ${datasetMethodsCard}
       </section>
       <section className="card">
@@ -1168,8 +1168,8 @@ function App(){
       <section className="card">
       <div className="divide" style=${{borderTop:0,marginTop:0,paddingTop:0}}>
         <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
-          ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
+          <button className="sec" disabled=${!dsTag} style=${{width:'auto',margin:0,padding:'8px 14px',opacity:dsTag?1:.5,cursor:dsTag?'pointer':'not-allowed'}} onClick=${findMcs}>Find common substructure</button>
+          ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>select a dataset tag above</span>`}</div>
         <div className="hint" style=${{marginTop:'4px'}}>Core atoms are aligned across molecules; their atomic features (e.g. <span className="mono">core2_O_npa_charge</span>) fold into the descriptor pool used by the analysis and prediction below.</div>
         ${mcs==='loading'?html`<div style=${{marginTop:'12px'}}><div className="mut" style=${{display:'flex',alignItems:'center',gap:'8px'}}><span className="spinr"></span>finding maximum common substructure…</div>
             <div style=${{display:'flex',gap:'26px',marginTop:'12px',alignItems:'flex-start'}}><div className="skel" style=${{width:'220px',height:'150px'}}></div><div className="skel" style=${{flex:1,minWidth:'320px',height:'150px'}}></div></div></div>`:
@@ -1194,7 +1194,8 @@ function App(){
       </div>
       <div className="divide">
         <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
-          <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${analyze}>Analyze dataset</button>
+          <button className="sec" disabled=${!dsTag} style=${{width:'auto',margin:0,padding:'8px 14px',opacity:dsTag?1:.5,cursor:dsTag?'pointer':'not-allowed'}} onClick=${analyze}>Analyze dataset</button>
+          ${!dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>select a dataset tag above</span>`:''}
           <label style=${{margin:0,display:'flex',gap:'7px',alignItems:'center',fontSize:'12.5px'}}>UMAP neighbors
             <select style=${{width:'auto',padding:'6px 26px 6px 10px'}} value=${nNbr} onChange=${e=>{setNNbr(e.target.value);}}>
               <option value="auto">auto (min 15, n−1)</option><option>2</option><option>5</option><option>8</option><option>10</option><option>15</option><option>30</option></select></label></div>
@@ -1209,8 +1210,9 @@ function App(){
               via silhouette${analytics.clusters.silhouette!=null?` (${analytics.clusters.silhouette})`:''} · ${(analytics.clusters.embedding||'').toUpperCase()}</div>
 
             <div style=${{display:'flex',gap:'28px',flexWrap:'wrap',marginTop:'14px',alignItems:'flex-start'}}>
-              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Feature correlation</div>
-                <${Heatmap} names=${analytics.feature_names} matrix=${analytics.correlation}/></div>
+              <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Feature correlation${(()=>{const h=analytics.heatmap;return h&&h.capped?html` <span className="mut" style=${{fontWeight:400,fontSize:'11.5px'}}>· top ${h.shown} of ${h.total} most-correlated</span>`:'';})()}</div>
+                ${(()=>{const h=analytics.heatmap||{names:analytics.feature_names,matrix:analytics.correlation};
+                  return html`<${Heatmap} names=${h.names} matrix=${h.matrix}/>`;})()}</div>
               <div style=${{flex:'1 1 440px',minWidth:'340px'}}>
                 <div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Chemical-space map (UMAP)</div>
                 <${Scatter} coords=${analytics.clusters.coords} labels=${analytics.clusters.labels}

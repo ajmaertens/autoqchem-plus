@@ -7,6 +7,7 @@ from autoqchem_plus.analytics import (
     cluster_molecules,
     correlation_matrix,
     feature_importance,
+    heatmap_subset,
     near_constant_features,
     prune_correlated,
 )
@@ -97,6 +98,25 @@ def test_analyze_matrix_full():
     assert "f1" in res["pruned"]["dropped"]
     assert len(res["clusters"]["labels"]) == 40
     assert len(res["correlation"]) == 4
+    # 4 features <= cap -> heatmap is the full matrix, uncapped
+    assert res["heatmap"]["capped"] is False
+    assert res["heatmap"]["shown"] == 4 and res["heatmap"]["total"] == 4
+
+
+def test_heatmap_subset_caps_and_keeps_most_correlated():
+    rng = np.random.default_rng(1)
+    a = rng.normal(size=60)
+    # 5 mutually-correlated features + 15 independent noise features
+    cols = [a + 0.001 * rng.normal(size=60) for _ in range(5)]
+    cols += [rng.normal(size=60) for _ in range(15)]
+    X = np.column_stack(cols)
+    names = [f"c{i}" for i in range(5)] + [f"n{i}" for i in range(15)]
+    corr = correlation_matrix(X)
+    hs = heatmap_subset(corr, names, cap=5)
+    assert hs["capped"] is True and hs["shown"] == 5 and hs["total"] == 20
+    assert len(hs["matrix"]) == 5 and len(hs["matrix"][0]) == 5
+    # the 5 correlated features are the most-connected -> they fill the cap
+    assert set(hs["names"]) == {f"c{i}" for i in range(5)}
 
 
 def test_feature_diagnostics_categorizes_drops():

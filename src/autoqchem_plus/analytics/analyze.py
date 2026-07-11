@@ -259,10 +259,32 @@ def feature_diagnostics(X: np.ndarray, names: Sequence[str], corr_threshold: flo
     return {"kept": kept, "dropped": dropped, "X_clean": X_clean}
 
 
+def heatmap_subset(corr: np.ndarray, names: Sequence[str], cap: int = 40) -> dict:
+    """A display-sized slice of the correlation matrix for the heatmap.
+
+    A full p x p matrix is unreadable (and heavy to render) once p is in the
+    hundreds, so keep the ``cap`` most *structured* features -- those carrying
+    the strongest relationships (largest total absolute off-diagonal
+    correlation) -- and return that square sub-matrix. The full ``correlation``
+    stays in the payload for anyone who wants it."""
+    corr = np.asarray(corr, dtype=float)
+    names = list(names)
+    p = len(names)
+    if not cap or p <= cap:
+        return {"names": names, "matrix": corr.tolist(),
+                "capped": False, "shown": p, "total": p}
+    absc = np.abs(corr).copy()
+    np.fill_diagonal(absc, 0.0)
+    order = np.argsort(absc.sum(axis=1))[::-1][:cap]     # most-connected features
+    sub = corr[np.ix_(order, order)]
+    return {"names": [names[i] for i in order], "matrix": sub.tolist(),
+            "capped": True, "shown": int(len(order)), "total": p}
+
+
 def analyze_matrix(X: np.ndarray, names: Sequence[str], *,
                    corr_threshold: float = 0.95, var_threshold: float = 1e-4,
                    n_clusters: Optional[int] = None, n_neighbors: Optional[int] = None,
-                   y: Optional[Sequence[float]] = None) -> dict:
+                   y: Optional[Sequence[float]] = None, heatmap_cap: int = 40) -> dict:
     """Full analysis of a molecules x features matrix (accepts raw X with NaN/inf)."""
     X = np.asarray(X, dtype=float)
     names = list(names)
@@ -275,6 +297,7 @@ def analyze_matrix(X: np.ndarray, names: Sequence[str], *,
         "n_features": int(X.shape[1]),
         "feature_names": names,
         "correlation": corr.tolist(),
+        "heatmap": heatmap_subset(corr, names, heatmap_cap),
         "near_constant": [d["name"] for d in diag["dropped"] if d["reason"] == "zero_variance"],
         "pruned": {"kept": diag["kept"], "dropped": [d["name"] for d in diag["dropped"]]},
         "dropped_reasons": diag["dropped"],

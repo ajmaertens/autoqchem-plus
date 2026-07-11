@@ -107,6 +107,9 @@ class Services:
         # deterministic sample is used above it, and results are cached by
         # (selection, params) so a standing dataset is computed once (scaling.md P3)
         self._analytics_cap = int(os.environ.get("AQP_ANALYTICS_CAP", "3000"))
+        # the correlation heatmap shows at most this many features (the most
+        # strongly correlated) -- a full p x p grid is unreadable past a few dozen
+        self._heatmap_cap = int(os.environ.get("AQP_HEATMAP_CAP", "40"))
         self._analytics_cache: Dict[str, dict] = {}
         # MCS/common-substructure runs one on-demand descriptor fetch per molecule
         # (a DB round-trip each in the lazy corpus), so bound it to a small
@@ -1611,7 +1614,8 @@ class Services:
         # pass the RAW matrix (with any NaN/inf) so analyze_matrix can report why
         # each feature is dropped; it imputes internally for correlation/clustering.
         X = np.array([[r.get(c) for c in columns] for r in data_rows], dtype=float)
-        result = analyze_matrix(X, columns, corr_threshold=corr_threshold, n_neighbors=n_neighbors)
+        result = analyze_matrix(X, columns, corr_threshold=corr_threshold,
+                                n_neighbors=n_neighbors, heatmap_cap=self._heatmap_cap)
         result["molecules"] = mol_ids
         # what feature set this is: the distinct levels of theory in the selection
         lots = {(self._jobs.get(m.get("calc_id")).spec.metadata.get("level_of_theory")

@@ -435,6 +435,15 @@ def test_analytics_endpoint_note_when_insufficient_data():
     assert a["n_molecules"] == 0 and "note" in a   # no descriptors yet
 
 
+def test_analytics_requires_a_dataset_tag():
+    # analysis is dataset-scoped: whole-corpus runs are refused (mixed theories)
+    client = TestClient(create_app(Services()))
+    assert client.get("/analytics/dataset").status_code == 400
+    assert client.get("/analytics/dataset?tag=").status_code == 400
+    assert client.get("/analytics/substructure").status_code == 400
+    assert client.get("/analytics/substructure?tag=%20").status_code == 400
+
+
 def test_services_with_sqlstore_persists_molecules(tmp_path):
     pytest.importorskip("sqlalchemy")
     from autoqchem_plus.persistence import SqlStore
