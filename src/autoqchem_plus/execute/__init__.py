@@ -22,6 +22,7 @@ from .base import (
 )
 from .local import LocalExecutor, default_classifier
 from .remote import SGEExecutor, SlurmRemoteExecutor, SSHRemote
+from .failure_explain import explain_failure, failure_glossary
 from .restart import DEFAULT_MAX_ATTEMPTS, RestartAction, decide_restart
 from .slurm import SlurmExecutor, build_sbatch_script, map_slurm_state
 from .store import InMemoryJobStore, JobRecord, JobStore
@@ -33,5 +34,6 @@ __all__ = [
     "SGEExecutor", "SlurmRemoteExecutor", "SSHRemote",
     "SlurmExecutor", "build_sbatch_script", "map_slurm_state",
     "decide_restart", "RestartAction", "DEFAULT_MAX_ATTEMPTS",
+    "explain_failure", "failure_glossary",
     "JobStore", "JobRecord", "InMemoryJobStore",
 ]

@@ -316,6 +316,25 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def list_calculations():
         return services.list_calculations()
 
+    @app.get("/failures/glossary")
+    def failures_glossary():
+        """Plain-language explanation for every failure kind (title, likely cause,
+        recommended action). Fetched once by the UI to translate a failed job."""
+        from ..execute import failure_glossary
+        return failure_glossary()
+
+    @app.post("/calculations/{calc_id}/retry", dependencies=[Depends(require_api_key)])
+    def retry_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
+        if user and services.default_compute_profile(user) is None and services.executor is None:
+            raise HTTPException(status_code=409,
+                detail="attach a compute cluster in Compute settings to run jobs")
+        try:
+            return services.retry_calculation(calc_id, user=user)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     # --- campaigns: batch featurization of many molecules (CSV upload) ---
     @app.post("/campaigns", status_code=202, dependencies=[Depends(require_api_key)])
     def create_campaign(body: CampaignIn, user: Optional[str] = Depends(current_user)):
@@ -570,6 +589,27 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
         return Response(content=csv_text, media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
+
+    @app.get("/calculations/{calc_id}/manifest.json", include_in_schema=False)
+    def get_calc_manifest(calc_id: str):
+        try:
+            manifest = services.calculation_manifest(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        import json
+        return Response(content=json.dumps(manifest, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{calc_id}_manifest.json"'})
+
+    @app.get("/calculations/{calc_id}/conformers.sdf", include_in_schema=False)
+    def get_calc_sdf(calc_id: str):
+        try:
+            sdf = services.conformers_sdf(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        if not sdf:
+            raise HTTPException(status_code=404, detail="no conformer geometries for this calculation")
+        return Response(content=sdf, media_type="chemical/x-mdl-sdfile",
+                        headers={"Content-Disposition": f'attachment; filename="{calc_id}_conformers.sdf"'})
 
     # --- property prediction: train + inference ---
     @app.get("/model/targets")
