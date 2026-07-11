@@ -63,6 +63,10 @@
   @keyframes growbar{from{transform:scaleX(0)}}
   @keyframes jflash{from{background:var(--acc-soft)}}
   @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes fadeIn{from{opacity:0}}
+  @keyframes drawIn{to{stroke-dashoffset:0}}
+  @keyframes shimmer{100%{background-position:200% 0}}
+  @keyframes floatY{50%{transform:translateY(-4px)}}
   .route-in{animation:routeIn .28s ease}
   .route-in>.card,.route-in>.hero,.route-in>.stats>.card{animation:fadeUp .34s cubic-bezier(.2,.7,.2,1) backwards}
   .route-in>.stats>.card:nth-child(2){animation-delay:.05s}
@@ -70,7 +74,23 @@
   .route-in>.card+.card{animation-delay:.06s}
   .spinr{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;
     display:inline-block;animation:spin .7s linear infinite;vertical-align:-2px}
-  @media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
+  /* ---- chart-entrance primitives (staggered via inline animation-delay) ---- */
+  .g-bar{transform-box:fill-box;transform-origin:bottom;animation:growY .5s cubic-bezier(.2,.7,.2,1) backwards}
+  .g-hbar{transform-box:fill-box;transform-origin:left;animation:growbar .55s cubic-bezier(.2,.7,.2,1) backwards}
+  .g-pt{transform-box:fill-box;transform-origin:center;animation:popin .42s cubic-bezier(.3,1.4,.5,1) backwards}
+  .g-cell{animation:fadeIn .5s ease backwards}
+  .g-line{animation:drawIn .8s ease forwards}
+  .g-fade{animation:fadeIn .6s ease backwards}
+  /* ---- loading shimmer skeleton ---- */
+  .skel{background:linear-gradient(100deg,var(--surface2) 30%,var(--line) 50%,var(--surface2) 70%);
+    background-size:200% 100%;animation:shimmer 1.3s ease-in-out infinite;border-radius:8px}
+  /* ---- micro-interactions ---- */
+  button:active:not(:disabled),.aqp-btn:active:not(:disabled),.sec:active:not(:disabled){transform:translateY(1px)}
+  .molcard .thumb img,.mol-hero img{animation:fadeIn .45s ease}
+  .hero .glyph{animation:floatY 5s ease-in-out infinite}
+  .dot-live{animation:pulse 1.4s ease-in-out infinite}
+  @media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}
+    .g-line{stroke-dashoffset:0 !important}}   /* keep draw-in lines visible when motion is off */
 
   /* ---- app shell ---- */
   .app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
@@ -396,7 +416,7 @@ function Heatmap({names,matrix}){
     ${names.map((nm,i)=>html`<text key=${'r'+i} x=${M-7} y=${M+i*cell+cell/2+3.5} textAnchor="end" fontSize="10.5" fill="var(--mut)">${short(nm)}</text>`)}
     ${names.map((nm,i)=>html`<text key=${'c'+i} x=${M+i*cell+cell/2} y=${M-7} fontSize="10.5" fill="var(--mut)"
        transform=${`rotate(-55 ${M+i*cell+cell/2} ${M-7})`} textAnchor="start">${short(nm)}</text>`)}
-    ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} x=${M+j*cell} y=${M+i*cell} width=${cell-1} height=${cell-1} rx="1"
+    ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} className="g-cell" style=${{animationDelay:Math.min((i+j)*0.02,0.5)+'s'}} x=${M+j*cell} y=${M+i*cell} width=${cell-1} height=${cell-1} rx="1"
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
   </svg></div><div style=${{display:'flex',alignItems:'center',gap:'8px',marginTop:'6px',fontSize:'11.5px',flexWrap:'wrap'}} className="mut">
     <b style=${{color:'rgb(94,79,162)'}}>−1 negative</b>
@@ -423,7 +443,7 @@ function Scatter({coords,labels,mols,embedding,medoids}){
     <svg width=${W} height=${H} viewBox=${`0 0 ${W} ${H}`} style=${{marginTop:'8px',background:'var(--surface2)',borderRadius:'10px',maxWidth:'100%',height:'auto'}}>
     ${coords.map((c,i)=>medSet.has(i)?html`<circle key=${'r'+i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r="13"
        fill="none" stroke=${col(i)} strokeWidth="2.2"/>`:'')}
-    ${coords.map((c,i)=>html`<circle key=${i} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r=${medSet.has(i)?8:6.5} style=${{cursor:'pointer'}}
+    ${coords.map((c,i)=>html`<circle key=${i} className="g-pt" style=${{cursor:'pointer',animationDelay:Math.min(i*0.004,0.6)+'s'}} cx=${sx(c[0]).toFixed(1)} cy=${sy(c[1]).toFixed(1)} r=${medSet.has(i)?8:6.5}
        fill=${col(i)} opacity="0.92"
        onMouseMove=${e=>show(e,i)} onMouseLeave=${hide}/>`)}
   </svg>
@@ -441,7 +461,7 @@ function Dendrogram({data}){
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     ${data.icoord.map((xc,i)=>{const yc=data.dcoord[i];
       const pts=xc.map((x,j)=>`${sx(x).toFixed(1)},${sy(yc[j]).toFixed(1)}`).join(' ');
-      return html`<polyline key=${i} points=${pts} fill="none" stroke="#8C8DB7" strokeWidth="1.4" opacity="0.85"/>`;})}
+      return html`<polyline key=${i} className="g-fade" style=${{animationDelay:Math.min(i*0.03,0.6)+'s'}} points=${pts} fill="none" stroke="#8C8DB7" strokeWidth="1.4" opacity="0.85"/>`;})}
   </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>Ward dendrogram${data.truncated?' (truncated)':''} — hierarchical structure of the set</div>`;
 }
 // ---------- parity plot (predicted vs measured) ----------
@@ -458,8 +478,8 @@ function Parity({test,cv,target}){
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     <line x1=${sx(lo).toFixed(1)} y1=${sy(lo).toFixed(1)} x2=${sx(hi).toFixed(1)} y2=${sy(hi).toFixed(1)} stroke="var(--mut)" strokeDasharray="5 4" opacity="0.5"/>
     <line x1=${m} y1=${H-m} x2=${W-8} y2=${H-m} stroke="var(--line)"/><line x1=${m} y1=8 x2=${m} y2=${H-m} stroke="var(--line)"/>
-    ${pts.map((p,i)=>html`<circle key=${i} cx=${sx(p.y_true).toFixed(1)} cy=${sy(p.y_pred).toFixed(1)} r=${p.set==='test'?5:4}
-       fill=${p.set==='test'?'#5983BC':'#8C8DB7'} opacity=${p.set==='test'?0.95:0.5} style=${{cursor:'pointer'}}
+    ${pts.map((p,i)=>html`<circle key=${i} className="g-pt" cx=${sx(p.y_true).toFixed(1)} cy=${sy(p.y_pred).toFixed(1)} r=${p.set==='test'?5:4}
+       fill=${p.set==='test'?'#5983BC':'#8C8DB7'} opacity=${p.set==='test'?0.95:0.5} style=${{cursor:'pointer',animationDelay:Math.min(i*0.01,0.5)+'s'}}
        onMouseMove=${e=>show(e,p)} onMouseLeave=${hide}/>`)}
     <text x=${W/2} y=${H-10} textAnchor="middle" fontSize="11.5" fill="var(--mut)">measured ${target}</text>
     <text x=15 y=${H/2} textAnchor="middle" fontSize="11.5" fill="var(--mut)" transform=${`rotate(-90 15 ${H/2})`}>predicted ${target}</text>
@@ -470,7 +490,7 @@ function Importance({items}){
   const top=items.slice(0,12), bh=20, gp=7, lblW=150, W=380, H=top.length*(bh+gp)+4;
   return html`<svg width=${W} height=${H}>${top.map((it,i)=>{const y=i*(bh+gp)+2, w=Math.max(2,it.score*(W-lblW-34));
     return html`<g key=${i}><text x=${lblW-8} y=${y+bh/2+4} textAnchor="end" fontSize="10.5" fill="var(--mut)">${it.name.length>19?it.name.slice(0,18)+'…':it.name}</text>
-      <rect x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#5983BC" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
+      <rect className="g-hbar" style=${{animationDelay:(i*0.05)+'s'}} x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#5983BC" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
       <text x=${(lblW+w+6).toFixed(1)} y=${y+bh/2+4} fontSize="10" fill="var(--mut)">${it.score.toFixed(2)}</text></g>`;})}
   </svg>`;
 }
@@ -482,11 +502,13 @@ function Silhouette({curve,chosen}){
   const kmin=Math.min(...ks),kmax=Math.max(...ks),smin=Math.min(0,...ss),smax=Math.max(...ss);
   const sx=k=>p+(kmax>kmin?(k-kmin)/(kmax-kmin):.5)*(W-p-12);
   const sy=s=>H-p-(smax>smin?(s-smin)/(smax-smin):.5)*(H-p-12);
-  const line=curve.map(c=>`${sx(c.k).toFixed(1)},${sy(c.score).toFixed(1)}`).join(' ');
+  const pxy=curve.map(c=>[sx(c.k),sy(c.score)]);
+  const line=pxy.map(q=>`${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
+  let llen=0; for(let i=1;i<pxy.length;i++)llen+=Math.hypot(pxy[i][0]-pxy[i-1][0],pxy[i][1]-pxy[i-1][1]);
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     <line x1=${p} y1=${H-p} x2=${W-8} y2=${H-p} stroke="var(--line)"/><line x1=${p} y1=8 x2=${p} y2=${H-p} stroke="var(--line)"/>
-    <polyline points=${line} fill="none" stroke="#5983BC" strokeWidth="2"/>
-    ${curve.map((c,i)=>html`<g key=${i}><circle cx=${sx(c.k).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.k===chosen?5.5:3.5}
+    <polyline className="g-line" style=${{strokeDasharray:llen,strokeDashoffset:llen}} points=${line} fill="none" stroke="#5983BC" strokeWidth="2"/>
+    ${curve.map((c,i)=>html`<g key=${i} className="g-pt" style=${{animationDelay:(0.3+i*0.05)+'s'}}><circle cx=${sx(c.k).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.k===chosen?5.5:3.5}
        fill=${c.k===chosen?'#0E7C7B':'#5983BC'}/><text x=${sx(c.k).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.k}</text></g>`)}
     <text x=${(p+(W-8))/2} y=${H-6} textAnchor="middle" fontSize="10" fill="var(--mut)">k clusters</text>
     <text x=12 y=${(H-p)/2+4} textAnchor="middle" fontSize="10" fill="var(--mut)" transform=${`rotate(-90 12 ${(H-p)/2+4})`}>silhouette</text>
@@ -498,11 +520,13 @@ function DimSweep({sweep,chosen}){
   const dmin=Math.min(...ds),dmax=Math.max(...ds),smin=Math.min(0,...ss),smax=Math.max(...ss);
   const sx=d=>p+(dmax>dmin?(d-dmin)/(dmax-dmin):.5)*(W-p-12);
   const sy=s=>H-p-(smax>smin?(s-smin)/(smax-smin):.5)*(H-p-12);
-  const line=sweep.map(c=>`${sx(c.dim).toFixed(1)},${sy(c.score).toFixed(1)}`).join(' ');
+  const pxy=sweep.map(c=>[sx(c.dim),sy(c.score)]);
+  const line=pxy.map(q=>`${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
+  let llen=0; for(let i=1;i<pxy.length;i++)llen+=Math.hypot(pxy[i][0]-pxy[i-1][0],pxy[i][1]-pxy[i-1][1]);
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     <line x1=${p} y1=${H-p} x2=${W-8} y2=${H-p} stroke="var(--line)"/><line x1=${p} y1=8 x2=${p} y2=${H-p} stroke="var(--line)"/>
-    <polyline points=${line} fill="none" stroke="#8C8DB7" strokeWidth="2"/>
-    ${sweep.map((c,i)=>html`<g key=${i}><circle cx=${sx(c.dim).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.dim===chosen?5.5:3.5}
+    <polyline className="g-line" style=${{strokeDasharray:llen,strokeDashoffset:llen}} points=${line} fill="none" stroke="#8C8DB7" strokeWidth="2"/>
+    ${sweep.map((c,i)=>html`<g key=${i} className="g-pt" style=${{animationDelay:(0.3+i*0.05)+'s'}}><circle cx=${sx(c.dim).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.dim===chosen?5.5:3.5}
        fill=${c.dim===chosen?'#0E7C7B':'#8C8DB7'}/><text x=${sx(c.dim).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.dim}</text></g>`)}
     <text x=${(p+(W-8))/2} y=${H-6} textAnchor="middle" fontSize="10" fill="var(--mut)">UMAP dimensions</text>
     <text x=12 y=${(H-p)/2+4} textAnchor="middle" fontSize="10" fill="var(--mut)" transform=${`rotate(-90 12 ${(H-p)/2+4})`}>silhouette</text>
@@ -513,7 +537,25 @@ function DimSweep({sweep,chosen}){
 function Spark({series,color}){
   const W=88,H=40,n=series.length,max=Math.max(...series,1),bw=(W/n);
   return html`<svg width=${W} height=${H}>${series.map((v,i)=>{const h=Math.max(3,(v/max)*H);
-    return html`<rect key=${i} x=${(i*bw+1).toFixed(1)} y=${(H-h).toFixed(1)} width=${(bw-2).toFixed(1)} height=${h.toFixed(1)} rx="1.5" fill=${color} opacity=${0.35+0.65*(v/max)}/>`;})}</svg>`;
+    return html`<rect key=${i} className="g-bar" style=${{animationDelay:(i*0.03)+'s'}} x=${(i*bw+1).toFixed(1)} y=${(H-h).toFixed(1)} width=${(bw-2).toFixed(1)} height=${h.toFixed(1)} rx="1.5" fill=${color} opacity=${0.35+0.65*(v/max)}/>`;})}</svg>`;
+}
+
+// ---------- count-up (animates a stat number on mount / change) ----------
+function CountUp({value,dur=900}){
+  const [n,setN]=useState(value||0);
+  const cur=useRef(value||0);
+  useEffect(()=>{
+    const to=value||0, from=cur.current;
+    if(from===to)return;
+    if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion:reduce)').matches){cur.current=to;setN(to);return;}
+    const t0=performance.now(); let raf;
+    const tick=t=>{const k=Math.min(1,(t-t0)/dur), e=1-Math.pow(1-k,3);   // easeOutCubic
+      const v=Math.round(from+(to-from)*e); cur.current=v; setN(v);
+      if(k<1)raf=requestAnimationFrame(tick);};
+    raf=requestAnimationFrame(tick);
+    return ()=>cancelAnimationFrame(raf);
+  },[value]);
+  return html`${(n||0).toLocaleString()}`;
 }
 
 // ---------- descriptor tables ----------
@@ -987,15 +1029,15 @@ function App(){
       <div className="stats">
         <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span>
           <span className="s-ico" style=${{background:'var(--acc-soft)'}}>${statIco.mol}</span></div>
-          <div className="s-val">${molTotal.toLocaleString()}</div><div className="s-foot">in the dataset</div>
+          <div className="s-val"><${CountUp} value=${molTotal}/></div><div className="s-foot">in the dataset</div>
           <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#5983BC"/></div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
           <span className="s-ico" style=${{background:'var(--gray-soft)'}}>${statIco.calc}</span></div>
-          <div className="s-val">${calcs.length.toLocaleString()}</div><div className="s-foot">submitted this session</div>
+          <div className="s-val"><${CountUp} value=${calcs.length}/></div><div className="s-foot">submitted this session</div>
           <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#A8A8A8"/></div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Completed</span>
           <span className="s-ico" style=${{background:'var(--purple-soft)'}}>${statIco.done}</span></div>
-          <div className="s-val">${nDone.toLocaleString()}</div><div className="s-foot">finished with descriptors</div>
+          <div className="s-val"><${CountUp} value=${nDone}/></div><div className="s-foot">finished with descriptors</div>
           <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#8C8DB7"/></div></div>
       </div>
       ${calcs.length?html`<section className="card">
@@ -1129,7 +1171,8 @@ function App(){
           <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${findMcs}>Find common substructure</button>
           ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>on all molecules — pick a tag for a tighter core</span>`}</div>
         <div className="hint" style=${{marginTop:'4px'}}>Core atoms are aligned across molecules; their atomic features (e.g. <span className="mono">core2_O_npa_charge</span>) fold into the descriptor pool used by the analysis and prediction below.</div>
-        ${mcs==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>finding maximum common substructure…</div>`:
+        ${mcs==='loading'?html`<div style=${{marginTop:'12px'}}><div className="mut" style=${{display:'flex',alignItems:'center',gap:'8px'}}><span className="spinr"></span>finding maximum common substructure…</div>
+            <div style=${{display:'flex',gap:'26px',marginTop:'12px',alignItems:'flex-start'}}><div className="skel" style=${{width:'220px',height:'150px'}}></div><div className="skel" style=${{flex:1,minWidth:'320px',height:'150px'}}></div></div></div>`:
           mcs&&mcs.note?html`<div className="empty">${mcs.note}</div>`:
           mcs&&html`<div>
             ${mcs.sampled?html`<div className="hint">From a representative sample of ${mcs.sampled.n} of ${mcs.sampled.of} molecules.</div>`:''}
@@ -1155,7 +1198,8 @@ function App(){
           <label style=${{margin:0,display:'flex',gap:'7px',alignItems:'center',fontSize:'12.5px'}}>UMAP neighbors
             <select style=${{width:'auto',padding:'6px 26px 6px 10px'}} value=${nNbr} onChange=${e=>{setNNbr(e.target.value);}}>
               <option value="auto">auto (min 15, n−1)</option><option>2</option><option>5</option><option>8</option><option>10</option><option>15</option><option>30</option></select></label></div>
-        ${analytics==='loading'?html`<div className="mut" style=${{marginTop:'12px'}}>analyzing…</div>`:
+        ${analytics==='loading'?html`<div style=${{marginTop:'12px'}}><div className="mut" style=${{display:'flex',alignItems:'center',gap:'8px'}}><span className="spinr"></span>analyzing… clustering the chemical space (first run may take a moment)</div>
+            <div style=${{display:'flex',gap:'20px',marginTop:'12px',flexWrap:'wrap'}}><div className="skel" style=${{width:'560px',maxWidth:'100%',height:'420px'}}></div><div className="skel" style=${{width:'300px',height:'190px'}}></div></div></div>`:
           analytics&&analytics.note?html`<div className="empty">${analytics.note}</div>`:
           analytics&&html`<div style=${{marginTop:'12px'}}>
             ${analytics.sampled?html`<div className="hint">Analyzing a representative sample of ${analytics.sampled.n} of ${analytics.sampled.of} molecules (set AQP_ANALYTICS_CAP to change).</div>`:''}
