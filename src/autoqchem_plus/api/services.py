@@ -1260,6 +1260,172 @@ class Services:
             writer.writerow(r)
         return buf.getvalue()
 
+    def retry_calculation(self, calc_id: str, user: Optional[str] = None) -> dict:
+        """Re-queue one failed/incomplete calculation: reset to CREATED, clear the
+        failure, bump the attempt count, and run it again on the caller's cluster.
+        Returns the refreshed status row. Raises ValueError if not retryable."""
+        from datetime import datetime
+
+        from ..execute import JobStatus
+        rec = self._jobs.get(calc_id)
+        if rec is None:
+            raise KeyError(calc_id)
+        if rec.status not in (JobStatus.FAILED, JobStatus.INSPECT, JobStatus.INCOMPLETE):
+            raise ValueError(f"calculation {calc_id} is {rec.status.value}, not a failed job")
+        m = rec.spec.metadata
+        inchikey, engine = m.get("inchikey"), m.get("engine")
+        rec.status = JobStatus.CREATED
+        rec.failure_kind = None
+        rec.n_submissions = (rec.n_submissions or 0) + 1
+        m["created_at"] = datetime.utcnow().isoformat()
+        self._energy[calc_id] = None
+        ex = self.executor_for(user)
+        if ex and engine in self._engines:
+            import threading
+            threading.Thread(target=self._run_calc, args=(calc_id, inchikey, engine, ex),
+                             daemon=True).start()
+        else:
+            rec.status = JobStatus.SUBMITTED
+        return {"retried": calc_id, "status": rec.status.value,
+                "n_submissions": rec.n_submissions}
+
+    # --- provenance: a self-contained, citable record per calculation ----------
+    def calculation_manifest(self, calc_id: str) -> dict:
+        """Everything needed to reproduce and cite one calculation: software
+        version, standardized structure, method, conformer settings, run state,
+        and a ready-to-paste methods paragraph."""
+        from .. import __version__
+        rec = self._jobs.get(calc_id)
+        if rec is None:
+            raise KeyError(calc_id)
+        m = rec.spec.metadata
+        inchikey = m.get("inchikey", "")
+        try:
+            mol = self.get_molecule(inchikey)
+        except MoleculeNotFound:
+            mol = {}
+        opts = m.get("options") or {}
+        confs = self._conformers_for(calc_id)
+        manifest = {
+            "software": {"name": "Auto-QChem+", "version": __version__},
+            "calculation": {
+                "id": calc_id, "external_id": m.get("external_id"),
+                "status": rec.status.value,
+                "failure_kind": rec.failure_kind.value if rec.failure_kind else None,
+                "n_submissions": rec.n_submissions,
+                "executor": rec.executor, "remote_job_id": rec.remote_job_id,
+                "energy_h": self._energy.get(calc_id),
+            },
+            "molecule": {
+                "inchikey": inchikey, "inchi": mol.get("inchi"),
+                "canonical_smiles": mol.get("canonical_smiles"),
+                "formula": mol.get("formula"),
+                "charge": mol.get("charge"), "multiplicity": mol.get("multiplicity"),
+            },
+            "method": {
+                "engine": m.get("engine"), "workflow": m.get("workflow"),
+                "level_of_theory": m.get("level_of_theory"),
+                "conformer_source": m.get("conformer_source"),
+                "n_conformers_requested": opts.get("n_conformers"),
+                "n_conformers_generated": len(confs),
+                "mlip_model": m.get("mlip_model") or opts.get("mlip_model"),
+                "options": opts,
+            },
+        }
+        manifest["methods_paragraph"] = self._methods_paragraph(manifest)
+        return manifest
+
+    def methods_paragraph(self, calc_id: str) -> str:
+        return self.calculation_manifest(calc_id)["methods_paragraph"]
+
+    @staticmethod
+    def _methods_paragraph(manifest: dict) -> str:
+        """A ready-to-paste methods sentence built honestly from the manifest."""
+        mol, meth, sw = manifest["molecule"], manifest["method"], manifest["software"]
+        name = mol.get("formula") or mol.get("canonical_smiles") or "the molecule"
+        smi = mol.get("canonical_smiles") or ""
+        eng = (meth.get("engine") or "").lower()
+        lot = meth.get("level_of_theory")
+        conf_label = {"crest": "CREST (GFN2-xTB)", "rdkit": "RDKit ETKDG",
+                      "openbabel": "OpenBabel"}.get(
+            (meth.get("conformer_source") or "").lower(),
+            meth.get("conformer_source") or "RDKit ETKDG")
+        n_gen = meth.get("n_conformers_generated") or 0
+        n_req = meth.get("n_conformers_requested")
+        parts = [f"Molecular descriptors for {name}"
+                 + (f" ({smi})" if smi else "")
+                 + f" were generated with {sw['name']} v{sw['version']}."]
+        if n_gen > 1:
+            parts.append(f"Conformers were generated with {conf_label} ({n_gen} used"
+                         + (f" of {n_req} requested" if n_req else "") + ").")
+        else:
+            parts.append(f"A single conformer was generated with {conf_label}.")
+        if eng in ("gaussian", "orca") and lot:
+            prog = "ORCA" if eng == "orca" else "Gaussian"
+            parts.append(f"Geometries were optimized and properties computed at the "
+                         f"{lot} level of theory using {prog}.")
+        elif eng == "xtb" and lot:
+            parts.append(f"Geometries were optimized with the {lot} semi-empirical "
+                         f"tight-binding method (xTB).")
+        elif eng == "mlip":
+            model = meth.get("mlip_model") or "a machine-learned interatomic potential"
+            parts.append(f"Geometries were optimized using the {model} machine-learned "
+                         f"interatomic potential (MLIP).")
+        elif lot:
+            parts.append(f"Calculations were performed at {lot}"
+                         + (f" using {eng}" if eng else "") + ".")
+        if n_gen > 1:
+            parts.append("Descriptors were Boltzmann-averaged over the conformer ensemble.")
+        return " ".join(parts)
+
+    def conformers_sdf(self, calc_id: str) -> str:
+        """Conformer geometries as a multi-record SDF (one record per conformer,
+        energy as a property). Bonds are perceived from the 3D geometry; if
+        perception fails (odd charges/radicals) the atoms are written without
+        bonds rather than dropping the record."""
+        rec = self._jobs.get(calc_id)
+        if rec is None:
+            raise KeyError(calc_id)
+        confs = self._conformers_for(calc_id)
+        if not confs:
+            return ""
+        from rdkit import Chem
+        try:
+            from rdkit.Chem import rdDetermineBonds
+        except Exception:
+            rdDetermineBonds = None
+        m = rec.spec.metadata
+        name = m.get("inchikey", calc_id)
+        charge = 0
+        try:
+            charge = int(self.get_molecule(m.get("inchikey", "")).get("charge") or 0)
+        except Exception:
+            pass
+        records = []
+        for i, c in enumerate(confs):
+            xyz = c.get("xyz")
+            if not xyz:
+                continue
+            try:
+                mol = Chem.MolFromXYZBlock(xyz)
+                if mol is None:
+                    continue
+                if rdDetermineBonds is not None:
+                    try:
+                        rdDetermineBonds.DetermineBonds(mol, charge=charge)
+                    except Exception:
+                        pass                     # keep atoms-only on perception failure
+                mol.SetProp("_Name", f"{name}_conf{i}")
+                block = Chem.MolToMolBlock(mol)
+            except Exception:
+                continue
+            rec_txt = block
+            if c.get("energy_h") is not None:
+                rec_txt += f">  <energy_h>\n{c['energy_h']:.8f}\n\n"
+            rec_txt += f">  <conformer_index>\n{i}\n\n$$$$\n"
+            records.append(rec_txt)
+        return "".join(records)
+
     def get_calculation(self, calc_id: str) -> JobRecord:
         record = self._jobs.get(calc_id)
         if record is None:

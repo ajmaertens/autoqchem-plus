@@ -219,6 +219,75 @@ def test_common_substructure_features():
     assert o_pos["features"]["charge"]["mean"] == pytest.approx(-0.41, abs=0.01)
 
 
+def _calc_with_conformer(services, engine="xtb", lot="GFN2-xTB", status=None, n_conf=2):
+    """Register a molecule + one calc (with a conformer geometry) for provenance tests."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    mol = services.add_molecule({"canonical_smiles": "CCO", "tags": ["t"]})
+    ik = mol["inchikey"]
+    services._counter += 1
+    cid = f"calc-{services._counter}"
+    meta = {"inchikey": ik, "engine": engine, "workflow": "single_point",
+            "conformer_source": "rdkit", "level_of_theory": lot,
+            "options": {"n_conformers": n_conf}}
+    services._register_job(cid, JobRecord(
+        spec=JobSpec(name=cid, command=[engine], metadata=meta),
+        status=status or JobStatus.DONE, executor="local", n_submissions=1))
+    services._energy[cid] = -154.1
+    services._conformers[cid] = [{"energy_h": -154.1, "xyz":
+        "9\nc0\nC 0 0 0\nC 1.5 0 0\nO 2 1.3 0\nH -0.4 1 0\nH -0.4 -0.5 0.9\n"
+        "H -0.4 -0.5 -0.9\nH 1.9 -0.5 0.9\nH 1.9 -0.5 -0.9\nH 2.9 1.2 0\n"}]
+    return cid
+
+
+def test_failure_glossary_covers_all_kinds():
+    from autoqchem_plus.execute import FailureKind
+    client = TestClient(create_app(Services()))
+    g = client.get("/failures/glossary").json()
+    assert set(g) == {k.value for k in FailureKind}
+    assert g["scf_nonconvergence"]["retryable"] is True and g["scf_nonconvergence"]["title"]
+    assert g["unknown"]["retryable"] is False           # UNKNOWN -> GIVE_UP
+
+
+def test_calculation_manifest_and_methods_paragraph():
+    services = Services()
+    cid = _calc_with_conformer(services, engine="xtb", lot="GFN2-xTB")
+    client = TestClient(create_app(services))
+    r = client.get(f"/calculations/{cid}/manifest.json")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    m = r.json()
+    assert m["software"]["name"] == "Auto-QChem+"
+    assert m["method"]["engine"] == "xtb" and m["method"]["level_of_theory"] == "GFN2-xTB"
+    assert m["molecule"]["canonical_smiles"] == "CCO"
+    assert "GFN2-xTB" in m["methods_paragraph"] and "Auto-QChem+" in m["methods_paragraph"]
+
+
+def test_conformers_sdf_export():
+    services = Services()
+    cid = _calc_with_conformer(services)
+    client = TestClient(create_app(services))
+    r = client.get(f"/calculations/{cid}/conformers.sdf")
+    assert r.status_code == 200
+    body = r.text
+    assert "$$$$" in body and "energy_h" in body      # a record with the energy property
+    # a calc with no geometry -> 404
+    services._conformers[cid] = []
+    assert client.get(f"/calculations/{cid}/conformers.sdf").status_code == 404
+
+
+def test_retry_calculation_only_on_failed():
+    from autoqchem_plus.execute import FailureKind, JobStatus
+    services = Services()
+    cid = _calc_with_conformer(services, status=JobStatus.FAILED)
+    services.get_calculation(cid).failure_kind = FailureKind.SCF_NONCONVERGENCE
+    client = TestClient(create_app(services))
+    r = client.post(f"/calculations/{cid}/retry")
+    assert r.status_code == 200 and r.json()["n_submissions"] == 2
+    # a done job is not retryable
+    services.get_calculation(cid).status = JobStatus.DONE
+    assert client.post(f"/calculations/{cid}/retry").status_code == 400
+    assert client.post("/calculations/calc-999/retry").status_code == 404
+
+
 def test_predict_missing_model_404_and_missing_features_422():
     client = TestClient(create_app(Services()))
     assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404
