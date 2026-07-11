@@ -284,8 +284,11 @@
   .sm-thumb img{max-width:100%;max-height:100%}
   .sm-mol .mono{font-size:11px;color:var(--mut)}
   td.sm-cell{width:58px;height:34px;text-align:center;border-radius:5px;font-variant-numeric:tabular-nums;color:#0d1b2a;font-weight:600;cursor:default;text-shadow:0 1px 2px rgba(255,255,255,.5)}
+  tr.sm-row{cursor:pointer}
+  tr.sm-row:hover td.sm-mol{color:var(--acc-l)}
   tr.sm-ref{outline:2px solid var(--acc);outline-offset:-2px}
   tr.sm-ref td:first-child{font-weight:700}
+  tr.sm-focus td.sm-mol{box-shadow:inset 3px 0 0 var(--gold)}
   .row{display:flex;gap:12px}.row>*{flex:1}
   button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
     font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
@@ -610,6 +613,7 @@ function CountUp({value,dur=900}){
 function SeriesMap({data}){
   const [desc,setDesc]=useState(data.descriptors[0]);
   const [refIk,setRefIk]=useState('');   // '' = series mean, else a reference molecule
+  const [focus,setFocus]=useState(data.molecules[0]&&data.molecules[0].inchikey);  // structural map subject
   const tip=()=>document.getElementById('tip');
   const positions=data.positions, mols=data.molecules;
   const M=mols.map(m=>(m.values[desc]||positions.map(()=>null)));
@@ -620,14 +624,20 @@ function SeriesMap({data}){
   const base=refRow||colMean;
   const scale=positions.map((_,p)=>{let mx=0;M.forEach(r=>{if(r[p]!=null&&base[p]!=null)mx=Math.max(mx,Math.abs(r[p]-base[p]));});return mx||1;});
   const N=[94,79,162],Z=[236,240,245],T=[14,124,123],mix=(a,b,t)=>Math.round(a+(b-a)*t);
-  const color=(v,p)=>{if(v==null||base[p]==null)return 'transparent';
+  const rgbAt=(v,p)=>{if(v==null||base[p]==null)return null;
     const t=Math.max(-1,Math.min(1,(v-base[p])/scale[p]));
-    const c=t<0?[mix(Z[0],N[0],-t),mix(Z[1],N[1],-t),mix(Z[2],N[2],-t)]:[mix(Z[0],T[0],t),mix(Z[1],T[1],t),mix(Z[2],T[2],t)];
-    return `rgb(${c[0]},${c[1]},${c[2]})`;};
+    return t<0?[mix(Z[0],N[0],-t),mix(Z[1],N[1],-t),mix(Z[2],N[2],-t)]:[mix(Z[0],T[0],t),mix(Z[1],T[1],t),mix(Z[2],T[2],t)];};
+  const color=(v,p)=>{const c=rgbAt(v,p);return c?`rgb(${c[0]},${c[1]},${c[2]})`:'transparent';};
+  const hex2=n=>n.toString(16).padStart(2,'0');
   const short=ik=>ik?ik.slice(0,10):'—';
   const show=(e,p,v,d)=>{const t=tip();t.style.display='block';t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';
     t.innerHTML=v==null?'no value':`${desc} @ core${p.position} (${p.element})<br/>value ${v.toFixed(4)}${d!=null?`<br/>Δ ${d>=0?'+':''}${d.toFixed(4)}`:''}`;};
   const hide=()=>{tip().style.display='none';};
+  // structural difference map: the focused molecule with its core atoms coloured like their matrix cells
+  const focusMol=mols.find(m=>m.inchikey===focus)||mols[0];
+  const fi=mols.indexOf(focusMol);
+  const highlight=positions.map((p,pi)=>{const c=rgbAt(M[fi][pi],pi);const ai=focusMol.match?focusMol.match[pi]:null;
+    return (c&&ai!=null)?ai+':'+c.map(hex2).join(''):null;}).filter(Boolean).join(',');
   return html`<div>
     <div style=${{display:'flex',gap:'18px',flexWrap:'wrap',alignItems:'flex-end',marginBottom:'12px'}}>
       <label style=${{margin:0}}>Atomic descriptor
@@ -636,21 +646,32 @@ function SeriesMap({data}){
         <select style=${{marginTop:'5px'}} value=${refIk} onChange=${e=>setRefIk(e.target.value)}>
           <option value="">series mean</option>${mols.map(m=>html`<option key=${m.inchikey} value=${m.inchikey}>${short(m.inchikey)}</option>`)}</select></label>
     </div>
-    <div style=${{overflowX:'auto',maxWidth:'100%'}}>
-      <table className="seriesmap"><thead><tr><th className="sm-corner">molecule</th>
-        ${positions.map(p=>html`<th key=${p.position}>core${p.position}<div className="mut">${p.element}</div></th>`)}</tr></thead>
-        <tbody>${mols.map((m,i)=>html`<tr key=${m.inchikey} className=${refIk===m.inchikey?'sm-ref':''}>
-          <td className="sm-mol"><div className="sm-thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div><span className="mono">${short(m.inchikey)}</span></td>
-          ${positions.map((p,pi)=>{const v=M[i][pi];const d=(v!=null&&base[pi]!=null)?v-base[pi]:null;
-            return html`<td key=${pi} className="sm-cell" style=${{background:color(v,pi)}}
-              onMouseMove=${e=>show(e,p,v,d)} onMouseLeave=${hide}>${v==null?'':v.toFixed(3)}</td>`;})}
-        </tr>`)}</tbody></table>
+    <div style=${{display:'flex',gap:'22px',flexWrap:'wrap',alignItems:'flex-start'}}>
+      <div style=${{flex:'1 1 340px',minWidth:'300px'}}>
+        <div style=${{overflowX:'auto',maxWidth:'100%'}}>
+          <table className="seriesmap"><thead><tr><th className="sm-corner">molecule</th>
+            ${positions.map(p=>html`<th key=${p.position}>core${p.position}<div className="mut">${p.element}</div></th>`)}</tr></thead>
+            <tbody>${mols.map((m,i)=>html`<tr key=${m.inchikey} className=${'sm-row'+(refIk===m.inchikey?' sm-ref':'')+(focus===m.inchikey?' sm-focus':'')} onClick=${()=>setFocus(m.inchikey)}>
+              <td className="sm-mol"><div className="sm-thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div><span className="mono">${short(m.inchikey)}</span></td>
+              ${positions.map((p,pi)=>{const v=M[i][pi];const d=(v!=null&&base[pi]!=null)?v-base[pi]:null;
+                return html`<td key=${pi} className="sm-cell" style=${{background:color(v,pi)}}
+                  onMouseMove=${e=>show(e,p,v,d)} onMouseLeave=${hide}>${v==null?'':v.toFixed(3)}</td>`;})}
+            </tr>`)}</tbody></table>
+        </div>
+        <div style=${{display:'flex',alignItems:'center',gap:'8px',marginTop:'9px',fontSize:'11.5px',flexWrap:'wrap'}} className="mut">
+          <b style=${{color:'rgb(94,79,162)'}}>below</b>
+          <span style=${{display:'inline-block',width:'64px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(94,79,162),rgb(236,240,245),rgb(14,124,123))'}}></span>
+          <b style=${{color:'rgb(14,124,123)'}}>above</b>
+          <span>${refIk?html`Δ from <span className="mono">${short(refIk)}</span>`:'Δ from series mean'} · colour scaled per core position · cell shows raw ${desc} (hover for Δ)</span></div>
+      </div>
+      ${focusMol?html`<div style=${{flex:'0 0 auto',textAlign:'center'}}>
+        <div className="mut" style=${{fontWeight:600,fontSize:'12.5px',marginBottom:'6px'}}>Structural difference map</div>
+        <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}>
+          <img src=${`/render/svg?smiles=${encodeURIComponent(focusMol.smiles)}${highlight?`&highlight=${encodeURIComponent(highlight)}`:''}`}/></div>
+        <div className="mono mut" style=${{fontSize:'11px',marginTop:'5px'}}>${short(focusMol.inchikey)}</div>
+        <div className="mut" style=${{fontSize:'11.5px',marginTop:'2px',maxWidth:'220px'}}>core atoms coloured by ${refIk?html`Δ from <span className="mono">${short(refIk)}</span>`:'Δ from series mean'} · click a row to change</div>
+      </div>`:''}
     </div>
-    <div style=${{display:'flex',alignItems:'center',gap:'8px',marginTop:'9px',fontSize:'11.5px',flexWrap:'wrap'}} className="mut">
-      <b style=${{color:'rgb(94,79,162)'}}>below</b>
-      <span style=${{display:'inline-block',width:'64px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(94,79,162),rgb(236,240,245),rgb(14,124,123))'}}></span>
-      <b style=${{color:'rgb(14,124,123)'}}>above</b>
-      <span>${refIk?html`Δ from <span className="mono">${short(refIk)}</span>`:'Δ from series mean'} · colour scaled per core position · cell shows raw ${desc} (hover for Δ)</span></div>
   </div>`;
 }
 
