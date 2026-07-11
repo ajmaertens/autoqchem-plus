@@ -585,6 +585,7 @@ function App(){
   const [consoleMode,setConsoleMode]=useState('single');   // Calculate page: single molecule vs batch campaign
   useEffect(()=>{document.documentElement.setAttribute('data-theme',theme);localStorage.setItem('aqp_theme',theme);},[theme]);
   const [engines,setEngines]=useState([]);
+  const [clusterName,setClusterName]=useState(null);   // app-default cluster from /health (not hardcoded)
   const [failGloss,setFailGloss]=useState({});   // failure_kind -> {title,cause,action,retryable}
   const [retrying,setRetrying]=useState({});      // calc_id -> true while a retry is in flight
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
@@ -624,7 +625,7 @@ function App(){
   const [cpNew,setCpNew]=useState(null); const [cpTest,setCpTest]=useState({}); const [cpBusy,setCpBusy]=useState(false);
 
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
-  useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'')});
+  useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);});
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
@@ -853,6 +854,7 @@ function App(){
   </section>`;
 
   const ENG_ORDER={gaussian:0,orca:1,xtb:2,mlip:3,crest:4};
+  const engDisplay=e=>({xtb:'xTB',orca:'ORCA',gaussian:'Gaussian',mlip:'MLIP',crest:'CREST'}[e]||e);
   const MLIP_NAMES={'esen-sm':'eSEN-sm','esen-sm-direct':'eSEN-sm (direct)','esen-md':'eSEN-md',
     'uma-s':'UMA-s','uma-m':'UMA-m','mace':'MACE-OFF','mock':'mock'};
   // one-line method description for a calc: level of theory (DFT) / MLIP model / method,
@@ -960,7 +962,7 @@ function App(){
     <div><div className="cs-k">Done</div><div className="cs-v">${(calcSummary.done||0).toLocaleString()}</div></div>
     ${(cc.failed||0)?html`<div><div className="cs-k">Failed</div><div className="cs-v" style=${{color:'var(--err)'}}>${cc.failed}</div></div>`:''}
     <div className="sp"></div>
-    <div><div className="cs-k">Engines</div><div className="cs-v"><small>${engines.join(' · ')||'—'}</small></div></div>
+    <div><div className="cs-k">Engines</div><div className="cs-v"><small>${engines.map(engDisplay).join(' · ')||'—'}</small></div></div>
   </div>`;
   // batch/campaign management, folded into the Calculate page (was its own tab)
   const campaignForm=html`        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
@@ -1063,7 +1065,7 @@ function App(){
       <div className="hero">
         <div className="h-txt">
           <h1>Welcome to Auto-QChem+ 👋</h1>
-          <p>An engine-agnostic DFT + MLIP platform. Draw a molecule, submit it to the cluster (xTB · ORCA · Gaussian · CREST · MLIP), and browse the descriptors it extracts.</p>
+          <p>An engine-agnostic DFT + MLIP platform. Draw a molecule, submit it to the cluster${engines.length?html` (${engines.map(engDisplay).join(' · ')})`:''}, and browse the descriptors it extracts.</p>
           <button style=${{width:'auto'}} onClick=${()=>go('calculate')}>New calculation</button>
         </div>
         <div className="glyph">${I.atom}</div>
@@ -1439,7 +1441,8 @@ function App(){
         ${g.items.map(it=>html`<div key=${it.id} className=${'navitem'+((view===it.id||(view==='molecule'&&it.id==='dataset'))?' active':'')} onClick=${()=>go(it.id)}>
           ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</div>`)}
       </div>`)}
-      <div className="side-foot"><span className="on"><i></i>Hoffman2 online</span>
+      <div className="side-foot">${(()=>{const ac=((profiles.find(p=>p.is_default)||{}).label)||clusterName;
+        return ac?html`<span className="on"><i></i>${ac} · ready</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>No default cluster</span>`;})()}
         <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a></div></div>
     </aside>
     <div>
@@ -1447,7 +1450,7 @@ function App(){
         <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
         <div className="spacer"></div>
         <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
-        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:html`compute on <b>Hoffman2</b>`}</span>`;})()}
+        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Public compute</b>`}</span>`;})()}
         ${user?html`<span className="pill">signed in as <b>${user}</b></span>
             <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
             <div className="avatar">${user[0].toUpperCase()}</div>`

@@ -10,6 +10,7 @@ class Health(BaseModel):
     status: str = "ok"
     version: str
     engines: List[str] = []
+    executor: Optional[str] = None     # the app-default cluster's name, if one is configured
 
 
 class MoleculeIn(BaseModel):
