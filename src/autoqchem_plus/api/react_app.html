@@ -363,7 +363,16 @@
   .calc-scroll{max-height:460px;overflow:auto;border-radius:10px;border:1px solid var(--line)}
   .calc-scroll table{margin:0}.calc-scroll thead th{position:sticky;top:0;z-index:1}
   .calc-scroll td:first-child,.calc-scroll th:first-child{padding-left:14px}
-  .desc-scroll{max-height:360px;overflow:auto;border-radius:8px;border:1px solid var(--line)}
+  .desc-scroll{max-height:400px;overflow:auto;border-radius:8px;border:1px solid var(--line-s)}
+  /* molecule detail as a full-width work surface (no outer card) */
+  .detail-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-bottom:15px;margin-bottom:22px;border-bottom:1px solid var(--line-s)}
+  .detail-top .d-id{font-family:var(--mono);font-size:13px;color:var(--ink)}
+  .detail-top .d-exports{margin-left:auto;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+  .detail-work{display:flex;gap:36px;flex-wrap:wrap;align-items:flex-start}
+  .dw-structure{flex:0 0 auto;width:420px;max-width:100%}
+  .dw-desc{flex:1;min-width:340px}
+  .d-sec{font-family:var(--mono);font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--dim);margin:0 0 13px;font-weight:500}
+  .d-sec span{text-transform:none;letter-spacing:0;color:var(--dim)}
   .desc-scroll thead th{position:sticky;top:0;z-index:1}
 
   /* labels / badges */
@@ -385,7 +394,7 @@
   .chip{font-size:10.5px;font-weight:700;background:var(--hover);color:var(--mut);border-radius:20px;padding:2px 9px}
   .dl{display:inline-flex;align-items:center;gap:7px;padding:12px 18px;border-radius:var(--rs);font-weight:700;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
   .dl:hover{background:var(--hover);text-decoration:none}
-  .divide{margin-top:20px;border-top:1px dashed var(--line);padding-top:18px}
+  .divide{margin-top:26px;border-top:1px solid var(--line-s);padding-top:22px}
   .del-mol{margin-top:8px;width:auto;background:transparent;color:#c0392b;border:1px solid #e2b6b0;font-size:12px;padding:6px 12px}
   .del-mol:hover{background:#fbeae7;border-color:#c0392b}
   #molstar-box{width:100%;height:340px;position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
@@ -1058,13 +1067,14 @@ function App(){
    const mi=methodInfo(molCalcs.find(c=>c.id===detail.viewCalc)||detail.meta||{});
    const fc=molCalcs.find(c=>c.id===(detail.viewCalc||detail.id))||detail.meta;   // focused calc, for failure state
    const fg=fc&&fc.status==='failed'?(failGloss[fc.failure_kind]||{title:fc.failure_kind||'failed'}):null;
-   return html`<section className="card">
-    <div className="card-h"><h2>Structure & descriptors</h2><span className="ct">${detail.id}</span>
-      <div style=${{marginLeft:'auto',display:'flex',gap:'14px',alignItems:'center',flexWrap:'wrap'}}>
-        <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>⬇ CSV</a>
-        <a className="link" href=${`/calculations/${detail.id}/conformers.sdf`}>⬇ SDF</a>
-        <a className="link" href=${`/calculations/${detail.id}/manifest.json`}>⬇ Manifest</a>
-        <a className="link" style=${{cursor:'pointer'}} onClick=${()=>copyMethods(detail.id)}>⧉ Copy methods</a></div></div>
+   return html`<div className="detail">
+    <div className="detail-top">
+      <div className="d-id">${detail.id}${detail.inchikey?html` · <span className="mut">${detail.inchikey}</span>`:''}</div>
+      <div className="d-exports">
+        <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>CSV</a>
+        <a className="link" href=${`/calculations/${detail.id}/conformers.sdf`}>SDF</a>
+        <a className="link" href=${`/calculations/${detail.id}/manifest.json`}>Manifest</a>
+        <a className="link" style=${{cursor:'pointer'}} onClick=${()=>copyMethods(detail.id)}>Copy methods</a></div></div>
     ${fg&&html`<div className="fail-callout">
       <div className="fc-head"><span className="fc-badge">✕ ${fg.title}</span>
         ${fg.retryable!==false?html`<button className="retry-btn" disabled=${!!retrying[fc.id]} onClick=${()=>retryCalc(fc.id)}>${retrying[fc.id]?'retrying…':'↻ Retry'}</button>`:''}</div>
@@ -1082,8 +1092,9 @@ function App(){
       </button>`)}
       <span className="e-note">energies are per-method scales; RMSD is geometry agreement vs DFT · click to view a geometry</span>
     </div>`}
-    <div style=${{display:'flex',gap:'26px',flexWrap:'wrap',alignItems:'flex-start'}}>
-      <div style=${{flex:'0 0 auto',width:'420px'}}>
+    <div className="detail-work">
+      <div className="dw-structure">
+        <div className="d-sec">Structure</div>
         <${MolstarView} conformers=${detail.confs} index=${confIx}/>
         ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
            style=${{width:'100%',marginTop:'12px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
@@ -1100,7 +1111,8 @@ function App(){
             <${AtomMap} depiction=${detail.depiction} focus=${focusAtom} onFocus=${setFocusAtom}/>
             ${focusAtom!=null?html`<div className="mono mut" style=${{fontSize:'11.5px',textAlign:'center',marginTop:'5px'}}>atom ${focusAtom} selected · <a style=${{cursor:'pointer'}} onClick=${()=>setFocusAtom(null)}>clear</a></div>`:''}</div>`:''}
       </div>
-      <div style=${{flex:1,minWidth:'340px'}}>
+      <div className="dw-desc">
+        <div className="d-sec">Descriptors</div>
         ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'22px'}}>
           <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global · ${detail.desc.global.length}</div>
             <div className="desc-scroll"><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div></div>
@@ -1110,7 +1122,7 @@ function App(){
       </div>
     </div>
     <div className="divide">
-      <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Geometry measurements <span style=${{fontWeight:400}}>· atom indices from the Atomic table (0-based)</span></div>
+      <div className="d-sec">Geometry measurements <span>· atom indices from the Atomic table (0-based)</span></div>
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div style=${{flex:'0 0 170px'}}><label>Type</label><select value=${measKind} onChange=${e=>setMeasKind(e.target.value)}>
           <option value="distance">distance (2 atoms)</option><option value="angle">angle (3 atoms)</option>
@@ -1127,7 +1139,7 @@ function App(){
           :(m.sterimol_L??m.buried_sterimol_L)!=null?html`<span className="energy">L ${(m.sterimol_L??m.buried_sterimol_L).toFixed(2)} · B1 ${(m.sterimol_B1??m.buried_sterimol_B1).toFixed(2)} · B5 ${(m.sterimol_B5??m.buried_sterimol_B5).toFixed(2)} Å</span>`
           :'—'}</div>`)}</div>`:''}
     </div>
-  </section>`;})();
+  </div>`;})();
 
   const metricCard=(label,val,suffix,foot)=>html`<div className="card stat">
     <div className="s-label">${label}</div>
