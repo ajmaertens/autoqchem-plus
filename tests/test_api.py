@@ -320,6 +320,23 @@ def test_retry_calculation_only_on_failed():
     assert client.post("/calculations/calc-999/retry").status_code == 404
 
 
+def test_calc_progress_surfaces_through_schema():
+    # the live {stage,pct,label} must survive CalculationOut's response filtering
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    services = Services()
+    services._register_job("calc-1", JobRecord(
+        spec=JobSpec(name="calc-1", command=["xtb"], metadata={
+            "inchikey": "IK", "engine": "xtb",
+            "progress": {"stage": "geometry", "pct": 0.42, "label": "Optimizing conformer 3/8"}}),
+        status=JobStatus.RUNNING, executor="local"))
+    client = TestClient(create_app(services))
+    row = client.get("/calculations?limit=5").json()[0]
+    assert row["status"] == "running"
+    assert row["progress"]["pct"] == 0.42 and "conformer 3/8" in row["progress"]["label"]
+    # single-row endpoint carries it too
+    assert client.get("/calculations/calc-1").json()["progress"]["stage"] == "geometry"
+
+
 def test_calculations_pagination_summary_and_single_row():
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
     services = Services()

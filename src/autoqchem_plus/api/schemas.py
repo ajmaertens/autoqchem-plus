@@ -68,6 +68,7 @@ class CalculationOut(BaseModel):
     level_of_theory: Optional[str] = None  # DFT method/basis, e.g. PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)
     conformer_source: Optional[str] = None  # how conformers were generated: rdkit | crest
     mlip_model: Optional[str] = None         # which MLIP potential, e.g. esen-sm | uma-s
+    progress: Optional[dict] = None          # live {stage, pct, label} while running; None otherwise
 
 
 class Credentials(BaseModel):
