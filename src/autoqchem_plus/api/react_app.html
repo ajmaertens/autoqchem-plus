@@ -1408,9 +1408,8 @@ function App(){
       </div>
     </section></div>`,
 
-    analysis:html`<div>
-      <section className="card">
-        <div className="card-h"><h2>Selection</h2></div>
+    analysis:html`<div className="worksurface">
+      <div className="d-sec">Selection</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Dataset tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="Select a dataset tag…" allowAll=${false}/></div>
           <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
@@ -1418,9 +1417,8 @@ function App(){
         </div>
         <div className="hint">${dsTag?html`Runs on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`:html`<b style=${{color:'var(--acc-l)'}}>Pick a dataset tag to begin.</b> Analysis runs on one dataset — not the whole corpus — so descriptors are comparable across a shared level of theory.`} Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
         ${datasetMethodsCard}
-      </section>
-      <section className="card">
-        <div className="card-h"><h2>Feature set — descriptors</h2>${featCols?html`<span className="ct">${featCols.groups.global.length+featCols.groups.atomic.length}</span>`:''}</div>
+      <div className="divide">
+        <div className="d-sec">Feature set — descriptors ${featCols?html`<span style=${{color:'var(--dim)'}}>· ${featCols.groups.global.length+featCols.groups.atomic.length}</span>`:''}</div>
         ${featCols?html`
           ${featCols.sampled?html`<div className="hint">From a representative sample of ${featCols.sampled.n} of ${featCols.sampled.of} molecules.</div>`:''}
           <div className="hint" style=${{marginBottom:'12px'}}>The molecular descriptors computed for this dataset — the starting point that the common-substructure atomic features below build on. Analysis expands these into a <b style=${{color:'var(--ink)'}}>${featCols.columns.length}</b>-column feature matrix at the ${preset} preset / ${agg} aggregation.</div>
@@ -1431,10 +1429,10 @@ function App(){
               <div className="feat-chips">${featCols.groups.atomic.length?featCols.groups.atomic.map(c=>html`<span key=${c}>${c}</span>`):html`<span className="mut">none at the “${preset}” preset</span>`}</div></div>
           </div>`
           :html`<div className="empty">Pick a tag above to see its descriptor feature set.</div>`}
-      </section>
-      <section className="card">
-      <div className="divide" style=${{borderTop:0,marginTop:0,paddingTop:0}}>
-        <div style=${{display:'flex',alignItems:'center',gap:'14px'}}><div className="mut" style=${{fontWeight:600}}>Common substructure → common atomic features</div>
+      </div>
+      <div className="divide">
+        <div className="d-sec">Common substructure</div>
+        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}>
           <button className="sec" disabled=${!dsTag} style=${{width:'auto',margin:0,padding:'8px 14px',opacity:dsTag?1:.5,cursor:dsTag?'pointer':'not-allowed'}} onClick=${findMcs}>Find common substructure</button>
           ${dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>on tag "${dsTag}"</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>select a dataset tag above</span>`}</div>
         <div className="hint" style=${{marginTop:'4px'}}>Core atoms are aligned across molecules; their atomic features (e.g. <span className="mono">core2_O_npa_charge</span>) fold into the descriptor pool used by the analysis and prediction below.</div>
@@ -1460,7 +1458,8 @@ function App(){
           </div></div>`}
       </div>
       <div className="divide">
-        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}><div className="mut" style=${{fontWeight:600}}>Feature analytics ("the +")</div>
+        <div className="d-sec">Feature analytics <span>· "the +"</span></div>
+        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}>
           <button className="sec" disabled=${!dsTag} style=${{width:'auto',margin:0,padding:'8px 14px',opacity:dsTag?1:.5,cursor:dsTag?'pointer':'not-allowed'}} onClick=${analyze}>Analyze dataset</button>
           ${!dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>select a dataset tag above</span>`:''}
           <label style=${{margin:0,display:'flex',gap:'7px',alignItems:'center',fontSize:'12.5px'}}>UMAP neighbors
@@ -1520,7 +1519,8 @@ function App(){
             </div></div>`}
       </div>
       <div className="divide">
-        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}><div className="mut" style=${{fontWeight:600}}>Molecular series comparison — atomic difference map</div>
+        <div className="d-sec">Series comparison <span>· atomic difference map</span></div>
+        <div style=${{display:'flex',alignItems:'center',gap:'14px',flexWrap:'wrap'}}>
           <button className="sec" disabled=${!dsTag} style=${{width:'auto',margin:0,padding:'8px 14px',opacity:dsTag?1:.5,cursor:dsTag?'pointer':'not-allowed'}} onClick=${compareSeries}>Compare series</button>
           ${!dsTag?html`<span className="mut" style=${{fontSize:'12px'}}>select a dataset tag above</span>`:''}</div>
         <div className="hint" style=${{marginTop:'4px'}}>Aligns every molecule onto the shared core (the <b style=${{color:'var(--ink)'}}>same atom</b> across the series) and shows each atomic descriptor at each conserved position — pick a reference molecule to read it as a difference map. Reveals how a substituent shifts charge/steric descriptors across a ligand series.</div>
@@ -1538,7 +1538,7 @@ function App(){
               <div style=${{flex:1,minWidth:'340px'}}><${SeriesMap} data=${series}/></div>
             </div></div>`:''}
       </div>
-    </section></div>`,
+    </div>`,
 
     projects:html`<section className="card">
       <div className="card-h"><h2>Projects / folders</h2>${projects.length?html`<span className="ct">${projects.length}</span>`:''}</div>
