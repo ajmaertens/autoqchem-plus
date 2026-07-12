@@ -174,6 +174,7 @@
   .jprog>span{display:block;height:100%;background:var(--acc);transition:width .5s linear}
   .jprog.done>span{background:var(--ok)}
   .jprog.failed>span{background:var(--err)}
+  .jstage{font-size:10px;color:var(--mut);margin-top:3px;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}
   /* per-job retry + scientific failure explanation */
   .retry-btn{width:auto;margin:0;padding:2px 9px;font-family:var(--mono);font-size:10.5px;font-weight:600;
     border:1px solid var(--line);border-radius:20px;background:var(--surface2);color:var(--acc-l);cursor:pointer}
@@ -1007,8 +1008,10 @@ function App(){
       </div>
       <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th></tr></thead>
         <tbody>${fcalcs.length?fcalcs.map(c=>{
-          const prog=(c.status==='done'||c.status==='failed')?100:c.status==='running'?65:c.status==='submitted'?30:8;
-          const pcls=c.status==='done'?' done':c.status==='failed'?' failed':'';
+          const term=c.status==='done'||c.status==='uploaded'||c.status==='failed';
+          const pr=c.progress;   // real {stage,pct,label} while running, else null
+          const prog=term?100:(pr&&pr.pct!=null)?Math.round(pr.pct*100):c.status==='running'?65:c.status==='submitted'?30:8;
+          const pcls=(c.status==='done'||c.status==='uploaded')?' done':c.status==='failed'?' failed':'';
           const conf=c.conformer_source==='crest'?'CREST':c.conformer_source==='rdkit'?'RDKit ETKDG':c.conformer_source==='openbabel'?'OpenBabel':'—';
           const lot=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':'—');
           return html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
@@ -1018,7 +1021,8 @@ function App(){
             <td className="mono mut">${conf}</td>
             <td className="lot-col" title=${lot}>${lot}</td>
             <td><span className=${'jst '+c.status}>${c.status}</span></td>
-            <td><span className=${'jprog'+pcls}><span style=${{width:prog+'%'}}></span></span></td>
+            <td><span className=${'jprog'+pcls}><span style=${{width:prog+'%'}}></span></span>
+              ${!term&&pr&&pr.label?html`<div className="jstage mono" title=${pr.label}>${pr.label} · ${prog}%</div>`:''}</td>
             <td className="mono">${c.status==='done'&&c.energy_h!=null?html`<span className="energy">${c.energy_h.toFixed(4)}</span>`
               :c.status==='failed'?(()=>{const g=failGloss[c.failure_kind]||{};const tip=[g.cause,g.action].filter(Boolean).join(' — ');
                 return html`<span style=${{display:'inline-flex',alignItems:'center',gap:'8px',flexWrap:'wrap'}}>

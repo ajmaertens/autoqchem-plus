@@ -1135,7 +1135,14 @@ class Services:
         from ..featurize.aggregate import boltzmann_aggregate_descriptors
 
         record = self._jobs.get(calc_id)
+        # live stage progress -- written from this worker thread, read by the API
+        # thread in _calc_row (a whole-dict assignment under the GIL, best-effort).
+        def _prog(stage, pct, label):
+            record.spec.metadata["progress"] = {"stage": stage, "pct": round(float(pct), 3),
+                                                 "label": label}
         try:
+            _prog("prep", 0.02, "Preparing")
+            record.status = _JS.RUNNING
             workdir = os.path.join(self.run_root, calc_id)
             os.makedirs(workdir, exist_ok=True)
             engine_obj = self._engines[engine]
@@ -1171,9 +1178,12 @@ class Services:
                 n_conf = 1
 
             if n_conf <= 1:
+                _prog("geometry", 0.2, "Optimizing geometry")
                 xyz = os.path.join(workdir, "mol.xyz")
                 smiles_to_xyz(smiles, xyz, calc_id)
                 out, out_dir, result = self._run_geometry(engine_obj, workdir, xyz, bkw, record, executor)
+                record.status = _JS.RUNNING
+                _prog("descriptors", 0.9, "Extracting descriptors")
                 self._energy[calc_id] = out.energy_h
                 confs = self._collect_conformers(out, out_dir)
                 rows = self._extract_descriptors(engine_obj, out_dir) + self._geometric_rows(confs)
@@ -1182,10 +1192,15 @@ class Services:
                 self._conformers[calc_id] = confs
                 failure_kind, status = result.failure_kind, result.status
             else:
+                _prog("conformers", 0.08, f"Generating {n_conf} conformers")
                 ensemble = generate_conformers(smiles, n_conformers=n_conf, name=calc_id)
+                n_ens = len(ensemble) or 1
                 per_conf_rows, energies, geoms = [], [], []
                 failure_kind, status = None, _JS.DONE
                 for ci, (xyz_text, mmff_e) in enumerate(ensemble):
+                    _prog("geometry", 0.1 + 0.78 * (ci / n_ens),
+                          f"Optimizing conformer {ci + 1}/{n_ens}")
+                    record.status = _JS.RUNNING     # keep the row "running" across the ensemble
                     cdir = os.path.join(workdir, f"conf{ci}")
                     os.makedirs(cdir, exist_ok=True)
                     xyz = os.path.join(cdir, "mol.xyz")
@@ -1198,6 +1213,7 @@ class Services:
                     geoms.append({"energy_h": out.energy_h,
                                   "xyz": cgeoms[0]["xyz"] if cgeoms else xyz_text})
                     failure_kind, status = result.failure_kind, result.status
+                _prog("descriptors", 0.92, "Aggregating descriptors")
                 # Boltzmann-weight by QM energy when every conformer has one, else equal
                 use_e = energies if all(e is not None for e in energies) else []
                 self._descriptors[calc_id] = boltzmann_aggregate_descriptors(per_conf_rows, use_e)
@@ -1220,8 +1236,10 @@ class Services:
                 except Exception as exc:
                     record.detail = f"persist warning: {exc}"
             record.failure_kind = failure_kind
+            record.spec.metadata.pop("progress", None)   # terminal -> the bar reads from status
             record.status = status                # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
+            record.spec.metadata.pop("progress", None)
             record.status = _JS.FAILED
             record.detail = f"{type(exc).__name__}: {exc}"
 
@@ -1572,6 +1590,7 @@ class Services:
             "level_of_theory": m.get("level_of_theory"),
             "conformer_source": m.get("conformer_source"),
             "mlip_model": m.get("mlip_model") or (m.get("options") or {}).get("mlip_model"),
+            "progress": m.get("progress"),        # live {stage,pct,label} while running; None otherwise
         }
 
     def list_calculations(self, limit: Optional[int] = None,
