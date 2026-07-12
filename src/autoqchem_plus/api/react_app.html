@@ -12,26 +12,27 @@
   @font-face{font-family:'Public Sans';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/public-sans-700.woff2') format('woff2')}
   @font-face{font-family:'Public Sans';font-style:normal;font-weight:800;font-display:swap;src:url('/static/fonts/public-sans-800.woff2') format('woff2')}
   :root{
-    --bg:#161C24;         /* body */
-    --surface:#212B36;    /* cards */
-    --surface2:#1A222C;   /* insets / thumbs bg */
-    --hover:rgba(145,158,171,.08);
-    --line:rgba(145,158,171,.20); --line-s:rgba(145,158,171,.12);
-    --ink:#FFFFFF; --mut:#919EAB; --dim:#7A8896;   /* dim lifted for legibility */
-    --acc:#5983BC; --acc-d:#47699B; --acc-l:#93B1DB; --acc-soft:rgba(89,131,188,.12);
-    --gold:#F2B84B; --gold-soft:rgba(242,184,75,.12);   /* the ONE "look here" highlight */
+    /* "Instrument" — deeper, cooler ground; a single muted-blue accent; hairline rules */
+    --bg:#0E141B;         /* body */
+    --surface:#171F29;    /* cards */
+    --surface2:#121A23;   /* insets / thumbs bg */
+    --hover:rgba(150,166,182,.07);
+    --line:rgba(150,166,182,.14); --line-s:rgba(150,166,182,.08);
+    --ink:#E9EFF5; --mut:#8697A6; --dim:#5F6E7C;
+    --acc:#5983BC; --acc-d:#47699B; --acc-l:#93B1DB; --acc-soft:rgba(89,131,188,.14);
+    --gold:#F2B84B; --gold-soft:rgba(242,184,75,.12);   /* semantic emphasis only */
     --gray:#A8A8A8; --gray-soft:rgba(168,168,168,.14);
-    --purple:#8C8DB7; --purple-l:#AEAFD2; --purple-soft:rgba(140,141,183,.16);
-    --info:#00B8D9; --warn:#FFAB00; --err:#FF5630; --ok:#22C55E;
+    --purple:#8C8DB7; --purple-l:#AEAFD2; --purple-soft:rgba(140,141,183,.16);  /* categorical data only */
+    --info:#5983BC; --warn:#E0A23C; --err:#E5674C; --ok:#3FB37F;
     --r:16px; --rs:8px;
-    --shadow:0 0 2px 0 rgba(0,0,0,.24),0 12px 24px -4px rgba(0,0,0,.24);
-    --shadow-acc:0 8px 16px 0 rgba(89,131,188,.24);
+    --shadow:0 0 2px 0 rgba(0,0,0,.28),0 12px 24px -4px rgba(0,0,0,.32);
+    --shadow-acc:0 8px 16px 0 rgba(89,131,188,.22);
     --font:'Public Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
     --mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
-    /* serif display face for the editorial headings (system fonts -> no network) */
+    /* serif display face for editorial mastheads/titles ONLY (system fonts -> no network) */
     --font-display:"Iowan Old Style","Palatino Linotype",Palatino,"Hoefler Text",Georgia,serif;
-    --grid-line:rgba(145,158,171,.05);
-    --topbar:rgba(22,28,36,.72); --scroll:#2f3b48;
+    --grid-line:rgba(150,166,182,.05);
+    --topbar:rgba(14,20,27,.72); --scroll:#28323d;
   }
   /* light theme (chemetrian-style toggle) — only the tokens change; components don't */
   :root[data-theme="light"]{
@@ -231,7 +232,7 @@
   .hero h1{margin:0 0 8px;font-family:var(--font-display);font-size:clamp(24px,3vw,32px);font-weight:600;letter-spacing:-.015em;line-height:1.05}
   .hero p{margin:0 0 18px;color:var(--mut);font-size:14.5px;max-width:60ch}
   .hero .glyph{flex:0 0 auto;width:130px;height:130px;border-radius:20px;
-    background:radial-gradient(120% 120% at 30% 0%,var(--gold-soft),transparent 60%),var(--surface2);
+    background:radial-gradient(120% 120% at 30% 0%,var(--acc-soft),transparent 60%),var(--surface2);
     display:flex;align-items:center;justify-content:center}
   .hero .glyph svg{width:88px;height:88px}
 
@@ -240,7 +241,7 @@
   .stat .s-label{color:var(--mut);font-weight:600;font-size:13.5px}
   .stat .s-ico{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center}
   .stat .s-ico svg{width:24px;height:24px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  .stat .s-val{font-size:30px;font-weight:800;margin:12px 0 2px;letter-spacing:.3px;font-variant-numeric:tabular-nums}
+  .stat .s-val{font-family:var(--mono);font-size:27px;font-weight:600;margin:12px 0 2px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .stat .s-foot{color:var(--mut);font-size:12.5px}
 
   /* forms */
@@ -470,7 +471,7 @@ function Heatmap({names,matrix}){
   const n=names.length, cell=Math.max(15,Math.min(30,Math.floor(420/n))), M=124;
   const W=M+n*cell+10, H=M+n*cell+10;
   // cool diverging: violet (−1) · light (0) · teal (+1) — light midpoint reads strength clearly
-  const N=[94,79,162],Z=[236,240,245],T=[14,124,123],mx=(a,b,t)=>Math.round(a+(b-a)*t);
+  const N=[192,80,59],Z=[236,238,242],T=[78,127,181],mx=(a,b,t)=>Math.round(a+(b-a)*t);  // ESP: red rich <-> blue poor
   const color=v=>{const c=v<0?[mx(Z[0],N[0],-v),mx(Z[1],N[1],-v),mx(Z[2],N[2],-v)]
     :[mx(Z[0],T[0],v),mx(Z[1],T[1],v),mx(Z[2],T[2],v)];return `rgb(${c[0]},${c[1]},${c[2]})`;};
   const short=s=>s.length>16?s.slice(0,15)+'…':s;
@@ -484,9 +485,9 @@ function Heatmap({names,matrix}){
     ${matrix.map((row,i)=>row.map((v,j)=>html`<rect key=${i+'-'+j} className="g-cell" style=${{animationDelay:Math.min((i+j)*0.02,0.5)+'s'}} x=${M+j*cell} y=${M+i*cell} width=${cell-1} height=${cell-1} rx="1"
        fill=${color(v)} onMouseMove=${e=>show(e,i,j)} onMouseLeave=${hide}/>`))}
   </svg></div><div style=${{display:'flex',alignItems:'center',gap:'8px',marginTop:'6px',fontSize:'11.5px',flexWrap:'wrap'}} className="mut">
-    <b style=${{color:'rgb(94,79,162)'}}>−1 negative</b>
-    <span style=${{display:'inline-block',width:'70px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(94,79,162),rgb(236,240,245),rgb(14,124,123))'}}></span>
-    <b style=${{color:'rgb(14,124,123)'}}>+1 positive</b>
+    <b style=${{color:'rgb(192,80,59)'}}>−1 negative</b>
+    <span style=${{display:'inline-block',width:'70px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(192,80,59),rgb(236,238,242),rgb(78,127,181))'}}></span>
+    <b style=${{color:'rgb(78,127,181)'}}>+1 positive</b>
     <span>Pearson r (hover a cell)</span></div>`;
 }
 function Scatter({coords,labels,mols,embedding,medoids}){
@@ -637,7 +638,7 @@ function SeriesMap({data}){
     return vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:null;});
   const base=refRow||colMean;
   const scale=positions.map((_,p)=>{let mx=0;M.forEach(r=>{if(r[p]!=null&&base[p]!=null)mx=Math.max(mx,Math.abs(r[p]-base[p]));});return mx||1;});
-  const N=[94,79,162],Z=[236,240,245],T=[14,124,123],mix=(a,b,t)=>Math.round(a+(b-a)*t);
+  const N=[192,80,59],Z=[236,238,242],T=[78,127,181],mix=(a,b,t)=>Math.round(a+(b-a)*t);  // ESP: red rich <-> blue poor
   const rgbAt=(v,p)=>{if(v==null||base[p]==null)return null;
     const t=Math.max(-1,Math.min(1,(v-base[p])/scale[p]));
     return t<0?[mix(Z[0],N[0],-t),mix(Z[1],N[1],-t),mix(Z[2],N[2],-t)]:[mix(Z[0],T[0],t),mix(Z[1],T[1],t),mix(Z[2],T[2],t)];};
@@ -673,9 +674,9 @@ function SeriesMap({data}){
             </tr>`)}</tbody></table>
         </div>
         <div style=${{display:'flex',alignItems:'center',gap:'8px',marginTop:'9px',fontSize:'11.5px',flexWrap:'wrap'}} className="mut">
-          <b style=${{color:'rgb(94,79,162)'}}>below</b>
-          <span style=${{display:'inline-block',width:'64px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(94,79,162),rgb(236,240,245),rgb(14,124,123))'}}></span>
-          <b style=${{color:'rgb(14,124,123)'}}>above</b>
+          <b style=${{color:'rgb(192,80,59)'}}>below</b>
+          <span style=${{display:'inline-block',width:'64px',height:'11px',borderRadius:'3px',background:'linear-gradient(90deg,rgb(192,80,59),rgb(236,238,242),rgb(78,127,181))'}}></span>
+          <b style=${{color:'rgb(78,127,181)'}}>above</b>
           <span>${refIk?html`Δ from <span className="mono">${short(refIk)}</span>`:'Δ from series mean'} · colour scaled per core position · cell shows raw ${desc} (hover for Δ)</span></div>
       </div>
       ${focusMol?html`<div style=${{flex:'0 0 auto',textAlign:'center'}}>
@@ -1403,7 +1404,7 @@ function App(){
           <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
         </div>
-        <div className="hint">${dsTag?html`Runs on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`:html`<b style=${{color:'var(--gold)'}}>Pick a dataset tag to begin.</b> Analysis runs on one dataset — not the whole corpus — so descriptors are comparable across a shared level of theory.`} Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
+        <div className="hint">${dsTag?html`Runs on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`:html`<b style=${{color:'var(--acc-l)'}}>Pick a dataset tag to begin.</b> Analysis runs on one dataset — not the whole corpus — so descriptors are comparable across a shared level of theory.`} Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
         ${datasetMethodsCard}
       </section>
       <section className="card">
