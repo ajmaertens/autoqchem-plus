@@ -1520,8 +1520,10 @@ function App(){
               src=${`/substructure/svg?smarts=${encodeURIComponent(dsCore.smarts)}`}/>
             <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',overflowWrap:'anywhere'}}>${dsCore.smarts}</div>
             <div className="mut" style=${{fontSize:'12px',marginTop:'6px'}}>
-              matched in <b>${dsCore.n_matched}</b> of ${dsCore.n_molecules} molecules
-              ${dsCore.source==='mcs'?' · maximum common substructure':' · your SMARTS'}</div>
+              matched in <b>${dsCore.n_matched.toLocaleString()}</b> of ${dsCore.n_molecules.toLocaleString()}
+              ${dsCore.sampled
+                ? html` — a representative sample of the ${dsCore.sampled.of.toLocaleString()} in this dataset`
+                : ' molecules'}${dsCore.source==='mcs'?' · maximum common substructure':' · your SMARTS'}</div>
           </div>
           <div className="core-tbl">
             <table><thead><tr><th>core atom</th><th>element</th><th>descriptors (mean ± sd)</th></tr></thead>
