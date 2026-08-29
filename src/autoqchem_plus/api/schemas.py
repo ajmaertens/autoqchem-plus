@@ -11,6 +11,7 @@ class Health(BaseModel):
     version: str
     engines: List[str] = []
     executor: Optional[str] = None     # the app-default cluster's name, if one is configured
+    features: List[str] = []           # enabled optional feature areas (analysis, predict)
 
 
 class MoleculeIn(BaseModel):

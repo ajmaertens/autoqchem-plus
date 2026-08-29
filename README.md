@@ -24,9 +24,20 @@ own HPC cluster.
 |---|---|
 | **Featurize** | SMILES → conformers → QM/MLIP job → descriptors. Gaussian and ORCA run a chained `opt → freq → SP → TD-DFT → NMR` job for the maximum descriptor set. |
 | **Browse** | A searchable corpus of molecules with 2D depictions, Mol\* 3D conformers, per-atom descriptor tables, and CSV/XLSX export. |
-| **Analyze** | Feature correlation with pruning reasons, maximum-common-substructure alignment into per-core-atom features, and a UMAP chemical-space map with clustering. |
-| **Predict** | Ridge/bootstrap-ensemble property models with uncertainty, scaffold or random splits, k-fold CV, parity plots, and feature importance — trained on your own measured values (e.g. yield) or on a computed descriptor. |
+| **Analyze** *(parked)* | Feature correlation with pruning reasons, maximum-common-substructure alignment into per-core-atom features, and a UMAP chemical-space map with clustering. |
+| **Predict** *(parked)* | Ridge/bootstrap-ensemble property models with uncertainty, scaffold or random splits, k-fold CV, parity plots, and feature importance — trained on your own measured values (e.g. yield) or on a computed descriptor. |
 | **Compute** | Bring your own cluster. Jobs run over SSH under *your* account on SLURM or SGE/UGE; the private key is generated server-side, encrypted, and never leaves it. |
+
+**Analysis and Predict are parked.** The app currently ships as a calculation manager
+and dataset viewer while the scientific details of those two features are reviewed. The
+code is on `main` and stays under test; it is simply not exposed — their pages are absent
+from the nav and their endpoints return 404 and are hidden from `/docs`. Turn them on with:
+
+```bash
+AQP_FEATURES=analysis,predict
+```
+
+`GET /health` reports which optional features are enabled, and the UI renders from that.
 
 The descriptor set is documented in [`docs/descriptor_coverage.md`](docs/descriptor_coverage.md).
 Architecture and design rationale live in [`docs/modernization/`](docs/modernization/), and

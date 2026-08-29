@@ -28,7 +28,12 @@ The design rationale lives in [`docs/modernization/`](docs/modernization/).
 | **API + Web** | `api/` | **FastAPI** + a **React + Mol\*** SPA (HoukMol render): submit/monitor calcs, 2D/3D structures, descriptor tables + CSV export, dataset browser, feature-analytics, property prediction, **auth + projects/folders** |
 | **Ops** | `pyproject.toml`, `Dockerfile`, `.github/`, `deploy/` | pip-installable, CI, container + HuggingFace-Space deploy path |
 
-**228 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
+**Analysis and Predict are parked** behind `AQP_FEATURES=analysis,predict` (off by
+default) while their scientific details are reviewed — the public app is a calculation
+manager + dataset viewer. The code stays on `main` and stays under test; when the flag is
+off their pages are absent from the nav and their endpoints 404 and vanish from `/docs`.
+
+**232 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
 runs were validated separately and documented). A precomputed **100 carboxylic acid**
 dataset (full DFT descriptors across several workflows) ships as
 `samples/carboxylic_acids.json` and seeds the offline demo by default.
