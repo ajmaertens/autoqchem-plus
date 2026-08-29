@@ -178,6 +178,38 @@ def test_train_dataset_model_endpoint():
     assert client.post("/model/train", json={"target": "nope"}).status_code == 400
 
 
+def test_train_scopes_to_tag():
+    """The Predict page trains on one dataset, not the whole corpus -- mixing tags
+    mixes levels of theory. /model/train must honour `tag`."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    rng = np.random.default_rng(1)
+    smis = ["CCO", "CCCO", "CCCCO", "c1ccccc1O", "CC(=O)O", "CCC(=O)O", "CCN", "CCCN",
+            "c1ccccc1N", "CC(C)O", "CCCCCO", "c1ccccc1C", "CCOCC", "CCCCN", "CC(C)N",
+            "c1ccncc1", "CCCCCC", "CCCl", "CCBr", "CCCCCCO"]
+    for i, smi in enumerate(smis):
+        ik = f"IK{i:03d}"
+        tag = "alpha" if i < 12 else "beta"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": [tag]}
+        a, b = float(rng.normal()), float(rng.normal())
+        cid = f"c{i}"
+        services._register_job(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["x"], metadata={"inchikey": ik, "engine": "rdkit"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[cid] = [
+            {"name": "feat_a", "scope": "global", "atom_index": None, "atom_label": None, "value": a, "units": ""},
+            {"name": "feat_b", "scope": "global", "atom_index": None, "atom_label": None, "value": b, "units": ""},
+            {"name": "target", "scope": "global", "atom_index": None, "atom_label": None, "value": 2 * a - b, "units": ""},
+        ]
+    client = TestClient(create_app(services))
+
+    body = {"target": "target", "split": "random", "test_frac": 0.25, "cv_folds": 4}
+    assert client.post("/model/train", json=body).json()["n_molecules"] == 20   # whole corpus
+    assert client.post("/model/train", json={**body, "tag": "alpha"}).json()["n_molecules"] == 12
+    assert client.post("/model/train", json={**body, "tag": "beta"}).json()["n_molecules"] == 8
+
+
 def test_submit_records_conformer_source_and_options():
     services = Services(known_engines=("gaussian",))     # no executor -> records, doesn't run
     services._molecules["IK"] = {"inchikey": "IK", "canonical_smiles": "CCO", "tags": []}
