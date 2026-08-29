@@ -12,6 +12,12 @@ __pycache__/
 .venv/
 .env
 *.log
+# ...but never the checked-in QM output fixtures: the blanket rule above silently
+# kept these out of the repo, so CI had no Gaussian log to featurize and a fresh
+# clone (incl. the Docker/HF build) shipped an offline demo that could not extract
+# descriptors at all.
+!tests/fixtures/*.log
+!src/autoqchem_plus/api/samples/*.log
 mongo_profile.json
 aq_sample/
 .DS_Store

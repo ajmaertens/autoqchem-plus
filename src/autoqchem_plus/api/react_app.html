@@ -87,6 +87,10 @@
     background-size:200% 100%;animation:shimmer 1.3s ease-in-out infinite;border-radius:8px}
   /* ---- micro-interactions ---- */
   button:active:not(:disabled),.aqp-btn:active:not(:disabled),.sec:active:not(:disabled){transform:translateY(1px)}
+  /* a disabled button must read as disabled -- there was no global rule, so every
+     `disabled=${...}` button still looked and hovered like a live one */
+  button:disabled,.aqp-btn:disabled,.sec:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;filter:saturate(.6)}
+  button:disabled:hover,.aqp-btn:disabled:hover,.sec:disabled:hover{opacity:.45}
   .molcard .thumb img,.mol-hero img{animation:fadeIn .45s ease}
   .hero .glyph{animation:floatY 5s ease-in-out infinite}
   .dot-live{animation:pulse 1.4s ease-in-out infinite}
@@ -213,6 +217,33 @@
   .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
   .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
+  /* ---- narrow screens: the 280px sidebar becomes a scrolling nav rail on top.
+     Without this the shell keeps its fixed 280px column and a 375px phone is left
+     with ~95px of content. ---- */
+  @media(max-width:900px){
+    .app{grid-template-columns:1fr}
+    .sidebar{position:static;height:auto;overflow-y:visible;padding:10px 14px;
+      border-right:0;border-bottom:1px dashed var(--line);
+      display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+    .sidebar::-webkit-scrollbar{display:none}
+    /* nav group wrappers exist only to label the groups -- lift their items into the row */
+    .sidebar>div:not(.brand):not(.side-foot){display:contents}
+    .navgroup{display:none}
+    .side-foot{display:none}          /* cluster state is already in the topbar pill */
+    .brand{padding:0 10px 0 0;flex:0 0 auto}
+    .brand .name{font-size:16px}
+    .brand .name small{display:none}
+    .navitem{flex:0 0 auto;gap:8px;padding:8px 11px;margin:0;white-space:nowrap;
+      border-left:0;border-bottom:2px solid transparent;border-radius:8px 8px 0 0}
+    .navitem.active{border-left-color:transparent;border-bottom-color:var(--acc)}
+    .navitem svg{width:18px;height:18px}
+    .topbar{height:auto;padding:10px 16px;flex-wrap:wrap;gap:10px}
+    .search{order:99;width:100%;max-width:none;flex:1 0 100%}
+    .search kbd{display:none}
+    .spacer{display:none}
+    .content{padding:20px 16px 48px}
+    .page-h{font-size:23px}
+  }
 
   .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px;box-shadow:var(--shadow);
     transition:border-color .15s}
@@ -810,8 +841,6 @@ function App(){
   const dsScopeFirst=useRef(true);
   useEffect(()=>{ if(dsScopeFirst.current){dsScopeFirst.current=false;return;} browse(); },[dsScope]);
   useEffect(()=>{ if(isAdmin)loadModeration(); else setModQueue([]); },[isAdmin]);
-  useEffect(()=>{ const t=setInterval(()=>{pollCalcs();loadCampaigns();loadCampLive();},3000); pollCalcs(); return()=>clearInterval(t); },[]);
-
   const pollCalcs=useCallback(()=>{api('/calculations?limit='+RECENT_CALCS).then(setCalcs).catch(()=>{});
     api('/calculations/summary').then(setCalcSummary).catch(()=>{});},[]);
   const retryCalc=async(id,e)=>{if(e)e.stopPropagation();setRetrying(r=>({...r,[id]:true}));
@@ -823,6 +852,48 @@ function App(){
     catch(err){alert('Copy failed: '+err.message);}};
   const loadCampaigns=useCallback(()=>api('/campaigns').then(setCampaigns).catch(()=>{}),[]);
   const loadCampLive=useCallback(()=>api('/campaigns/live').then(d=>setCampLive(d&&d.active?d:null)).catch(()=>{}),[]);
+
+  // --- live job polling -------------------------------------------------------
+  // Poll only while there is something in flight, on a page that shows it, and
+  // only while the tab is visible. This used to be an unconditional 3s interval
+  // firing four requests (incl. a ~67 KB /calculations page) on every page for
+  // every visitor -- on a finished corpus that is ~2 GB/day per idle tab and
+  // nothing ever changes. Submitting refreshes the counts, which restarts it.
+  // Whether this deployment can actually run a job for the current viewer -- mirrors
+  // the server's guard (app.py _require_compute). The public Space has no shared
+  // cluster, so the submit CTAs say so instead of firing a job that never starts.
+  const canRun=!!clusterName||profiles.length>0;
+  const noComputeNote=html`<div className="hint" style=${{marginTop:'10px'}}>
+    ${user?html`No cluster attached yet — <a className="link" style=${{cursor:'pointer'}}
+        onClick=${()=>go('compute')}>connect one in Compute settings</a> and your jobs run under your own account.`
+      :html`This deployment has no shared compute. <a className="link" style=${{cursor:'pointer'}}
+        onClick=${()=>go('compute')}>Log in and attach your own cluster</a> to run calculations — browsing,
+        analysis, and export are open to everyone.`}
+  </div>`;
+  const LIVE_VIEWS={dashboard:1,calculate:1,molecule:1};
+  const cs=calcSummary.counts||{};
+  const inFlight=(cs.created||0)+(cs.submitted||0)+(cs.running||0);
+  const watching=!!(LIVE_VIEWS[view]&&(inFlight>0||campLive||campBusy));
+  useEffect(()=>{ pollCalcs(); },[pollCalcs]);          // one load so the counts are right
+  const wasWatching=useRef(false);
+  useEffect(()=>{ if(!watching){
+      // Settle on the terminal state. `watching` is derived from the summary the
+      // poll itself fetches, so the tick that sees the queue drain can stop the
+      // interval before the matching row fetch has landed -- leaving the finished
+      // job stuck at its last 'running' frame. One refresh on the way down fixes
+      // that for every interleaving.
+      if(wasWatching.current){wasWatching.current=false;pollCalcs();loadCampaigns();loadCampLive();}
+      return; }
+    wasWatching.current=true;
+    const refresh=()=>{ pollCalcs(); loadCampaigns(); loadCampLive(); };
+    const tick=()=>{ if(document.visibilityState!=='hidden')refresh(); };
+    // a backgrounded tab skips its ticks; catch up the moment it comes back rather
+    // than showing up to 3s of stale queue
+    const onVis=()=>{ if(document.visibilityState!=='hidden')refresh(); };
+    document.addEventListener('visibilitychange',onVis);
+    const t=setInterval(tick,3000);
+    return()=>{clearInterval(t);document.removeEventListener('visibilitychange',onVis);};
+  },[watching,pollCalcs,loadCampaigns,loadCampLive]);
   const runPreflight=async()=>{ if(!campCsv.trim())return alert('Paste or upload some SMILES first');
     setPreflight('loading');
     try{ setPreflight(await api('/campaigns/preflight',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -832,9 +903,11 @@ function App(){
     setCampBusy(true);
     try{ await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:campName.trim()||null,csv:campCsv,engine:campEngine})});
-      setCampName('');setCampCsv('');setPreflight(null);loadCampaigns();setView('calculate');
+      setCampName('');setCampCsv('');setPreflight(null);
+      loadCampaigns();loadCampLive();pollCalcs();   // wakes the live poll
+      setView('calculate');
     }catch(e){alert('Campaign failed: '+e.message);} setCampBusy(false); };
-  const retryCampaign=async id=>{ try{await api('/campaigns/'+id+'/retry',{method:'POST'});loadCampaigns();
+  const retryCampaign=async id=>{ try{await api('/campaigns/'+id+'/retry',{method:'POST'});loadCampaigns();pollCalcs();
     if(campOpen)openCampaign(id);}catch(e){alert('Retry failed: '+e.message);} };
   const openCampaign=id=>api('/campaigns/'+id).then(setCampOpen).catch(()=>{});
   const onCsvFile=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;
@@ -992,7 +1065,8 @@ function App(){
     ]},
   ];
   const PAGE={dashboard:['Dashboard','Your workspace at a glance'],
-    calculate:['Descriptor calculation','Submit single molecules or a CSV batch to the cluster, and watch the job queue live'],
+    calculate:['Descriptor calculation',canRun?'Submit single molecules or a CSV batch to the cluster, and watch the job queue live'
+      :'Browse the job queue — attach a cluster in Compute settings to submit your own runs'],
     molecule:['Molecule','3D structure and the descriptors extracted for it'],
     dataset:['Dataset','Browse the molecule corpus and export descriptor matrices'],
     analysis:['Analysis','Feature correlation, common substructure, and the chemical-space map'],
@@ -1203,8 +1277,9 @@ function App(){
             </div>`:''}
             <div style=${{marginTop:'12px',display:'flex',gap:'12px',alignItems:'center',flexWrap:'wrap'}}>
               <button className="sec" style=${{width:'auto',margin:0}} disabled=${!n||preflight==='loading'} onClick=${runPreflight}>${preflight==='loading'?html`<span className="spinr"></span> Checking…`:'Review batch'}</button>
-              <button style=${{width:'auto',margin:0}} disabled=${campBusy||!n||(pf&&!pf.n_valid)} onClick=${submitCampaign}>${campBusy?'Submitting…':n?`Start ${(pf?pf.n_valid:n).toLocaleString()} calculation${(pf?pf.n_valid:n)===1?'':'s'}`:'Start calculations'}</button>
-            </div></div>`;})()}`;
+              <button style=${{width:'auto',margin:0}} disabled=${!canRun||campBusy||!n||(pf&&!pf.n_valid)} onClick=${submitCampaign}>${campBusy?'Submitting…':n?`Start ${(pf?pf.n_valid:n).toLocaleString()} calculation${(pf?pf.n_valid:n)===1?'':'s'}`:'Start calculations'}</button>
+            </div>
+            ${canRun?'':noComputeNote}</div>`;})()}`;
 
   const campaignConsole=html`<div>
       ${campLive&&(()=>{
@@ -1286,8 +1361,11 @@ function App(){
       <div className="hero">
         <div className="h-txt">
           <h1>Welcome to Auto-QChem+ 👋</h1>
-          <p>An engine-agnostic DFT + MLIP platform. Draw a molecule, submit it to the cluster${engines.length?html` (${engines.map(engDisplay).join(' · ')})`:''}, and browse the descriptors it extracts.</p>
-          <button style=${{width:'auto'}} onClick=${()=>go('calculate')}>New calculation</button>
+          <p>An engine-agnostic DFT + MLIP platform.${canRun
+            ? html` Draw a molecule, submit it to the cluster${engines.length?html` (${engines.map(engDisplay).join(' · ')})`:''}, and browse the descriptors it extracts.`
+            : html` Browse ${molTotal.toLocaleString()} molecules and their${engines.length?html` ${engines.map(engDisplay).join(' · ')}`:''} descriptors,
+                map the chemical space, and export a feature matrix. To run your own calculations, attach a cluster in Compute settings.`}</p>
+          <button style=${{width:'auto'}} onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse the dataset'}</button>
         </div>
         <div className="glyph">${I.atom}</div>
       </div>
@@ -1349,7 +1427,8 @@ function App(){
           </div>`:''}
           ${engine==='mlip'?html`<div><label>MLIP model</label><select value=${mlipModel} onChange=${e=>setMlipModel(e.target.value)}>
             <option>uma-s</option><option>uma-m</option><option>esen-sm</option><option>esen-md</option><option>mace</option><option>mock</option></select></div>`:''}
-          <button onClick=${submit}>Start calculation</button>
+          <button onClick=${submit} disabled=${!canRun}>Start calculation</button>
+          ${canRun?'':noComputeNote}
           `:campaignForm}
         </section>
         ${calcCard}
@@ -1692,7 +1771,7 @@ function App(){
         <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
         <div className="spacer"></div>
         <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
-        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Public compute</b>`}</span>`;})()}
+        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Browse-only</b>`}</span>`;})()}
         ${user?html`<span className="pill">signed in as <b>${user}</b></span>
             <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
             <div className="avatar">${user[0].toUpperCase()}</div>`

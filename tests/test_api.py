@@ -73,6 +73,48 @@ def test_submit_unknown_engine_400_and_unknown_molecule_404():
     assert bad_mol.status_code == 404
 
 
+def _browse_only_services():
+    """A public deployment: engines configured, but no cluster to run them on."""
+    return Services(known_engines=("xtb",), engines={"xtb": object()}, executor=None)
+
+
+def test_submit_without_compute_409_not_a_phantom_job():
+    # Anonymous visitors used to fall past the guard and have a job recorded that
+    # sat 'submitted' forever. Refuse instead -- and record nothing.
+    client = TestClient(create_app(_browse_only_services()))
+    client.post("/molecules", json=MOL)
+    r = client.post("/calculations", json={"inchikey": MOL["inchikey"], "engine": "xtb"})
+    assert r.status_code == 409
+    assert client.get("/calculations").json() == []
+
+
+def test_submit_without_compute_409_for_logged_in_user_too():
+    services = _browse_only_services()
+    client = TestClient(create_app(services))
+    token = client.post("/auth/register", json={"username": "ada", "password": "pw"}).json()["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    client.post("/molecules", json=MOL, headers=h)
+    r = client.post("/calculations", json={"inchikey": MOL["inchikey"], "engine": "xtb"}, headers=h)
+    assert r.status_code == 409
+    assert "Compute settings" in r.json()["detail"]
+
+
+def test_campaign_without_compute_409():
+    client = TestClient(create_app(_browse_only_services()))
+    r = client.post("/campaigns", json={"name": "batch", "csv": "CCO\nCCC", "engine": "xtb"})
+    assert r.status_code == 409
+    assert client.get("/campaigns").json() == []
+
+
+def test_record_only_instance_still_records_skeleton_jobs():
+    # A Services with no engine implementations at all is the dev/test instance;
+    # it keeps recording jobs without running them.
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json=MOL)
+    r = client.post("/calculations", json={"inchikey": MOL["inchikey"], "engine": "xtb"})
+    assert r.status_code == 202 and r.json()["status"] == "submitted"
+
+
 def test_predict_with_registered_model():
     services = Services()
     # train a tiny model and register it for target 'yield'
