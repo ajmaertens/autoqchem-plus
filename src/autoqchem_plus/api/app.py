@@ -96,6 +96,28 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="admin only")
         return user
 
+    def _require_compute(user: Optional[str]) -> None:
+        """Refuse a job this deployment has nowhere to run.
+
+        Without it ``submit_calculation`` records the job and leaves it 'submitted'
+        forever (services.py "skeleton mode"), which on a public browse-only
+        deployment means the primary action silently no-ops.
+
+        A logged-in user with no cluster is always told to attach one. An anonymous
+        caller is refused on a real deployment -- one with engine implementations
+        configured -- but not on the record-only dev/test instance, which has no
+        engines at all and keeps recording skeleton jobs.
+        """
+        if services.default_compute_profile(user) is not None or services.executor is not None:
+            return
+        if user is None and not services.engines:
+            return
+        raise HTTPException(
+            status_code=409,
+            detail=("attach a compute cluster in Compute settings to run jobs" if user else
+                    "this deployment has no shared compute — log in and attach your own "
+                    "cluster in Compute settings to run jobs"))
+
     @app.get("/health", response_model=Health)
     def health():
         return Health(version=__version__, engines=list(services.known_engines),
@@ -293,11 +315,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.post("/calculations", response_model=CalculationOut, status_code=202,
               dependencies=[Depends(require_api_key)])
     def submit_calculation(calc: CalculationIn, user: Optional[str] = Depends(current_user)):
-        # A logged-in user with no cluster (and no app-wide default -> public mode)
-        # is told to attach one rather than silently no-op'ing.
-        if user and services.default_compute_profile(user) is None and services.executor is None:
-            raise HTTPException(status_code=409,
-                detail="attach a compute cluster in Compute settings to run jobs")
+        _require_compute(user)
         try:
             record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow,
                                                  conformer_source=calc.conformer_source,
@@ -342,9 +360,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.post("/calculations/{calc_id}/retry", dependencies=[Depends(require_api_key)])
     def retry_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
-        if user and services.default_compute_profile(user) is None and services.executor is None:
-            raise HTTPException(status_code=409,
-                detail="attach a compute cluster in Compute settings to run jobs")
+        _require_compute(user)
         try:
             return services.retry_calculation(calc_id, user=user)
         except KeyError:
@@ -355,6 +371,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # --- campaigns: batch featurization of many molecules (CSV upload) ---
     @app.post("/campaigns", status_code=202, dependencies=[Depends(require_api_key)])
     def create_campaign(body: CampaignIn, user: Optional[str] = Depends(current_user)):
+        _require_compute(user)          # a batch with no cluster is the same silent no-op
         rows = parse_smiles_csv(body.csv)
         if not rows:
             raise HTTPException(status_code=400, detail="no SMILES rows found in the upload")
@@ -443,7 +460,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
 
     @app.post("/campaigns/{cid}/retry", dependencies=[Depends(require_api_key)])
-    def retry_campaign(cid: str):
+    def retry_campaign(cid: str, user: Optional[str] = Depends(current_user)):
+        _require_compute(user)
         try:
             return services.retry_campaign(cid)
         except KeyError:

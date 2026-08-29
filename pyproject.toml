@@ -28,7 +28,7 @@ analytics = ["umap-learn>=0.5"]  # UMAP embedding; KMeans+silhouette clustering 
 mlip = ["torch>=2", "fairchem-core>=2", "mace-torch>=0.3", "ase>=3.22"]  # UMA/eSEN/MACE
 db = ["sqlalchemy>=2", "psycopg[binary]>=3", "boto3>=1.28", "pymongo>=4"]  # Postgres + S3 persistence
 export = ["openpyxl>=3.1"]                       # .xlsx descriptor export
-test = ["pytest>=7"]
+test = ["pytest>=7", "httpx>=0.27"]   # httpx: starlette's TestClient refuses to import without it
 all = ["autoqchem-plus[web,geom,analytics,db,export,test]"]
 
 [project.urls]
@@ -42,7 +42,9 @@ where = ["src"]
 include = ["autoqchem_plus*"]
 
 [tool.setuptools.package-data]
-"autoqchem_plus.api" = ["*.html", "static/*", "samples/*"]
+# static/* does NOT recurse -- without the explicit fonts entry the installed
+# package ships no woff2 and the deployed UI silently falls back to system fonts.
+"autoqchem_plus.api" = ["*.html", "static/*", "static/fonts/*", "samples/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
