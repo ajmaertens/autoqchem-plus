@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
@@ -105,7 +105,7 @@ class SqlStore:
             return rows
 
     @staticmethod
-    def _apply_filters(stmt, tag, smiles, formula, viewer=None):
+    def _apply_filters(stmt, tag, smiles, formula, viewer=None, q=None):
         # tags.any() -> correlated EXISTS, so no join row multiplication in counts
         if tag:
             stmt = stmt.where(Molecule.tags.any(Tag.name == tag))
@@ -113,6 +113,14 @@ class SqlStore:
             stmt = stmt.where(Molecule.formula == formula)
         if smiles:
             stmt = stmt.where(Molecule.canonical_smiles.ilike(f"%{smiles}%"))
+        if q:
+            # free-text search across the identifiers a chemist actually types:
+            # formula, SMILES, InChIKey, and tag name
+            like = f"%{q}%"
+            stmt = stmt.where(Molecule.formula.ilike(like)
+                              | Molecule.canonical_smiles.ilike(like)
+                              | Molecule.inchikey.ilike(like)
+                              | Molecule.tags.any(Tag.name.ilike(like)))
         # moderation: the shared corpus is public-only; a viewer additionally sees
         # their own staged (private) molecules. viewer="*" -> no filter (admin/all).
         if viewer == "*":
@@ -126,14 +134,15 @@ class SqlStore:
 
     def list_molecules_page(self, tag: Optional[str] = None, smiles: Optional[str] = None,
                             formula: Optional[str] = None, limit: int = 50,
-                            cursor: Optional[str] = None, viewer: Optional[str] = None) -> List[dict]:
+                            cursor: Optional[str] = None, viewer: Optional[str] = None,
+                            q: Optional[str] = None) -> List[dict]:
         """One keyset-paginated page, ordered by inchikey. ``cursor`` is the last
         inchikey of the previous page (``WHERE inchikey > cursor``) -- flat cost at
         1M, unlike OFFSET. Substructure is NOT applied here; it's an app-side
         filter on the returned page (the Postgres RDKit cartridge does it in-DB at
         scale -- see docs/modernization/scaling.md)."""
         with Session(self.engine) as s:
-            stmt = self._apply_filters(select(Molecule), tag, smiles, formula, viewer)
+            stmt = self._apply_filters(select(Molecule), tag, smiles, formula, viewer, q)
             if cursor:
                 stmt = stmt.where(Molecule.inchikey > cursor)
             stmt = stmt.order_by(Molecule.inchikey).limit(limit)
@@ -143,9 +152,10 @@ class SqlStore:
                      "contributor": m.contributor} for m in s.scalars(stmt)]
 
     def count_molecules(self, tag: Optional[str] = None, smiles: Optional[str] = None,
-                        formula: Optional[str] = None, viewer: Optional[str] = None) -> int:
+                        formula: Optional[str] = None, viewer: Optional[str] = None,
+                        q: Optional[str] = None) -> int:
         with Session(self.engine) as s:
-            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula, viewer)
+            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula, viewer, q)
             return int(s.scalar(stmt) or 0)
 
     def set_public(self, inchikey: str, tag: Optional[str] = None) -> bool:
@@ -364,6 +374,49 @@ class SqlStore:
                            for d in (confs[0].descriptors if confs else [])]
             geoms = [{"energy_h": c.energy, "xyz": c.geometry_xyz} for c in confs if c.geometry_xyz]
             return {"descriptors": descriptors, "conformers": geoms, "energy_h": calc.energy_h}
+
+    def calc_descriptors_batch(self, external_ids: "List[str]") -> "Dict[str, list]":
+        """Descriptors for many calcs in a fixed number of queries.
+
+        ``calc_payload`` is one session + query per calc, which made a descriptor
+        export N round-trips -- 26s for a 2,048-molecule tag on the production RDS.
+        Descriptors come from the first conformer (same rule as calc_payload), and
+        geometry is deliberately NOT fetched: the export never reads it.
+        Returns {external_id: [descriptor rows]} plus {} for ids with no data.
+        """
+        out: "Dict[str, list]" = {}
+        ids = [i for i in dict.fromkeys(external_ids) if i]
+        if not ids:
+            return out
+        with Session(self.engine) as s:
+            for chunk in (ids[i:i + 500] for i in range(0, len(ids), 500)):   # bound the IN list
+                calcs = s.execute(
+                    select(Calculation.id, Calculation.external_id)
+                    .where(Calculation.external_id.in_(chunk))).all()
+                if not calcs:
+                    continue
+                by_calc_id = {cid: ext for cid, ext in calcs}
+                # first conformer per calc (descriptors hang off it)
+                confs = s.execute(
+                    select(Conformer.id, Conformer.calculation_id, Conformer.conf_index)
+                    .where(Conformer.calculation_id.in_(list(by_calc_id)))
+                    .order_by(Conformer.calculation_id, Conformer.conf_index)).all()
+                first: "Dict[int, int]" = {}
+                for conf_id, calc_id, _ix in confs:
+                    first.setdefault(calc_id, conf_id)
+                if not first:
+                    continue
+                conf_to_ext = {conf_id: by_calc_id[calc_id] for calc_id, conf_id in first.items()}
+                rows = s.execute(
+                    select(Descriptor.conformer_id, Descriptor.name, Descriptor.scope,
+                           Descriptor.atom_index, Descriptor.atom_label,
+                           Descriptor.value, Descriptor.units)
+                    .where(Descriptor.conformer_id.in_(list(conf_to_ext)))).all()
+                for conf_id, name, scope, atom_index, atom_label, value, units in rows:
+                    out.setdefault(conf_to_ext[conf_id], []).append(
+                        {"name": name, "scope": scope, "atom_index": atom_index,
+                         "atom_label": atom_label, "value": value, "units": units})
+        return out
 
     # --- small key/JSON app state (users, projects) ---
     def get_state(self, key: str):

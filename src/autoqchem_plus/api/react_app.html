@@ -996,6 +996,7 @@ function App(){
   const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
+  const [qApplied,setQApplied]=useState('');   // debounced: what the server is actually filtering on
   const [dsMethods,setDsMethods]=useState(null); const [featCols,setFeatCols]=useState(null);
   const [dsCursor,setDsCursor]=useState(null); const [dsTotal,setDsTotal]=useState(0); const [dsMore,setDsMore]=useState(false);
   const [molTotal,setMolTotal]=useState(0);   // global molecule count (unfiltered) for nav/dashboard
@@ -1022,6 +1023,13 @@ function App(){
   const [cpNew,setCpNew]=useState(null); const [cpTest,setCpTest]=useState({}); const [cpBusy,setCpBusy]=useState(false);
 
   useEffect(()=>{ const t=setTimeout(()=>setPreviewSmiles(smiles.trim()),350); return()=>clearTimeout(t); },[smiles]);
+  useEffect(()=>{ const t=setTimeout(()=>setQApplied(q),300); return()=>clearTimeout(t); },[q]);
+  const qFirst=useRef(true);
+  useEffect(()=>{ if(qFirst.current){qFirst.current=false;return;} browse(); },[qApplied]);
+  // the ⌘K badge in the search field advertised a shortcut that was never bound
+  useEffect(()=>{ const h=e=>{ if((e.metaKey||e.ctrlKey)&&(e.key==='k'||e.key==='K')){
+      e.preventDefault(); const el=document.querySelector('.search input'); if(el){el.focus();el.select();} } };
+    window.addEventListener('keydown',h); return()=>window.removeEventListener('keydown',h); },[]);
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);
       setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);}).catch(()=>setFeatures([]));
@@ -1105,7 +1113,8 @@ function App(){
   const refreshMols=()=>api('/molecules').then(m=>{if(m.length)drawMol(m[m.length-1])});
   const loadTags=()=>api('/tags').then(setTagList).catch(()=>{});
   const drawMol=m=>setMol(m);
-  const query=()=>{const p=new URLSearchParams();if(dsTag)p.set('tag',dsTag);if(dsSub.trim())p.set('substructure',dsSub.trim());return p;};
+  const query=()=>{const p=new URLSearchParams();if(dsTag)p.set('tag',dsTag);if(dsSub.trim())p.set('substructure',dsSub.trim());
+    if(qApplied.trim())p.set('q',qApplied.trim());return p;};
   const browse=()=>{api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':'')).then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});loadDatasetMethods();};
   const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}api('/dataset/methods?'+query().toString()).then(setDsMethods).catch(()=>setDsMethods(null));};
   const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
@@ -1292,9 +1301,9 @@ function App(){
   useEffect(()=>{ if(view!=='molecule'||!sel)return; const want=hashFor('molecule',{id:sel});
     if(location.hash!==want)history.replaceState(null,'',want); },[sel,view]);
   const onSearch=e=>{setQ(e.target.value);if(view!=='dataset')go('dataset');};
-  const ql=q.trim().toLowerCase();
-  const shown=ql?dataset.filter(m=>[(m.formula||''),(m.canonical_smiles||''),(m.inchikey||''),...(m.tags||[])]
-    .join(' ').toLowerCase().includes(ql)):dataset;
+  // `dataset` is the server's answer for the current query. This used to be a filter
+  // over the ~48 loaded rows, so a 51,891-molecule corpus could report "3 matches".
+  const shown=dataset;
 
   const NAV=[
     {group:'Workspace',items:[
@@ -1705,7 +1714,8 @@ function App(){
         <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
-      ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Filter “${q}” — ${shown.length} of ${dataset.length} loaded match.</div>`:
+      ${qApplied.trim()?html`<div className="hint">Search “${qApplied.trim()}” — <b>${dsTotal.toLocaleString()}</b>${' '}
+          match${dsTotal===1?'':'es'} in the corpus${dsTotal>dataset.length?html`, showing the first ${dataset.length}`:''}.</div>`:
         html`<div className="hint">Showing ${dataset.length.toLocaleString()} of ${dsTotal.toLocaleString()} molecules.${dsCursor?html` Narrow with a <b style=${{color:'var(--ink)'}}>tag</b> or <b style=${{color:'var(--ink)'}}>substructure</b> filter above — or keep loading pages.`:''}</div>`}
       ${datasetMethodsCard}
       <div className="grid">${shown.length?shown.map(m=>html`<button key=${m.inchikey} type="button" className="molcard"
@@ -1731,7 +1741,7 @@ function App(){
             ${s.status==='pending'?html`<button className="del-mol" style=${{margin:0}} onClick=${()=>withdrawSubmission(s.id)}>Withdraw</button>`:''}
           </div>`)}</div>`:''}
       </div>`:''}
-      ${dsCursor&&!ql?html`<div style=${{textAlign:'center',marginTop:'14px'}}><button className="sec" style=${{width:'auto'}} disabled=${dsMore} onClick=${loadMore}>${dsMore?'Loading…':`Load more (${dataset.length} of ${dsTotal})`}</button></div>`:''}
+      ${dsCursor?html`<div style=${{textAlign:'center',marginTop:'14px'}}><button className="sec" style=${{width:'auto'}} disabled=${dsMore} onClick=${loadMore}>${dsMore?'Loading…':`Load more (${dataset.length} of ${dsTotal})`}</button></div>`:''}
       <div className="divide">
         <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptor matrix</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
