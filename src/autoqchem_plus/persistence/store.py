@@ -105,7 +105,8 @@ class SqlStore:
             return rows
 
     @staticmethod
-    def _apply_filters(stmt, tag, smiles, formula, viewer=None, q=None):
+    def _apply_filters(stmt, tag, smiles, formula, viewer=None, q=None,
+                       level_of_theory=None, conformer_source=None):
         # tags.any() -> correlated EXISTS, so no join row multiplication in counts
         if tag:
             stmt = stmt.where(Molecule.tags.any(Tag.name == tag))
@@ -113,6 +114,14 @@ class SqlStore:
             stmt = stmt.where(Molecule.formula == formula)
         if smiles:
             stmt = stmt.where(Molecule.canonical_smiles.ilike(f"%{smiles}%"))
+        # Narrow a tag to ONE method so the selection is internally consistent:
+        # a tag can span years of submissions at different levels of theory.
+        if level_of_theory:
+            stmt = stmt.where(Molecule.calculations.any(
+                Calculation.level_of_theory == level_of_theory))
+        if conformer_source:
+            stmt = stmt.where(Molecule.calculations.any(
+                Calculation.conformer_source == conformer_source))
         if q:
             # free-text search across the identifiers a chemist actually types:
             # formula, SMILES, InChIKey, and tag name
@@ -135,14 +144,16 @@ class SqlStore:
     def list_molecules_page(self, tag: Optional[str] = None, smiles: Optional[str] = None,
                             formula: Optional[str] = None, limit: int = 50,
                             cursor: Optional[str] = None, viewer: Optional[str] = None,
-                            q: Optional[str] = None) -> List[dict]:
+                            q: Optional[str] = None, level_of_theory: Optional[str] = None,
+                            conformer_source: Optional[str] = None) -> List[dict]:
         """One keyset-paginated page, ordered by inchikey. ``cursor`` is the last
         inchikey of the previous page (``WHERE inchikey > cursor``) -- flat cost at
         1M, unlike OFFSET. Substructure is NOT applied here; it's an app-side
         filter on the returned page (the Postgres RDKit cartridge does it in-DB at
         scale -- see docs/modernization/scaling.md)."""
         with Session(self.engine) as s:
-            stmt = self._apply_filters(select(Molecule), tag, smiles, formula, viewer, q)
+            stmt = self._apply_filters(select(Molecule), tag, smiles, formula, viewer, q,
+                                       level_of_theory, conformer_source)
             if cursor:
                 stmt = stmt.where(Molecule.inchikey > cursor)
             stmt = stmt.order_by(Molecule.inchikey).limit(limit)
@@ -153,9 +164,11 @@ class SqlStore:
 
     def count_molecules(self, tag: Optional[str] = None, smiles: Optional[str] = None,
                         formula: Optional[str] = None, viewer: Optional[str] = None,
-                        q: Optional[str] = None) -> int:
+                        q: Optional[str] = None, level_of_theory: Optional[str] = None,
+                        conformer_source: Optional[str] = None) -> int:
         with Session(self.engine) as s:
-            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula, viewer, q)
+            stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula,
+                                       viewer, q, level_of_theory, conformer_source)
             return int(s.scalar(stmt) or 0)
 
     def set_public(self, inchikey: str, tag: Optional[str] = None) -> bool:

@@ -510,7 +510,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
                           smiles: Optional[str] = None, limit: int = 48,
                           cursor: Optional[str] = None, scope: str = "public",
-                          q: Optional[str] = None,
+                          q: Optional[str] = None, level_of_theory: Optional[str] = None,
+                          conformer_source: Optional[str] = None,
                           user: Optional[str] = Depends(current_user)):
         # Keyset-paginated: returns {items, next_cursor, total}. Bounded work per
         # request so this scales to the full corpus (docs/modernization/scaling.md).
@@ -519,18 +520,25 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         try:
             return services.browse_molecules_page(tag=tag, substructure=substructure,
                                                   smiles=smiles, limit=limit, cursor=cursor,
-                                                  viewer=viewer, q=q)
+                                                  viewer=viewer, q=q,
+                                                  level_of_theory=level_of_theory,
+                                                  conformer_source=conformer_source)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/dataset/methods")
     def dataset_methods(tag: Optional[str] = None, substructure: Optional[str] = None,
-                        smiles: Optional[str] = None):
+                        smiles: Optional[str] = None, q: Optional[str] = None,
+                        level_of_theory: Optional[str] = None,
+                        conformer_source: Optional[str] = None):
         try:
-            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q,
+                                             level_of_theory=level_of_theory,
+                                             conformer_source=conformer_source)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        return services.dataset_methods(mols)
+        return services.dataset_methods(mols, level_of_theory=level_of_theory,
+                                        conformer_source=conformer_source)
 
     @app.get("/analytics/dataset", dependencies=[Depends(_feature_gate("analysis"))],
               include_in_schema=analysis_on)
@@ -588,6 +596,30 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
         return Response(content=svg, media_type="image/svg+xml")
 
+    @app.get("/dataset/substructure")
+    def dataset_substructure(tag: Optional[str] = None, substructure: Optional[str] = None,
+                             smiles: Optional[str] = None, q: Optional[str] = None,
+                             level_of_theory: Optional[str] = None,
+                             conformer_source: Optional[str] = None,
+                             smarts: Optional[str] = None):
+        """The dataset's common core and its per-core-atom descriptor statistics.
+
+        This is a property OF a dataset -- which core its molecules share and what
+        the descriptors do at each core position -- so it lives with the dataset
+        rather than in the (currently parked) analysis area."""
+        if not (tag or substructure or smiles or q):
+            raise HTTPException(status_code=400,
+                                detail="select a dataset first — a common core is found within one dataset")
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q,
+                                             level_of_theory=level_of_theory,
+                                             conformer_source=conformer_source)
+            return services.substructure_features(mols, smarts=smarts,
+                                                  level_of_theory=level_of_theory,
+                                                  conformer_source=conformer_source)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.get("/dataset/features")
     def dataset_features(tag: Optional[str] = None, substructure: Optional[str] = None,
                          smiles: Optional[str] = None, preset: str = "all",
@@ -601,10 +633,15 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/export/descriptors.csv", include_in_schema=False)
     def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
                            smiles: Optional[str] = None, preset: str = "min_max",
-                           aggregation: str = "boltzmann", q: Optional[str] = None):
+                           aggregation: str = "boltzmann", q: Optional[str] = None,
+                           level_of_theory: Optional[str] = None,
+                           conformer_source: Optional[str] = None,
+                           include_core: bool = False):
         try:
-            # q so the CSV matches exactly what the browser is showing
-            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q)
+            # q + method so the CSV is exactly the selection the browser showed
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q,
+                                             level_of_theory=level_of_theory,
+                                             conformer_source=conformer_source)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if len(mols) > MAX_EXPORT_MOLECULES:
@@ -614,7 +651,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                 status_code=400,
                 detail=(f"this selection has {len(mols):,} molecules; one export is limited to "
                         f"{MAX_EXPORT_MOLECULES:,}. Narrow it with a tag or substructure filter."))
-        columns, rows = services.export_descriptor_matrix(mols, preset=preset, aggregation=aggregation)
+        columns, rows = services.export_descriptor_matrix(
+            mols, preset=preset, aggregation=aggregation, include_substructure=include_core,
+            level_of_theory=level_of_theory, conformer_source=conformer_source)
         csv_text = services.matrix_csv(columns, rows)
         fname = f"descriptors_{preset}_{aggregation}.csv"
         return Response(content=csv_text, media_type="text/csv",

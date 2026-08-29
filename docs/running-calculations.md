@@ -1,0 +1,62 @@
+# Running your own calculations
+
+Auto-QChem+ has **no shared compute pool**. You attach your own HPC account, and your jobs
+run there, under your identity, using your allocation. Nobody else's jobs run on your
+account and yours do not run on anyone else's.
+
+## 1. Create an account
+
+**Create account** in the top bar. An account gives you projects, the ability to stage your
+own molecules, and compute settings.
+
+## 2. Connect your cluster
+
+Go to **Compute** and add a cluster. Supported schedulers:
+
+| Preset | Scheduler | Host |
+|---|---|---|
+| Hoffman2 (UCLA) | SGE/UGE | `hoffman2.idre.ucla.edu` |
+| Other SGE/UGE cluster | SGE/UGE | you supply |
+| SLURM cluster | SLURM | you supply |
+
+You provide your **username on that cluster** and, optionally, a scratch directory.
+
+Auto-QChem+ then generates an SSH keypair and shows you the **public** key. Add it to
+`~/.ssh/authorized_keys` on your cluster. The private key is encrypted at rest and never
+leaves the server.
+
+> Use a **shared** scratch path, not `/tmp`. On most clusters `/tmp` is local to each node,
+> so a compute node cannot see files staged there by the login node. The presets fill in a
+> sensible default.
+
+**Test connection** verifies SSH before you submit anything real.
+
+## 3. Submit
+
+On **Calculate**:
+
+- **Single molecule** — type or draw a SMILES, choose an engine, conformer source and
+  number of conformers, and for DFT the functional, basis set and solvation model.
+- **Batch campaign** — paste or upload a CSV of SMILES. **Review batch** validates
+  everything and shows what will run before anything is submitted.
+
+The job queue shows live status per job — queued, running, done or failed — with the level
+of theory each one used.
+
+## 4. When something fails
+
+Failures are classified rather than dumped as a stack trace: the queue explains what went
+wrong and whether it is retryable, with a **Retry** button where it is.
+
+## Engines
+
+| Engine | Use |
+|---|---|
+| **Gaussian 16** | Full DFT descriptor set, chained `opt → freq → SP → TD-DFT → NMR` |
+| **ORCA** | Same chained workflow, open licence |
+| **xTB** | GFN2 semiempirical — fast, good for large screens |
+| **CREST** | Conformer generation (a conformer source, not a QM engine) |
+| **MLIP** | UMA / eSEN / MACE, where configured |
+
+Availability depends on what is installed on *your* cluster; the app shows what the
+deployment knows about.
