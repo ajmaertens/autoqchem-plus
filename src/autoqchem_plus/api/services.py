@@ -135,6 +135,17 @@ class Services:
         # mean/std are stable well under a hundred molecules.
         self._mcs_cap = int(os.environ.get("AQP_MCS_CAP", "150"))
         self._mcs_cache: Dict[str, dict] = {}
+        # A substructure filter parses EVERY molecule's SMILES with RDKit, so the
+        # whole corpus is rescanned on each request -- including every page of the
+        # same query. Cache which inchikeys match a SMARTS, keyed by corpus version
+        # so an add/delete invalidates it. Bounded: SMARTS come from user input.
+        self._smarts_cache: "Dict[str, tuple]" = {}
+        self._smarts_cache_max = int(os.environ.get("AQP_SMARTS_CACHE", "32"))
+        self._corpus_version = 0
+        # Deriving the descriptor VOCABULARY does not need the analytics sample:
+        # the column set is stable, but building the matrix for 3000 molecules to
+        # read off its column names cost ~16s on the 52k corpus.
+        self._feature_cols_cap = int(os.environ.get("AQP_FEATURE_COLS_CAP", "400"))
         self._engines = self.engines or {}
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
@@ -191,6 +202,7 @@ class Services:
         # per-calc data loads on demand via _descriptors_for / _conformers_for.
         data = self.store.hydrate_light() if self._lazy else self.store.hydrate()
         for m in data["molecules"]:
+            self._corpus_version += 1                 # invalidates _smarts_cache
             self._molecules[m["inchikey"]] = {
                 "inchikey": m["inchikey"], "canonical_smiles": m["canonical_smiles"],
                 "inchi": m.get("inchi"), "formula": m.get("formula"), "tags": (m.get("tags") or [])}
@@ -522,6 +534,7 @@ class Services:
             m = self.store.get_molecule(inchikey)     # read-through; cache metadata (small)
             if m is not None:
                 self._molecules[inchikey] = m
+                self._corpus_version += 1             # invalidates _smarts_cache
         if m is None:
             raise MoleculeNotFound(inchikey)
         return m
@@ -546,6 +559,7 @@ class Services:
             payload["visibility"] = new_vis
             payload["contributor"] = contributor if new_vis == "private" else None
         self._molecules[payload["inchikey"]] = payload
+        self._corpus_version += 1                     # invalidates _smarts_cache
         if self.store is not None:                     # durable mirror (optional)
             self.store.upsert_molecule(
                 payload["inchikey"], payload["canonical_smiles"],
@@ -573,6 +587,7 @@ class Services:
             self._calc_has_desc.pop(cid, None)
         self._calc_ids_by_ik.pop(inchikey, None)       # drop the index entry too
         self._molecules.pop(inchikey, None)
+        self._corpus_version += 1                     # invalidates _smarts_cache
         for proj in self._projects.values():
             proj.get("molecules", set()).discard(inchikey)
         if self.store is not None:
@@ -598,12 +613,7 @@ class Services:
                          smiles: Optional[str] = None, viewer: Optional[str] = None) -> List[dict]:
         """Filtered, enriched molecule list for the dataset browser. ``viewer`` gates
         moderation visibility (None -> public-only shared corpus)."""
-        smarts = None
-        if substructure:
-            from rdkit import Chem
-            smarts = Chem.MolFromSmarts(substructure)
-            if smarts is None:
-                raise ValueError(f"invalid SMARTS: {substructure}")
+        matched = self._smarts_matches(substructure) if substructure else None
 
         rows = []
         for ik, m in self._molecules.items():
@@ -613,10 +623,30 @@ class Services:
                 continue
             if smiles and smiles.lower() not in m["canonical_smiles"].lower():
                 continue
-            if smarts is not None and not self._matches_smarts(m["canonical_smiles"], smarts):
+            if matched is not None and ik not in matched:
                 continue
             rows.append(self._dataset_row(ik, m))
         return rows
+
+    def _smarts_matches(self, substructure: str) -> "frozenset":
+        """Inchikeys whose structure contains ``substructure``, cached per corpus
+        version. The scan itself is O(corpus) with an RDKit parse per molecule, so
+        without this every page of one query pays the full cost again."""
+        from rdkit import Chem
+
+        key = substructure
+        hit = self._smarts_cache.get(key)
+        if hit is not None and hit[0] == self._corpus_version:
+            return hit[1]
+        smarts = Chem.MolFromSmarts(substructure)
+        if smarts is None:
+            raise ValueError(f"invalid SMARTS: {substructure}")
+        found = frozenset(ik for ik, m in self._molecules.items()
+                          if self._matches_smarts(m["canonical_smiles"], smarts))
+        if len(self._smarts_cache) >= self._smarts_cache_max:
+            self._smarts_cache.pop(next(iter(self._smarts_cache)))     # oldest out
+        self._smarts_cache[key] = (self._corpus_version, found)
+        return found
 
     def _dataset_row(self, ik: str, m: dict) -> dict:
         """One enriched dataset-browser row (calc count + representative calc).
@@ -2227,7 +2257,7 @@ class Services:
 
     def dataset_feature_columns(self, molecules: list, preset: str = "all",
                                 aggregation: str = "mean") -> dict:
-        molecules, sampled = self._cap_selection(molecules)   # bound the pivot at scale (P3)
+        molecules, sampled = self._cap_selection(molecules, cap=self._feature_cols_cap)
         columns, _ = self.export_descriptor_matrix(molecules, preset=preset,
                                                    aggregation=aggregation, include_substructure=True)
         # Base descriptor names grouped by their TRUE scope (from the raw rows) --

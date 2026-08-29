@@ -46,6 +46,19 @@ from .services import (
 )
 
 
+#: Public GETs run on one worker, so any one of them can hold the whole app.
+#: The longest SMILES in the 52k legacy corpus is 278 chars, so 600 is generous
+#: while still refusing the pathological input that made /render/svg burn 36s.
+MAX_SMILES_LEN = int(os.environ.get("AQP_MAX_SMILES_LEN", "600"))
+#: One /calculations page. The route used to treat limit<=0 as "no limit", which
+#: returned all 51,891 rows (16.8 MB) -- exactly what its own comment forbade.
+MAX_CALC_PAGE = int(os.environ.get("AQP_MAX_CALC_PAGE", "500"))
+#: Molecules in one CSV export. An unfiltered export of the 52k corpus took 38s
+#: and 16.6 MB; the largest real tag is 4,129 molecules, so this refuses the
+#: corpus-wide dump without breaking any dataset-scoped export.
+MAX_EXPORT_MOLECULES = int(os.environ.get("AQP_MAX_EXPORT_MOLECULES", "5000"))
+
+
 def _require_api_key_factory(services: Services):
     def require_api_key(x_api_key: Optional[str] = Header(default=None)):
         # If no key is configured, writes are open (dev mode). Configure
@@ -135,7 +148,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def health():
         return Health(version=__version__, engines=list(services.known_engines),
                       executor=(services.executor.name if services.executor else None),
-                      features=sorted(services.features))
+                      features=sorted(services.features),
+                      export_max_molecules=MAX_EXPORT_MOLECULES)
 
     # --- auth ---
     @app.post("/auth/register", response_model=TokenOut)
@@ -352,10 +366,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/calculations", response_model=List[CalculationOut])
     def list_calculations(limit: int = 200, inchikey: Optional[str] = None):
-        # Bounded by default: the corpus holds tens of thousands of legacy calcs,
-        # so an unbounded dump is a multi-MB, multi-second response that the job
-        # queue must never fetch (use /calculations/summary for totals).
-        return services.list_calculations(limit=limit if limit > 0 else None,
+        # Always bounded: the corpus holds tens of thousands of legacy calcs, so an
+        # unbounded dump is a multi-MB, multi-second response that the job queue must
+        # never fetch (use /calculations/summary for totals). limit<=0 used to mean
+        # "no limit" and returned the whole corpus.
+        return services.list_calculations(limit=max(1, min(int(limit), MAX_CALC_PAGE)),
                                           inchikey=inchikey)
 
     @app.get("/calculations/summary")
@@ -563,6 +578,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/substructure/svg", include_in_schema=False)
     def substructure_svg(smarts: str):
+        if len(smarts) > MAX_SMILES_LEN:
+            raise HTTPException(status_code=400,
+                                detail=f"SMARTS too long ({len(smarts)} chars; limit {MAX_SMILES_LEN})")
         try:
             svg = services.substructure_svg(smarts)
         except ValueError as exc:
@@ -587,6 +605,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        if len(mols) > MAX_EXPORT_MOLECULES:
+            # Refuse rather than truncate: a silently short descriptor matrix is
+            # worse than no matrix at all.
+            raise HTTPException(
+                status_code=400,
+                detail=(f"this selection has {len(mols):,} molecules; one export is limited to "
+                        f"{MAX_EXPORT_MOLECULES:,}. Narrow it with a tag or substructure filter."))
         columns, rows = services.export_descriptor_matrix(mols, preset=preset, aggregation=aggregation)
         csv_text = services.matrix_csv(columns, rows)
         fname = f"descriptors_{preset}_{aggregation}.csv"
@@ -613,6 +638,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         """2D depiction of an arbitrary SMILES -- powers the live preview as the
         user types and the structural difference map. ``highlight`` colours atoms:
         "idx:rrggbb,idx:rrggbb" (hex). Never 500s on bad input."""
+        if len(smiles) > MAX_SMILES_LEN:
+            raise HTTPException(status_code=400,
+                                detail=f"SMILES too long ({len(smiles)} chars; limit {MAX_SMILES_LEN})")
         highlights = None
         if highlight:
             highlights = {}

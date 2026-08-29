@@ -1424,3 +1424,75 @@ def test_ssh_control_path_configurable(monkeypatch, tmp_path):
     assert str(tmp_path / "ctl") in r._ctl and r._ctl.endswith("aqp_cm_%C")
     assert (tmp_path / "ctl").is_dir()                      # created
     assert any("ControlPath=" + r._ctl == o for o in r._opts())
+
+
+# --- availability bounds: every one of these is an anonymous GET on a single worker ---
+
+def test_calculations_limit_is_always_bounded():
+    """limit<=0 used to mean 'no limit' and returned the whole corpus (16.8 MB on
+    production). Every value is now clamped."""
+    from autoqchem_plus.api import app as app_module
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    for i in range(30):
+        ik = f"IK{i:03d}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": []}
+        services._register_job(f"c{i}", JobRecord(
+            spec=JobSpec(name=f"c{i}", command=["x"], metadata={"inchikey": ik, "engine": "xtb"}),
+            status=JobStatus.DONE, executor="local"))
+    client = TestClient(create_app(services))
+
+    assert len(client.get("/calculations").json()) == 30            # under the cap: all of them
+    for bad in (0, -1, -999):
+        assert len(client.get(f"/calculations?limit={bad}").json()) == 1, bad
+    # and an oversized request is clamped rather than honoured
+    assert len(client.get("/calculations?limit=999999").json()) <= app_module.MAX_CALC_PAGE
+
+
+def test_export_refuses_an_oversized_selection(monkeypatch):
+    """Refusing beats truncating: a silently short descriptor matrix is worse than none."""
+    from autoqchem_plus.api import app as app_module
+
+    services = Services()
+    for i in range(6):
+        ik = f"IK{i:03d}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": ["demo"]}
+    client = TestClient(create_app(services))
+
+    monkeypatch.setattr(app_module, "MAX_EXPORT_MOLECULES", 3)
+    r = client.get("/export/descriptors.csv")
+    assert r.status_code == 400
+    assert "6" in r.json()["detail"] and "3" in r.json()["detail"]   # names both numbers
+    monkeypatch.setattr(app_module, "MAX_EXPORT_MOLECULES", 100)
+    assert client.get("/export/descriptors.csv").status_code == 200
+
+
+def test_render_svg_rejects_a_pathological_smiles():
+    """A 4000-carbon chain rendered a 2 MB SVG in 36s, unauthenticated."""
+    from autoqchem_plus.api import app as app_module
+
+    client = TestClient(create_app(Services()))
+    assert client.get("/render/svg?smiles=CCO").status_code == 200
+    long_smiles = "C" * (app_module.MAX_SMILES_LEN + 1)
+    r = client.get(f"/render/svg?smiles={long_smiles}")
+    assert r.status_code == 400 and "too long" in r.json()["detail"]
+    assert client.get(f"/substructure/svg?smarts={long_smiles}").status_code == 400
+
+
+def test_substructure_matches_are_cached_and_invalidated():
+    """The filter is O(corpus) with an RDKit parse per molecule, so every page of one
+    query used to pay the full scan again."""
+    services = Services()
+    for i, smi in enumerate(["CCO", "CCCO", "c1ccccc1", "CCN"]):
+        services._molecules[f"IK{i}"] = {"inchikey": f"IK{i}", "canonical_smiles": smi, "tags": []}
+
+    first = {m["inchikey"] for m in services.browse_molecules(substructure="[OX2H]")}
+    assert first == {"IK0", "IK1"}
+    assert "[OX2H]" in services._smarts_cache
+    assert {m["inchikey"] for m in services.browse_molecules(substructure="[OX2H]")} == first
+
+    # adding a molecule must invalidate, not serve a stale match set
+    services.add_molecule({"canonical_smiles": "CCCCO"})
+    grown = {m["inchikey"] for m in services.browse_molecules(substructure="[OX2H]")}
+    assert len(grown) == 3
