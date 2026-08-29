@@ -14,9 +14,9 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install (core + web + geom + db + export + test extras)
+      - name: Install (core + web + geom + db + export + test + docs extras)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[web,geom,db,export,test]"
+          pip install -e ".[web,geom,db,export,test,docs]"
       - name: Run tests
         run: pytest -q

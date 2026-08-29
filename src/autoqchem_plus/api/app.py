@@ -91,6 +91,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def index():
         return _page("react_app.html")           # React + Mol* SPA (Phase D)
 
+    @app.get("/guide", response_class=HTMLResponse, include_in_schema=False)
+    def guide():
+        """User documentation, built from docs/*.md by scripts/build_guide.py.
+
+        The repo is private so GitHub Pages is unavailable; the public deployment is
+        where outside users actually are, so the guide ships with the app."""
+        return _page("guide.html")
+
     @app.get("/legacy", response_class=HTMLResponse, include_in_schema=False)
     def legacy():
         return _page("frontend.html")             # classic vanilla SPA
