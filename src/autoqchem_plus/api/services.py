@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from ..execute import InMemoryJobStore, JobRecord, JobSpec, JobStatus
 from ..model import BootstrapEnsembleRegressor
@@ -82,15 +82,33 @@ class _FittedModel:
     record: ModelRecord
 
 
+#: Feature areas that are OFF unless explicitly enabled. Analysis and property
+#: prediction are parked while their scientific details are reviewed, so the public
+#: app ships as a calculation manager + dataset viewer. The code stays here and stays
+#: tested -- enable with ``AQP_FEATURES=analysis,predict``.
+OPTIONAL_FEATURES = ("analysis", "predict")
+
+
+def _features_from_env() -> "FrozenSet[str]":
+    raw = os.environ.get("AQP_FEATURES", "")
+    return frozenset(f.strip().lower() for f in raw.split(",") if f.strip())
+
+
 @dataclass
 class Services:
     api_key: Optional[str] = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
+    #: enabled optional features (see OPTIONAL_FEATURES); empty = core app only
+    features: "FrozenSet[str]" = field(default_factory=_features_from_env)
     known_engines: Tuple[str, ...] = ("xtb", "orca", "crest")
     #: optional real execution backend; when set, submitted calcs actually run
     executor: Optional[object] = None
     engines: Optional[Dict[str, object]] = None      # engine name -> Engine instance
     run_root: Optional[str] = None                   # local dir for job workdirs
     store: Optional[object] = None                   # optional SqlStore for durability
+
+    def has_feature(self, name: str) -> bool:
+        """Whether an optional feature area is enabled on this deployment."""
+        return name in self.features
 
     def __post_init__(self) -> None:
         import tempfile

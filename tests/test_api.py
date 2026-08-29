@@ -15,6 +15,10 @@ from autoqchem_plus.model import BootstrapEnsembleRegressor  # noqa: E402
 from autoqchem_plus.model.registry import ModelRecord         # noqa: E402
 
 
+#: analysis + property prediction are opt-in (services.OPTIONAL_FEATURES); tests that
+#: exercise them say so, which also keeps them running in CI while the UI is parked.
+OPT_FEATURES = frozenset({"analysis", "predict"})
+
 MOL = {"inchikey": "AAAAAAAAAAAAAA-AAAAAAAAAA", "canonical_smiles": "CCO",
        "inchi": "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3", "formula": "C2H6O"}
 
@@ -73,6 +77,39 @@ def test_submit_unknown_engine_400_and_unknown_molecule_404():
     assert bad_mol.status_code == 404
 
 
+def test_optional_features_are_off_by_default():
+    """Analysis and prediction are parked: the core app is a calculation manager +
+    dataset viewer until they are reviewed. Off unless AQP_FEATURES asks for them."""
+    client = TestClient(create_app(Services()))
+    assert client.get("/health").json()["features"] == []
+    for path in ("/analytics/dataset?tag=x", "/analytics/substructure?tag=x",
+                 "/analytics/series?tag=x", "/model/targets"):
+        assert client.get(path).status_code == 404, path
+    assert client.post("/model/train", json={"target": "x"}).status_code == 404
+    assert client.post("/predict", json={"target": "x", "features": {}}).status_code == 404
+    # ...and absent from the API docs, so nobody builds against a parked endpoint
+    paths = client.get("/openapi.json").json()["paths"]
+    assert not [p for p in paths if p.startswith(("/analytics", "/model", "/predict"))]
+    # the dataset viewer's own endpoints are unaffected
+    assert client.get("/dataset/methods").status_code == 200
+    assert client.get("/dataset/features").status_code == 200
+
+
+def test_optional_features_can_be_enabled():
+    client = TestClient(create_app(Services(features=OPT_FEATURES)))
+    assert set(client.get("/health").json()["features"]) == {"analysis", "predict"}
+    assert client.get("/analytics/dataset?tag=nope").status_code != 404
+    paths = client.get("/openapi.json").json()["paths"]
+    assert {"/analytics/dataset", "/model/train", "/predict"} <= set(paths)
+
+
+def test_one_feature_can_be_enabled_without_the_other():
+    client = TestClient(create_app(Services(features=frozenset({"analysis"}))))
+    assert client.get("/health").json()["features"] == ["analysis"]
+    assert client.get("/analytics/dataset?tag=nope").status_code != 404
+    assert client.post("/model/train", json={"target": "x"}).status_code == 404
+
+
 def test_invalid_smiles_is_400_not_500():
     client = TestClient(create_app(Services()))
     r = client.post("/molecules", json={"canonical_smiles": "not-a-smiles-@@@"})
@@ -123,7 +160,7 @@ def test_record_only_instance_still_records_skeleton_jobs():
 
 
 def test_predict_with_registered_model():
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     # train a tiny model and register it for target 'yield'
     rng = np.random.default_rng(0)
     X = rng.normal(size=(60, 3)); w = np.array([1.0, -2.0, 0.5])
@@ -145,7 +182,7 @@ def test_predict_with_registered_model():
 def test_train_dataset_model_endpoint():
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
 
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     rng = np.random.default_rng(0)
     smis = ["CCO", "CCCO", "CCCCO", "c1ccccc1O", "CC(=O)O", "CCC(=O)O", "CCN", "CCCN",
             "c1ccccc1N", "CC(C)O", "CCCCCO", "c1ccccc1C", "CCOCC", "CCCCN", "CC(C)N",
@@ -190,7 +227,7 @@ def test_train_scopes_to_tag():
     mixes levels of theory. /model/train must honour `tag`."""
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
 
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     rng = np.random.default_rng(1)
     smis = ["CCO", "CCCO", "CCCCO", "c1ccccc1O", "CC(=O)O", "CCC(=O)O", "CCN", "CCCN",
             "c1ccccc1N", "CC(C)O", "CCCCCO", "c1ccccc1C", "CCOCC", "CCCCN", "CC(C)N",
@@ -240,7 +277,7 @@ def test_modelable_target_filter_excludes_counts():
 def test_train_with_custom_target_values():
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
 
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     rng = np.random.default_rng(0)
     smis = ["CCO", "CCCO", "CCCCO", "CCN", "CCCN", "CCCCN", "c1ccccc1O", "c1ccccc1N",
             "CC(C)O", "CC(C)N", "CCCCCO", "CCCCCN"]
@@ -273,7 +310,7 @@ def test_train_with_custom_target_values():
 def test_common_substructure_features():
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
 
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     # three alcohols share a C-C-O core; give each a Gasteiger-like O charge
     data = [("CCO", -0.40), ("CCCO", -0.42), ("CCCCO", -0.41)]
     for i, (smi, oq) in enumerate(data):
@@ -303,7 +340,7 @@ def test_common_substructure_features():
 def test_series_comparison_aligns_per_molecule_core_values():
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
     from rdkit import Chem
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     # a small alcohol series sharing a C-C-O core; give each its own O charge
     data = [("CCO", -0.40), ("CCCO", -0.42), ("CCCCO", -0.41)]
     for i, (smi, oq) in enumerate(data):
@@ -522,10 +559,10 @@ def test_campaign_preflight_validates_without_submitting():
 
 
 def test_predict_missing_model_404_and_missing_features_422():
-    client = TestClient(create_app(Services()))
+    client = TestClient(create_app(Services(features=OPT_FEATURES)))
     assert client.post("/predict", json={"target": "yield", "features": {}}).status_code == 404
 
-    services = Services()
+    services = Services(features=OPT_FEATURES)
     model = BootstrapEnsembleRegressor(seed=0).fit(np.zeros((5, 2)) + [[1, 2]], [1, 1, 1, 1, 1])
     services.register_model("t", model, ["a", "b"], ModelRecord("t", 1, "t", "dft", ["a", "b"], "h"))
     client2 = TestClient(create_app(services))
@@ -731,7 +768,7 @@ def test_export_descriptor_matrix(tmp_path):
 
 
 def test_analytics_endpoint_note_when_insufficient_data():
-    client = TestClient(create_app(Services()))
+    client = TestClient(create_app(Services(features=OPT_FEATURES)))
     client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["t"]})
     a = client.get("/analytics/dataset?tag=t").json()
     assert a["n_molecules"] == 0 and "note" in a   # no descriptors yet
@@ -739,7 +776,7 @@ def test_analytics_endpoint_note_when_insufficient_data():
 
 def test_analytics_requires_a_dataset_tag():
     # analysis is dataset-scoped: whole-corpus runs are refused (mixed theories)
-    client = TestClient(create_app(Services()))
+    client = TestClient(create_app(Services(features=OPT_FEATURES)))
     assert client.get("/analytics/dataset").status_code == 400
     assert client.get("/analytics/dataset?tag=").status_code == 400
     assert client.get("/analytics/substructure").status_code == 400

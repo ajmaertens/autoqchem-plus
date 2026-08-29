@@ -968,6 +968,7 @@ function parseHash(){
 function App(){
   const [authOpen,setAuthOpen]=useState(null);   // null | 'login' | 'register'
   const [authErr,setAuthErr]=useState(''); const [authBusy,setAuthBusy]=useState(false);
+  const [features,setFeatures]=useState(null);   // null = /health not answered yet
   const [toasts,setToasts]=useState([]);
   const [route,setRoute]=useState(parseHash);
   const [view,setView]=useState(()=>parseHash().view);
@@ -1020,7 +1021,8 @@ function App(){
 
   useEffect(()=>{ const t=setTimeout(()=>setPreviewSmiles(smiles.trim()),350); return()=>clearTimeout(t); },[smiles]);
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
-  useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);});
+  useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);
+      setFeatures(h.features||[]);}).catch(()=>setFeatures([]));
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
@@ -1261,8 +1263,16 @@ function App(){
 
   // navigating writes the URL; the hashchange listener below applies it to state, so
   // back/forward and a pasted link all take the same path
+  // Optional feature areas (services.py OPTIONAL_FEATURES). The server is the source
+  // of truth via /health, so a parked page cannot be reached by URL either.
+  const featOn=f=>!!features&&features.indexOf(f)>=0;
+  const parked=v=>(v==='analysis'&&!featOn('analysis'))||(v==='predict'&&!featOn('predict'));
+  const shownView=parked(view)?'dashboard':view;
+
   const go=(v,opts)=>{const h=hashFor(v,{tag:TAG_VIEWS[v]?dsTag:'',...(opts||{})});
     if(location.hash===h){setView(v);window.scrollTo(0,0);} else location.hash=h;};
+  // an old link to a parked page rewrites the URL rather than leaving it stale
+  useEffect(()=>{if(features!==null&&parked(view))go('dashboard');},[features,view]);
 
   // --- URL <-> state ---------------------------------------------------------
   useEffect(()=>{const on=()=>setRoute(parseHash());
@@ -1273,7 +1283,9 @@ function App(){
   },[route]);
   // Keep the URL current as the selection changes, without pushing a history entry
   // for every refinement -- replaceState does not fire hashchange, so no loop.
-  useEffect(()=>{ if(!TAG_VIEWS[view])return; const want=hashFor(view,{tag:dsTag});
+  // `parked` guard: analysis/predict are TAG_VIEWS, so without it this effect
+  // replaceState()s the URL straight back to the page the redirect above is leaving.
+  useEffect(()=>{ if(!TAG_VIEWS[view]||parked(view))return; const want=hashFor(view,{tag:dsTag});
     if(location.hash!==want)history.replaceState(null,'',want); },[dsTag,view]);
   useEffect(()=>{ if(view!=='molecule'||!sel)return; const want=hashFor('molecule',{id:sel});
     if(location.hash!==want)history.replaceState(null,'',want); },[sel,view]);
@@ -1290,8 +1302,8 @@ function App(){
     {group:'Tools',items:[
       {id:'calculate',label:'Calculate',icon:I.calculate,count:campaigns.length||null},
       {id:'dataset',label:'Dataset',icon:I.dataset,count:molTotal||null},
-      {id:'analysis',label:'Analysis',icon:I.analysis},
-      {id:'predict',label:'Predict',icon:I.predict},
+      ...(featOn('analysis')?[{id:'analysis',label:'Analysis',icon:I.analysis}]:[]),
+      ...(featOn('predict')?[{id:'predict',label:'Predict',icon:I.predict}]:[]),
     ]},
     {group:'Account',items:[
       {id:'compute',label:'Compute',icon:I.compute,count:profiles.length||null},
@@ -2043,10 +2055,10 @@ function App(){
         <div key=${view} className="route-in">
           <div className="page-head">
             <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules · ${engines.length} engines</span>`:''}</div>
-            <h1 className="page-h">${PAGE[view][0]}</h1>
-            <p className="crumb">${PAGE[view][1]}</p>
+            <h1 className="page-h">${PAGE[shownView][0]}</h1>
+            <p className="crumb">${PAGE[shownView][1]}</p>
           </div>
-          ${views[view]}
+          ${views[shownView]}
         </div>
       </main>
     </div>

@@ -96,6 +96,19 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="admin only")
         return user
 
+    analysis_on, predict_on = services.has_feature("analysis"), services.has_feature("predict")
+
+    def _feature_gate(name: str):
+        """404 an optional feature area that is not enabled on this deployment.
+
+        Paired with ``include_in_schema``, so a disabled feature is absent from
+        /docs too -- nobody can build against an endpoint we may still change."""
+        def dep() -> None:
+            if not services.has_feature(name):
+                raise HTTPException(status_code=404,
+                                    detail=f"the {name!r} feature is not enabled on this deployment")
+        return dep
+
     def _require_compute(user: Optional[str]) -> None:
         """Refuse a job this deployment has nowhere to run.
 
@@ -121,7 +134,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     @app.get("/health", response_model=Health)
     def health():
         return Health(version=__version__, engines=list(services.known_engines),
-                      executor=(services.executor.name if services.executor else None))
+                      executor=(services.executor.name if services.executor else None),
+                      features=sorted(services.features))
 
     # --- auth ---
     @app.post("/auth/register", response_model=TokenOut)
@@ -502,7 +516,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
         return services.dataset_methods(mols)
 
-    @app.get("/analytics/dataset")
+    @app.get("/analytics/dataset", dependencies=[Depends(_feature_gate("analysis"))],
+              include_in_schema=analysis_on)
     def analytics_dataset(tag: Optional[str] = None, substructure: Optional[str] = None,
                           smiles: Optional[str] = None, preset: str = "all",
                           aggregation: str = "mean", corr_threshold: float = 0.95,
@@ -520,7 +535,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return services.analyze_dataset(mols, preset=preset, aggregation=aggregation,
                                         corr_threshold=corr_threshold, n_neighbors=n_neighbors)
 
-    @app.get("/analytics/substructure")
+    @app.get("/analytics/substructure", dependencies=[Depends(_feature_gate("analysis"))],
+              include_in_schema=analysis_on)
     def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):
         if not (tag and tag.strip()):
             raise HTTPException(status_code=400,
@@ -531,7 +547,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.get("/analytics/series")
+    @app.get("/analytics/series", dependencies=[Depends(_feature_gate("analysis"))],
+              include_in_schema=analysis_on)
     def analytics_series(tag: Optional[str] = None, smarts: Optional[str] = None):
         """Per-molecule atomic descriptors aligned to the shared MCS core -- the
         molecular-series difference map. Dataset-scoped like the other analytics."""
@@ -688,11 +705,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_conformers.sdf"'})
 
     # --- property prediction: train + inference ---
-    @app.get("/model/targets")
+    @app.get("/model/targets", dependencies=[Depends(_feature_gate("predict"))],
+              include_in_schema=predict_on)
     def model_targets():
         return services.list_models()
 
-    @app.post("/model/train")
+    @app.post("/model/train", dependencies=[Depends(_feature_gate("predict"))],
+              include_in_schema=predict_on)
     def train_model(req: TrainIn):
         try:
             mols = services.browse_molecules(tag=req.tag, substructure=req.substructure,
@@ -704,7 +723,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.post("/predict", response_model=PredictOut)
+    @app.post("/predict", response_model=PredictOut, dependencies=[Depends(_feature_gate("predict"))],
+              include_in_schema=predict_on)
     def predict(req: PredictIn):
         try:
             mean, std, record = services.predict(req.target, req.features)

@@ -40,7 +40,9 @@ copy (both ends share the ORM; reset the Postgres serial sequences afterward).
 
 **3. Configure the Space** (Settings → Variables and secrets). Variables:
 `AQP_PRODUCTION=1`, `AQP_ADMIN_USERS=<you>`, `AQP_LAZY_CORPUS=1`,
-`AQP_SSH_CONTROL_DIR=/data`. Secrets (masked): `AQP_DATABASE_URL` (the
+`AQP_SSH_CONTROL_DIR=/data`. Optionally `AQP_FEATURES=analysis,predict` to expose the
+parked analysis + property-prediction features (omit it and they stay off: no nav
+entries, 404 on their endpoints, absent from `/docs`). Secrets (masked): `AQP_DATABASE_URL` (the
 `postgresql+psycopg://…?sslmode=require` DSN), `AQP_SECRET_KEY` (encrypts each
 user's stored cluster key), `AUTOQCHEM_API_KEY` (write-gate). The Space rebuilds
 and boots by hydrating the light working set (molecule metadata + calc summaries)
