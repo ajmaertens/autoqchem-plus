@@ -9,8 +9,6 @@ venv
 tests
 docs
 db
-dash_app
-autoqchem
 morfeus_ml
 test_usage
 build

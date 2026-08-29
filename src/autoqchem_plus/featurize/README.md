@@ -1,7 +1,7 @@
 # `autoqchem_plus.featurize` — engine-agnostic descriptors
 
 The first compute module of Auto-QChem+. It replaces legacy auto-qchem's
-regex-parsing of Gaussian `.log` files (`autoqchem/gaussian_log_extractor.py`)
+regex-parsing of Gaussian `.log` files (its `gaussian_log_extractor`)
 with a **cclib-based** path: parse any supported QM program into cclib's common
 `ccData` object, then compute descriptors from that object. This decouples
 *which engine* from *which descriptor* — the roadmap's highest-leverage refactor
