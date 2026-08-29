@@ -1,35 +1,95 @@
-<p align="center">
-  <img src="https://github.com/beef-broccoli/misc-files/blob/9332ec68f7f798a3c2819dad9a0d2280769985ee/autoqchem.png" alt="logo" width="600">
-</p>
+# Auto-QChem+
+
+[![CI](https://github.com/ajmaertens/autoqchem-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/ajmaertens/autoqchem-plus/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+
+**Automated quantum-chemical featurization of molecules — an engine-agnostic DFT + MLIP
+platform with a browsable descriptor database.**
+
+Give it a SMILES string. It generates conformers, runs a quantum-chemistry job on your
+cluster (xTB, ORCA, Gaussian) or a machine-learned interatomic potential locally, extracts
+a few hundred electronic, thermochemical, NMR, charge and steric descriptors, and
+Boltzmann-averages them into a feature matrix you can analyze, export, or train on.
+
+**→ [Try the live app](https://amaertens-autoqchem-plus.hf.space)** — browsing, analysis
+and export are open to everyone; running your own calculations needs an account and your
+own HPC cluster.
 
 ---
 
-## Quick links
+## What it does
 
-[Installation instructions](https://github.com/doyle-lab-ucla/auto-qchem/blob/master/INSTALL.md)
+| | |
+|---|---|
+| **Featurize** | SMILES → conformers → QM/MLIP job → descriptors. Gaussian and ORCA run a chained `opt → freq → SP → TD-DFT → NMR` job for the maximum descriptor set. |
+| **Browse** | A searchable corpus of molecules with 2D depictions, Mol\* 3D conformers, per-atom descriptor tables, and CSV/XLSX export. |
+| **Analyze** | Feature correlation with pruning reasons, maximum-common-substructure alignment into per-core-atom features, and a UMAP chemical-space map with clustering. |
+| **Predict** | Ridge/bootstrap-ensemble property models with uncertainty, scaffold or random splits, k-fold CV, parity plots, and feature importance — trained on your own measured values (e.g. yield) or on a computed descriptor. |
+| **Compute** | Bring your own cluster. Jobs run over SSH under *your* account on SLURM or SGE/UGE; the private key is generated server-side, encrypted, and never leaves it. |
 
-[Database user instructions](https://github.com/doyle-lab-ucla/auto-qchem/blob/master/DB.md)
+The descriptor set is documented in [`docs/descriptor_coverage.md`](docs/descriptor_coverage.md).
+Architecture and design rationale live in [`docs/modernization/`](docs/modernization/), and
+[`AUTOQCHEM_PLUS.md`](AUTOQCHEM_PLUS.md) has the module-by-module breakdown.
 
-[Code base documentation](https://doyle-lab-ucla.github.io/auto-qchem)
+## Quick start
 
-[What exactly are all the descriptors?](https://github.com/doyle-lab-ucla/auto-qchem/blob/master/DESCRIPTOR.md)
+```bash
+pip install -e ".[web,geom,db,export,test]"
+```
 
----
-[Repo with example jupyter notebooks](https://github.com/doyle-lab-ucla/auto-qchem-notebook-examples)
+```bash
+pytest -q
+```
 
-[Database link](https://autoqchem.org)
+Run the self-contained demo — no cluster, no database, no credentials. It seeds the
+bundled 100-molecule carboxylic-acid dataset with full DFT descriptors:
 
-[Auto-QChem paper (publisher)](https://pubs.rsc.org/en/content/articlelanding/2022/re/d2re00030j#!divCitation), [free pdf](https://drive.google.com/file/d/1M8Ydqlk5Kbc_8WoR5dAm_JIbf2IBJTlU/view?usp=share_link)
+```bash
+AQP_DEMO_OFFLINE=1 python -m uvicorn autoqchem_plus.api.demo:app --port 8000
+```
 
-## Tutorials and Examples
+Then open <http://localhost:8000>. The REST API is the same app — see `/docs` for the
+OpenAPI schema.
 
-- End-to-end tutorial notebook (in repo): `auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb`
-- GitHub view: https://github.com/ajmaertens/auto-qchemplus/blob/main/auto-qchem/test_usage/Tutorial_notebook_AJM.ipynb
-- Example inputs: `auto-qchem/test_usage/smiles.csv`, `auto-qchem/test_usage/xyz_input_test.xyz`
+### Running real calculations
 
-## Note to external user
-Auto-QChem currently supports Slurm scheduler at Princeton via slurm_manager.py; and SGE/UGE-type scheduler at UCLA via sge_manager.py. 
+QM engines (xTB, ORCA, Gaussian, CREST) run on a SLURM or SGE/UGE cluster over SSH.
+Per-engine setup notes — ORCA's full path, Gaussian's `GAUSS_EXEDIR`, a personal CREST
+build — are in [`src/autoqchem_plus/engines/README.md`](src/autoqchem_plus/engines/README.md).
 
-If you are an external user and your computational cluster uses either slurm or sge scheduler, you just need to make some minor changes to either .py files to make sure you can log in with credentials at your institution.
+MLIP engines (UMA, eSEN, MACE) run locally or on a GPU. `fairchem` requires numpy≥2, which
+conflicts with the base environment, so they run in a dedicated venv invoked as a
+subprocess:
 
-If you are an external user and your computational cluster uses other schedulers, you can still modify either .py files to adapt to your cluster, but significant changes might be required and we unfortunatey won't be able to help without access to your cluster.
+```bash
+python -m venv ~/mlipenv && ~/mlipenv/bin/pip install fairchem-core mace-torch ase
+export AQP_MLIP_PYTHON=~/mlipenv/bin/python AQP_NNP_DIR=/path/to/checkpoints
+```
+
+## Deploy
+
+`Dockerfile` builds the app on port 7860 and runs out of the box on a HuggingFace Docker
+Space (non-root, writable data dir, `/health` check). `docker-compose.yml` brings up the
+full app against durable Postgres. See [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
+
+## Relationship to the original Auto-QChem
+
+Auto-QChem+ is a ground-up modernization of
+[Auto-QChem](https://github.com/doyle-lab-ucla/auto-qchem) by the Doyle lab at UCLA — from
+a Gaussian-only, single-MongoDB, Dash-1.x descriptor factory into an engine-agnostic
+platform with multiple QM backends, an MLIP track, a versioned SQL schema, and an API-first
+web app. The original's 58k-molecule corpus is importable read-only.
+
+The legacy package (`autoqchem/`) and Dash app (`dash_app/`) are kept in-tree for
+reference; the current code lives entirely under `src/autoqchem_plus/`.
+
+If you use this work, please cite the original Auto-QChem paper:
+
+> A. M. Żurański *et al.*, *Auto-QChem: an automated workflow for the generation and
+> storage of DFT calculations for organic molecules.*
+> React. Chem. Eng. **2022**, 7, 1276. [10.1039/D2RE00030J](https://doi.org/10.1039/D2RE00030J)
+
+## License
+
+GPL-3.0-or-later, inherited from the upstream project. See [LICENSE.md](LICENSE.md).

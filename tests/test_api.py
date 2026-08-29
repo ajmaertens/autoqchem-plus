@@ -73,6 +73,13 @@ def test_submit_unknown_engine_400_and_unknown_molecule_404():
     assert bad_mol.status_code == 404
 
 
+def test_invalid_smiles_is_400_not_500():
+    client = TestClient(create_app(Services()))
+    r = client.post("/molecules", json={"canonical_smiles": "not-a-smiles-@@@"})
+    assert r.status_code == 400
+    assert "invalid SMILES" in r.json()["detail"]
+
+
 def _browse_only_services():
     """A public deployment: engines configured, but no cluster to run them on."""
     return Services(known_engines=("xtb",), engines={"xtb": object()}, executor=None)

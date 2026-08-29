@@ -28,9 +28,10 @@ The design rationale lives in [`docs/modernization/`](docs/modernization/).
 | **API + Web** | `api/` | **FastAPI** + a **React + Mol\*** SPA (HoukMol render): submit/monitor calcs, 2D/3D structures, descriptor tables + CSV export, dataset browser, feature-analytics, property prediction, **auth + projects/folders** |
 | **Ops** | `pyproject.toml`, `Dockerfile`, `.github/`, `deploy/` | pip-installable, CI, container + HuggingFace-Space deploy path |
 
-**165 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
-runs were validated separately and documented). A precomputed **50 non-aromatic
-amine** dataset (full Gaussian descriptors) ships as `samples/amines50.json`.
+**228 tests**, all passing, none requiring live infrastructure (real cluster/MLIP/DB
+runs were validated separately and documented). A precomputed **100 carboxylic acid**
+dataset (full DFT descriptors across several workflows) ships as
+`samples/carboxylic_acids.json` and seeds the offline demo by default.
 
 ---
 
@@ -38,19 +39,22 @@ amine** dataset (full Gaussian descriptors) ships as `samples/amines50.json`.
 
 ```bash
 pip install -e ".[web,geom,db,export,test]"     # core + FastAPI + morféus + persistence
-pytest -q                                        # 165 tests
+pytest -q                                        # 228 tests
 
-# self-contained demo (no cluster) on the 50-amine rich-descriptor dataset:
-AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/amines50.json \
-  python -m uvicorn autoqchem_plus.api.demo:app --port 8000    # web UI on :8000
+# self-contained demo (no cluster) on the bundled 100-acid rich-descriptor dataset:
+AQP_DEMO_OFFLINE=1 python -m uvicorn autoqchem_plus.api.demo:app --port 8000
 ```
 
-The demo has four modes (see `.claude/launch.json`):
-- **`aqp-demo-amines`** — self-contained, serves the **50 non-aromatic amines** with full
-  DFT descriptors (recommended — real data for clustering/prediction/substructure)
-- **`aqp-demo-offline`** — self-contained, seeds 20 molecules with RDKit descriptors
+The demo modes (see `.claude/launch.json`):
+- **`aqp-demo-offline`** — self-contained; seeds the bundled carboxylic-acid dataset
+  (real data for clustering/prediction/substructure), or 20 RDKit-descriptor molecules
+  if the bundle is unavailable
+- **`aqp-demo-acids`** — the same, with `AQP_DEMO_DATASET` pointed at the bundle explicitly
 - **`aqp-demo`** — real compute on Hoffman2 (needs SSH + the MLIP venv; see below)
 - **`aqp-demo-legacy`** — imports a tag from the legacy autoqchem.org Mongo (read-only)
+
+Point `AQP_DEMO_DATASET` at a different bundle to seed your own. Note that an unreadable
+path falls back to the lightweight RDKit seed rather than failing.
 
 ### Real QM/MLIP compute
 - **DFT / semiempirical** (xTB, ORCA, Gaussian, CREST) run on a SLURM/**SGE** cluster
