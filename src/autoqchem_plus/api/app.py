@@ -293,7 +293,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
               dependencies=[Depends(require_api_key)])
     def add_molecule(mol: MoleculeIn, user: Optional[str] = Depends(current_user)):
         # a logged-in user's add is staged private (moderation.md); anonymous = public
-        return services.add_molecule(mol.model_dump(), contributor=user)
+        try:
+            return services.add_molecule(mol.model_dump(), contributor=user)
+        except ValueError as exc:
+            # a mistyped SMILES is the most common input error there is; it used to
+            # escape as a 500 with no message
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.delete("/molecules/{inchikey}", dependencies=[Depends(require_api_key)])
     def delete_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):

@@ -108,7 +108,50 @@
     letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
   .navgroup{margin:16px 0 6px;padding:0 12px;font-family:var(--mono);font-size:10px;font-weight:500;
     letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
-  .navitem{display:flex;align-items:center;gap:14px;padding:10px 12px;margin:2px 0;border-radius:9px;color:var(--mut);
+  /* ---- modal (auth) ---- */
+  .modal-back{position:fixed;inset:0;z-index:150;background:rgba(8,10,14,.62);backdrop-filter:blur(3px);
+    display:flex;align-items:center;justify-content:center;padding:20px;animation:fadeIn .16s ease}
+  .modal{width:100%;max-width:390px;background:var(--surface);border:1px solid var(--line);border-radius:14px;
+    padding:22px;box-shadow:var(--shadow);animation:fadeUp .2s ease;max-height:calc(100vh - 40px);overflow:auto}
+  .modal-h{display:flex;align-items:flex-start;gap:12px;margin-bottom:6px}
+  .modal-h h2{margin:0;flex:1;font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .modal-x{width:auto;margin:0;padding:0 6px;background:none;border:0;color:var(--dim);font-size:22px;line-height:1;cursor:pointer}
+  .modal-x:hover{color:var(--ink)}
+  .modal form label{display:block;margin:12px 0 5px;font-size:12.5px;font-weight:600;color:var(--mut)}
+  .modal form input{width:100%}
+  .modal form button[type=submit]{width:100%;margin-top:18px}
+  .form-err{margin-top:12px;padding:9px 11px;border-radius:9px;font-size:12.5px;
+    background:rgba(229,103,76,.12);border-left:3px solid var(--err);color:var(--ink)}
+  .modal-alt{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--mut)}
+  .linkbtn{width:auto;margin:0;padding:0;background:none;border:0;color:var(--acc-l);font:inherit;
+    font-weight:600;cursor:pointer;text-decoration:underline}
+
+  /* ---- toasts ---- */
+  .toasts{position:fixed;right:18px;bottom:18px;z-index:200;display:flex;flex-direction:column;
+    gap:9px;max-width:min(430px,calc(100vw - 36px))}
+  .toast{display:flex;align-items:flex-start;gap:10px;padding:12px 13px;border-radius:11px;
+    background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);
+    font-size:13px;color:var(--ink);animation:toastIn .22s ease}
+  .toast .t-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;margin-top:5px}
+  .t-error .t-dot{background:var(--err)} .t-ok .t-dot{background:var(--ok)} .t-warn .t-dot{background:var(--warn)}
+  .t-error{border-left:3px solid var(--err)} .t-ok{border-left:3px solid var(--ok)} .t-warn{border-left:3px solid var(--warn)}
+  .toast .t-msg{flex:1;line-height:1.45;overflow-wrap:anywhere}
+  .toast .t-x{width:auto;margin:0;padding:0 4px;background:none;border:0;color:var(--dim);
+    font-size:17px;line-height:1;cursor:pointer;flex:0 0 auto}
+  .toast .t-x:hover{color:var(--ink)}
+  @keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  @media(max-width:900px){.toasts{right:12px;left:12px;bottom:12px;max-width:none}}
+
+  /* ---- keyboard access ----
+     Nothing in the shell was reachable by keyboard: nav was <div onClick>, and no
+     rule ever drew a focus ring. Nav items are now real links, and every interactive
+     element gets a visible focus indicator. */
+  :focus-visible{outline:2px solid var(--acc-l);outline-offset:2px;border-radius:6px}
+  .skip-link{position:absolute;left:-9999px;top:8px;z-index:100;padding:10px 16px;border-radius:9px;
+    background:var(--acc);color:#fff;font-weight:600;text-decoration:none}
+  .skip-link:focus{left:8px}
+  main:focus{outline:none}
+  .navitem{text-decoration:none;display:flex;align-items:center;gap:14px;padding:10px 12px;margin:2px 0;border-radius:9px;color:var(--mut);
     font-weight:600;cursor:pointer;transition:background .15s,color .15s,border-color .15s;user-select:none;
     border-left:2px solid transparent}
   .navitem:hover{background:var(--hover);color:var(--ink)}
@@ -133,6 +176,10 @@
     background:var(--surface);border-radius:20px;padding:7px 14px}
   .pill i{width:8px;height:8px;border-radius:50%;background:var(--acc-l);box-shadow:0 0 0 3px var(--acc-soft)}
   .pill b{color:var(--ink)}
+  /* the compute pill navigates, so it is a <button> -- strip the button chrome */
+  .pill-btn{width:auto;margin:0;border:0;font-family:inherit;line-height:inherit;cursor:pointer}
+  .authbtn{width:auto;margin:0;padding:8px 14px}
+  .pill-btn:hover{background:var(--hover)}
   .avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--acc-l),var(--acc));
     display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:15px}
 
@@ -227,7 +274,7 @@
       display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
     .sidebar::-webkit-scrollbar{display:none}
     /* nav group wrappers exist only to label the groups -- lift their items into the row */
-    .sidebar>div:not(.brand):not(.side-foot){display:contents}
+    .sidebar>nav{display:contents}
     .navgroup{display:none}
     .side-foot{display:none}          /* cluster state is already in the topbar pill */
     .brand{padding:0 10px 0 0;flex:0 0 auto}
@@ -237,7 +284,11 @@
       border-left:0;border-bottom:2px solid transparent;border-radius:8px 8px 0 0}
     .navitem.active{border-left-color:transparent;border-bottom-color:var(--acc)}
     .navitem svg{width:18px;height:18px}
-    .topbar{height:auto;padding:10px 16px;flex-wrap:wrap;gap:10px}
+    /* keep the header to two rows on a phone: one control row + the search */
+    .topbar{height:auto;padding:8px 14px;flex-wrap:wrap;gap:7px}
+    .topbar .pill{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 10px}
+    .authbtn{padding:7px 10px;font-size:13px}
+    .search{padding:7px 11px}
     .search{order:99;width:100%;max-width:none;flex:1 0 100%}
     .search kbd{display:none}
     .spacer{display:none}
@@ -293,7 +344,9 @@
   .tp-search{width:100%;padding:9px 11px;margin:0 0 6px;font-size:13px}
   .tp-list{overflow:auto}
   .tp-opt{padding:8px 11px;border-radius:8px;font-size:13.5px;cursor:pointer}
-  .tp-opt:hover{background:var(--surface2)} .tp-opt.on{background:var(--acc-soft);color:var(--acc-l);font-weight:600}
+  .tp-opt:hover,.tp-opt.active{background:var(--surface2)}   /* .active = arrow-key cursor */
+  .tp-opt.on{background:var(--acc-soft);color:var(--acc-l);font-weight:600}
+  .tp-field{font-family:inherit;text-align:left;margin:0}    /* it is a <button> now */
   .tp-empty,.tp-more{padding:8px 11px;font-size:12px;color:var(--mut)}
   /* batch preflight summary */
   .preflight{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--surface2);animation:fadeUp .3s ease}
@@ -418,7 +471,7 @@
   .empty{color:var(--mut);font-size:13.5px;padding:26px 10px;text-align:center}
   .hint{font-size:12.5px;color:var(--mut);margin-top:10px}
   .grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
-  .molcard{width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
+  .molcard{font:inherit;color:inherit;text-align:left;margin:0;display:block;width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
   .molcard:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
   .molcard .thumb{background:#fff;border-radius:9px;height:98px;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .molcard .thumb img{max-width:100%;max-height:100%}
@@ -542,7 +595,7 @@ function Scatter({coords,labels,mols,embedding,medoids}){
   const clusters=[...new Set(labels)].sort((a,b)=>a-b);
   const show=(e,i)=>{const t=document.getElementById('tip');const ik=mols&&mols[i];
     t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
-    t.innerHTML=ik?`<div style="text-align:center"><img src="/molecules/${ik}/svg" style="width:120px;height:88px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:4px;opacity:.7">cluster ${labels[i]}${medSet.has(i)?' · representative':''}</div></div>`
+    t.innerHTML=ik?`<div style="text-align:center"><img alt="" src="/molecules/${ik}/svg" style="width:120px;height:88px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:4px;opacity:.7">cluster ${labels[i]}${medSet.has(i)?' · representative':''}</div></div>`
       :`cluster ${labels[i]}`;};
   const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
   return html`<div>
@@ -579,7 +632,7 @@ function Parity({test,cv,target}){
   const pad=((hi-lo)||1)*0.08; lo-=pad; hi+=pad; const W=360,H=360,m=46;
   const sx=v=>m+(v-lo)/(hi-lo)*(W-m-14), sy=v=>H-m-(v-lo)/(hi-lo)*(H-m-14);
   const show=(e,p)=>{const t=document.getElementById('tip');t.style.display='block';t.style.left=(e.clientX+14)+'px';t.style.top=(e.clientY+14)+'px';
-    t.innerHTML=`<div style="text-align:center"><img src="/molecules/${p.molecule}/svg" style="width:110px;height:80px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:3px;opacity:.75">meas ${p.y_true.toFixed(2)} · pred ${p.y_pred.toFixed(2)}</div></div>`;};
+    t.innerHTML=`<div style="text-align:center"><img alt="" src="/molecules/${p.molecule}/svg" style="width:110px;height:80px;background:#fff;border-radius:6px;display:block"/><div style="font-size:10px;margin-top:3px;opacity:.75">meas ${p.y_true.toFixed(2)} · pred ${p.y_pred.toFixed(2)}</div></div>`;};
   const hide=()=>{const t=document.getElementById('tip');t.style.display='none';t.innerHTML='';};
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     <line x1=${sx(lo).toFixed(1)} y1=${sy(lo).toFixed(1)} x2=${sx(hi).toFixed(1)} y2=${sy(hi).toFixed(1)} stroke="var(--mut)" strokeDasharray="5 4" opacity="0.5"/>
@@ -724,7 +777,7 @@ function SeriesMap({data}){
           <table className="seriesmap"><thead><tr><th className="sm-corner">molecule</th>
             ${positions.map(p=>html`<th key=${p.position}>core${p.position}<div className="mut">${p.element}</div></th>`)}</tr></thead>
             <tbody>${mols.map((m,i)=>html`<tr key=${m.inchikey} className=${'sm-row'+(refIk===m.inchikey?' sm-ref':'')+(focus===m.inchikey?' sm-focus':'')} onClick=${()=>setFocus(m.inchikey)}>
-              <td className="sm-mol"><div className="sm-thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div><span className="mono">${short(m.inchikey)}</span></td>
+              <td className="sm-mol"><div className="sm-thumb"><img loading="lazy" alt="" src=${`/molecules/${m.inchikey}/svg`}/></div><span className="mono">${short(m.inchikey)}</span></td>
               ${positions.map((p,pi)=>{const v=M[i][pi];const d=(v!=null&&base[pi]!=null)?v-base[pi]:null;
                 return html`<td key=${pi} className="sm-cell" style=${{background:color(v,pi)}}
                   onMouseMove=${e=>show(e,p,v,d)} onMouseLeave=${hide}>${v==null?'':v.toFixed(3)}</td>`;})}
@@ -739,7 +792,7 @@ function SeriesMap({data}){
       ${focusMol?html`<div style=${{flex:'0 0 auto',textAlign:'center'}}>
         <div className="mut" style=${{fontWeight:600,fontSize:'12.5px',marginBottom:'6px'}}>Structural difference map</div>
         <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}>
-          <img src=${`/render/svg?smiles=${encodeURIComponent(focusMol.smiles)}${highlight?`&highlight=${encodeURIComponent(highlight)}`:''}`}/></div>
+          <img alt=${`Structure of ${focusMol.smiles} with the aligned core highlighted`} src=${`/render/svg?smiles=${encodeURIComponent(focusMol.smiles)}${highlight?`&highlight=${encodeURIComponent(highlight)}`:''}`}/></div>
         <div className="mono mut" style=${{fontSize:'11px',marginTop:'5px'}}>${short(focusMol.inchikey)}</div>
         <div className="mut" style=${{fontSize:'11.5px',marginTop:'2px',maxWidth:'220px'}}>core atoms coloured by ${refIk?html`Δ from <span className="mono">${short(refIk)}</span>`:'Δ from series mean'} · click a row to change</div>
       </div>`:''}
@@ -748,25 +801,48 @@ function SeriesMap({data}){
 }
 
 // ---------- searchable tag picker (scales past a giant <select>) ----------
+// The field was a <div onClick> and the options were <div onMouseDown>: unreachable by
+// keyboard and invisible to assistive tech. Now a real combobox — button field, listbox
+// menu, arrow-key navigation, Enter/Escape.
 function TagPicker({value,onChange,tags,placeholder,allowAll}){
   const [open,setOpen]=useState(false); const [q,setQ]=useState('');
-  const ref=useRef();
+  const [active,setActive]=useState(0);
+  const ref=useRef(); const listId=useRef('tp-'+Math.random().toString(36).slice(2,9));
   useEffect(()=>{const h=e=>{if(ref.current&&!ref.current.contains(e.target))setOpen(false);};
     document.addEventListener('mousedown',h);return()=>document.removeEventListener('mousedown',h);},[]);
   const ql=q.trim().toLowerCase();
   const all=(tags||[]);
   const matches=(ql?all.filter(t=>t.toLowerCase().includes(ql)):all);
   const shown=matches.slice(0,50);
-  const pick=t=>{onChange(t);setQ('');setOpen(false);};
+  const opts=(allowAll&&!ql?[''] :[]).concat(shown);      // '' = the "all molecules" row
+  const pick=t=>{onChange(t);setQ('');setOpen(false);setActive(0);};
+  useEffect(()=>{setActive(0);},[q,open]);
+  const onKey=e=>{
+    if(e.key==='Escape'){setOpen(false);return;}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      if(!opts.length)return;
+      setActive(i=>(i+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length);
+    } else if(e.key==='Enter'){
+      e.preventDefault();
+      if(opts.length)pick(opts[Math.min(active,opts.length-1)]);
+    }
+  };
+  const optId=i=>listId.current+'-o'+i;
   return html`<div className="tagpick" ref=${ref}>
-    <div className=${'tp-field'+(open?' open':'')} onClick=${()=>setOpen(o=>!o)}>
-      <span className=${value?'':'tp-ph'}>${value||placeholder||'Select…'}</span><span className="tp-caret">▾</span></div>
+    <button type="button" className=${'tp-field'+(open?' open':'')} onClick=${()=>setOpen(o=>!o)}
+      aria-haspopup="listbox" aria-expanded=${open?'true':'false'}>
+      <span className=${value?'':'tp-ph'}>${value||placeholder||'Select…'}</span><span className="tp-caret" aria-hidden="true">▾</span></button>
     ${open?html`<div className="tp-menu">
       <input className="tp-search" autoFocus placeholder="Search tags…" value=${q} onInput=${e=>setQ(e.target.value)}
-        onKeyDown=${e=>{if(e.key==='Enter'&&shown.length){pick(shown[0]);}else if(e.key==='Escape')setOpen(false);}}/>
-      <div className="tp-list">
-        ${allowAll&&!ql?html`<div className=${'tp-opt'+(value===''?' on':'')} onMouseDown=${()=>pick('')}>all molecules</div>`:''}
-        ${shown.length?shown.map(t=>html`<div key=${t} className=${'tp-opt'+(value===t?' on':'')} onMouseDown=${()=>pick(t)}>${t}</div>`)
+        role="combobox" aria-expanded="true" aria-controls=${listId.current} aria-autocomplete="list"
+        aria-activedescendant=${opts.length?optId(Math.min(active,opts.length-1)):null}
+        aria-label="Search tags" onKeyDown=${onKey}/>
+      <div className="tp-list" id=${listId.current} role="listbox" aria-label="Dataset tags">
+        ${opts.length?opts.map((t,i)=>html`<div key=${t||'__all__'} id=${optId(i)} role="option"
+            aria-selected=${value===t?'true':'false'}
+            className=${'tp-opt'+(value===t?' on':'')+(i===Math.min(active,opts.length-1)?' active':'')}
+            onMouseEnter=${()=>setActive(i)} onMouseDown=${()=>pick(t)}>${t===''?'all molecules':t}</div>`)
           :html`<div className="tp-empty">no tags match “${q}”</div>`}
         ${matches.length>shown.length?html`<div className="tp-more">…${(matches.length-shown.length).toLocaleString()} more · refine your search</div>`:''}
       </div></div>`:''}
@@ -799,9 +875,98 @@ function AtomMap({depiction,focus,onFocus}){
   </div>`;
 }
 
+// ---------- toasts ----------
+// Replaces the 32 window.alert() calls that were the app's entire error and success
+// channel. A native modal blocks the page, cannot be styled, reads as a browser
+// malfunction, and stacks badly when several fire at once.
+function Toasts({items,dismiss}){
+  if(!items.length)return null;
+  return html`<div className="toasts">
+    ${items.map(t=>html`<div key=${t.id} className=${'toast t-'+t.kind}
+        role=${t.kind==='error'?'alert':'status'} aria-live=${t.kind==='error'?'assertive':'polite'}>
+      <span className="t-dot" aria-hidden="true"></span>
+      <span className="t-msg">${t.msg}</span>
+      <button className="t-x" onClick=${()=>dismiss(t.id)} aria-label="Dismiss notification">×</button>
+    </div>`)}
+  </div>`;
+}
+
+// ---------- auth dialog ----------
+// Was two unlabelled inputs and two buttons sitting in the top bar: no form, no Enter
+// to submit, no error surface, no label association, and on a phone it was most of the
+// header. Now a real modal with a form, inline errors, Escape/backdrop close and a
+// focus trap.
+function AuthDialog({mode,setMode,onClose,onSubmit,busy,err,uname,setUname,pw,setPw}){
+  const ref=useRef(); const firstRef=useRef(); const restore=useRef(null);
+  useEffect(()=>{restore.current=document.activeElement;
+    setTimeout(()=>{if(firstRef.current)firstRef.current.focus();},0);
+    return()=>{try{restore.current&&restore.current.focus();}catch(e){}};},[]);
+  const onKeyDown=e=>{
+    if(e.key==='Escape'){e.stopPropagation();onClose();return;}
+    if(e.key!=='Tab')return;
+    const f=ref.current?ref.current.querySelectorAll('button,input,[href],[tabindex]:not([tabindex="-1"])'):[];
+    if(!f.length)return;
+    const first=f[0],last=f[f.length-1];
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+  };
+  const isReg=mode==='register';
+  return html`<div className="modal-back" onMouseDown=${e=>{if(e.target===e.currentTarget)onClose();}}>
+    <div className="modal" ref=${ref} role="dialog" aria-modal="true" aria-labelledby="auth-title" onKeyDown=${onKeyDown}>
+      <div className="modal-h">
+        <h2 id="auth-title">${isReg?'Create an account':'Sign in'}</h2>
+        <button className="modal-x" onClick=${onClose} aria-label="Close dialog">×</button>
+      </div>
+      <p className="mut" style=${{margin:'0 0 16px',fontSize:'13px'}}>
+        ${isReg?'An account lets you stage molecules, organize projects, and connect your own HPC cluster.'
+               :'Browsing, analysis and export stay open — sign in to run calculations and keep projects.'}</p>
+      <form onSubmit=${e=>{e.preventDefault();onSubmit(mode);}}>
+        <label htmlFor="auth-user">Username</label>
+        <input id="auth-user" ref=${firstRef} value=${uname} autoComplete="username"
+          onInput=${e=>setUname(e.target.value)}/>
+        <label htmlFor="auth-pw">Password</label>
+        <input id="auth-pw" type="password" value=${pw} autoComplete=${isReg?'new-password':'current-password'}
+          onInput=${e=>setPw(e.target.value)}/>
+        ${err?html`<div className="form-err" role="alert">${err}</div>`:''}
+        <button type="submit" disabled=${busy||!uname.trim()||!pw}>
+          ${busy?'Working…':(isReg?'Create account':'Sign in')}</button>
+      </form>
+      <div className="modal-alt">
+        ${isReg?html`Already have an account? <button className="linkbtn" onClick=${()=>setMode('login')}>Sign in</button>`
+               :html`No account? <button className="linkbtn" onClick=${()=>setMode('register')}>Create one</button>`}
+      </div>
+    </div></div>`;
+}
+
+// ---------- routing ----------
+// The whole app used to live at one URL with the view in React state: no deep links,
+// no browser back, and no way to send a colleague a molecule or an analysis. The hash
+// is now the source of truth -- #/dataset?tag=amines, #/molecule/<calc_id> -- which
+// also lets the sidebar be real <a href> links.
+const VIEWS=['dashboard','projects','calculate','dataset','molecule','analysis','predict',
+             'compute','moderation'];
+const TAG_VIEWS={dataset:1,analysis:1,predict:1};   // views whose selected tag belongs in the URL
+
+function hashFor(view,{id,tag}={}){
+  let h='#/'+view+(id?'/'+encodeURIComponent(id):'');
+  if(tag)h+='?tag='+encodeURIComponent(tag);
+  return h;
+}
+function parseHash(){
+  const [path,qs]=(location.hash||'').replace(/^#\/?/,'').split('?');
+  const seg=path.split('/').filter(Boolean);
+  return {view:VIEWS.includes(seg[0])?seg[0]:'dashboard',
+          id:seg[1]?decodeURIComponent(seg[1]):null,
+          tag:new URLSearchParams(qs||'').get('tag')||''};
+}
+
 // ---------- app ----------
 function App(){
-  const [view,setView]=useState('dashboard');
+  const [authOpen,setAuthOpen]=useState(null);   // null | 'login' | 'register'
+  const [authErr,setAuthErr]=useState(''); const [authBusy,setAuthBusy]=useState(false);
+  const [toasts,setToasts]=useState([]);
+  const [route,setRoute]=useState(parseHash);
+  const [view,setView]=useState(()=>parseHash().view);
   const [theme,setTheme]=useState(()=>localStorage.getItem('aqp_theme')||'dark');
   const [consoleMode,setConsoleMode]=useState('single');   // Calculate page: single molecule vs batch campaign
   useEffect(()=>{document.documentElement.setAttribute('data-theme',theme);localStorage.setItem('aqp_theme',theme);},[theme]);
@@ -862,11 +1027,11 @@ function App(){
     api('/calculations/summary').then(setCalcSummary).catch(()=>{});},[]);
   const retryCalc=async(id,e)=>{if(e)e.stopPropagation();setRetrying(r=>({...r,[id]:true}));
     try{await api('/calculations/'+id+'/retry',{method:'POST'});pollCalcs();}
-    catch(err){alert('Retry failed: '+err.message);}
+    catch(err){toast('Retry failed: '+err.message);}
     finally{setRetrying(r=>{const n={...r};delete n[id];return n;});}};
   const copyMethods=async(id)=>{try{const m=await api('/calculations/'+id+'/manifest.json');
-    await navigator.clipboard.writeText(m.methods_paragraph||'');alert('Methods paragraph copied to clipboard.');}
-    catch(err){alert('Copy failed: '+err.message);}};
+    await navigator.clipboard.writeText(m.methods_paragraph||'');toast('Methods paragraph copied to clipboard.','ok');}
+    catch(err){toast('Copy failed: '+err.message);}};
   const loadCampaigns=useCallback(()=>api('/campaigns').then(setCampaigns).catch(()=>{}),[]);
   const loadCampLive=useCallback(()=>api('/campaigns/live').then(d=>setCampLive(d&&d.active?d:null)).catch(()=>{}),[]);
 
@@ -911,21 +1076,21 @@ function App(){
     const t=setInterval(tick,3000);
     return()=>{clearInterval(t);document.removeEventListener('visibilitychange',onVis);};
   },[watching,pollCalcs,loadCampaigns,loadCampLive]);
-  const runPreflight=async()=>{ if(!campCsv.trim())return alert('Paste or upload some SMILES first');
+  const runPreflight=async()=>{ if(!campCsv.trim())return toast('Paste or upload some SMILES first','warn');
     setPreflight('loading');
     try{ setPreflight(await api('/campaigns/preflight',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({csv:campCsv,engine:campEngine})})); }
-    catch(e){ setPreflight(null); alert('Preflight failed: '+e.message); } };
-  const submitCampaign=async()=>{ if(!campCsv.trim())return alert('Paste or upload some SMILES first');
+    catch(e){ setPreflight(null); toast('Preflight failed: '+e.message); } };
+  const submitCampaign=async()=>{ if(!campCsv.trim())return toast('Paste or upload some SMILES first','warn');
     setCampBusy(true);
     try{ await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:campName.trim()||null,csv:campCsv,engine:campEngine})});
       setCampName('');setCampCsv('');setPreflight(null);
       loadCampaigns();loadCampLive();pollCalcs();   // wakes the live poll
-      setView('calculate');
-    }catch(e){alert('Campaign failed: '+e.message);} setCampBusy(false); };
+      go('calculate');
+    }catch(e){toast('Campaign failed: '+e.message);} setCampBusy(false); };
   const retryCampaign=async id=>{ try{await api('/campaigns/'+id+'/retry',{method:'POST'});loadCampaigns();pollCalcs();
-    if(campOpen)openCampaign(id);}catch(e){alert('Retry failed: '+e.message);} };
+    if(campOpen)openCampaign(id);}catch(e){toast('Retry failed: '+e.message);} };
   const openCampaign=id=>api('/campaigns/'+id).then(setCampOpen).catch(()=>{});
   const onCsvFile=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;
     const r=new FileReader();r.onload=()=>setCampCsv(String(r.result||''));r.readAsText(f);};
@@ -945,20 +1110,20 @@ function App(){
   useEffect(()=>{if(focusAtom==null)return;const el=document.querySelector('#atomic-scroll tr.row-active');
     if(el)el.scrollIntoView({block:'nearest'});},[focusAtom]);   // reveal the picked atom's rows
   const loadSubmissions=()=>{if(!authToken){setSubmissions([]);return;}api('/submissions').then(setSubmissions).catch(()=>setSubmissions([]));};
-  const requestPublish=async()=>{if(!subTag.trim())return alert('Give the molecules a tag for the shared corpus');
+  const requestPublish=async()=>{if(!subTag.trim())return toast('Give the molecules a tag for the shared corpus','warn');
     const staged=dataset.filter(m=>m.visibility==='private').map(m=>m.inchikey);
-    if(!staged.length)return alert('No staged molecules on this page to publish');
+    if(!staged.length)return toast('No staged molecules on this page to publish','warn');
     try{await api('/submissions',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({kind:'molecules',ref:staged,proposed_tag:subTag.trim(),note:subNote.trim()})});
-      setSubTag('');setSubNote('');loadSubmissions();alert('Submitted for review — an admin will approve or decline it.');}
-    catch(e){alert('Request failed: '+e.message);}};
+      setSubTag('');setSubNote('');loadSubmissions();toast('Submitted for review — an admin will approve or decline it.','ok');}
+    catch(e){toast('Request failed: '+e.message);}};
   const withdrawSubmission=async id=>{if(!confirm('Withdraw this request?'))return;
-    try{await api('/submissions/'+id,{method:'DELETE'});loadSubmissions();}catch(e){alert(e.message);}};
+    try{await api('/submissions/'+id,{method:'DELETE'});loadSubmissions();}catch(e){toast(e.message);}};
   const loadModeration=()=>api('/admin/submissions').then(setModQueue).catch(()=>setModQueue([]));
   const approveSubmission=async(id,tag)=>{try{await api('/admin/submissions/'+id+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tag:tag||undefined})});
-    loadModeration();browse();loadMolTotal();loadTags();}catch(e){alert(e.message);}};
+    loadModeration();browse();loadMolTotal();loadTags();}catch(e){toast(e.message);}};
   const rejectSubmission=async id=>{const note=prompt('Reason for declining (optional):')||'';
-    try{await api('/admin/submissions/'+id+'/reject',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note})});loadModeration();}catch(e){alert(e.message);}};
+    try{await api('/admin/submissions/'+id+'/reject',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note})});loadModeration();}catch(e){toast(e.message);}};
   const loadMolTotal=()=>api('/dataset/molecules?limit=1').then(r=>setMolTotal(r.total||0)).catch(()=>{});   // unfiltered global total
   const loadMore=()=>{if(!dsCursor||dsMore)return;setDsMore(true);
     api('/dataset/molecules?'+query().toString()+'&limit=48&cursor='+encodeURIComponent(dsCursor))
@@ -967,7 +1132,7 @@ function App(){
 
   const addMol=async()=>{try{const m=await api('/molecules',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({canonical_smiles:smiles.trim(),tags:tags.split(',').map(s=>s.trim()).filter(Boolean)})});
-    drawMol(m);loadTags();browse();loadMolTotal();}catch(e){alert('Add failed: '+e.message);}};
+    drawMol(m);loadTags();browse();loadMolTotal();}catch(e){toast('Add failed: '+e.message);}};
   // Does the drawn molecule carry data? /molecules doesn't report a calc count,
   // so cross-reference the dataset (which does). Unknown -> treat as no-data.
   const molHasData=m=>{if(!m)return false; if(m.n_calcs!=null)return m.n_calcs>0;
@@ -978,11 +1143,11 @@ function App(){
     if(!confirm(`Remove ${mol.canonical_smiles} from the dataset? This can't be undone.`))return;
     try{await api('/molecules/'+encodeURIComponent(mol.inchikey),{method:'DELETE'});
       setMol(null);setDetail(null);loadTags();browse();loadMolTotal();}
-    catch(e){alert(/admin/i.test(e.message)
+    catch(e){toast(/admin/i.test(e.message)
       ?'This molecule has calculation data — only an admin can delete it.'
       :'Delete failed: '+e.message);}};
   const isDFT=e=>e==='gaussian'||e==='orca';
-  const submit=async()=>{if(!mol)return alert('Add a molecule first');
+  const submit=async()=>{if(!mol)return toast('Add a molecule first','warn');
     const options={};
     if(isDFT(engine)){ if(functional)options.functional=functional; if(basis)options.basis=basis;
       if(solvent.trim()&&solvation!=='none'){options.solvent=solvent.trim();options.solvation_model=solvation;} }
@@ -990,8 +1155,11 @@ function App(){
     if(+nConf>1)options.n_conformers=String(+nConf);
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
-      pollCalcs();setTimeout(browse,1500);}catch(e){alert('Submit failed: '+e.message);}};
-  const openDetail=async id=>{go('molecule');setSel(id);setConfIx(0);setFocusAtom(null);setMeasRes([]);setMeasAtoms('');
+      pollCalcs();setTimeout(browse,1500);}catch(e){toast('Submit failed: '+e.message);}};
+  // Navigation only -- the route effect below does the loading, so opening a molecule
+  // from a click and opening one from a pasted #/molecule/<id> link take the same path.
+  const openDetail=id=>go('molecule',{id});
+  const loadDetail=async id=>{setSel(id);setConfIx(0);setFocusAtom(null);setMeasRes([]);setMeasAtoms('');
     // fetch the calc row (+ the molecule's sibling calcs) from the server rather
     // than the bounded recent list, so opening a corpus molecule still has its
     // level of theory, multi-engine strip, and failure state.
@@ -1009,10 +1177,10 @@ function App(){
     setDetail(d=>({...d,confs:r.conformers,viewCalc:c.id,viewEngine:c.engine}));};
   const runMeasure=async()=>{if(!detail)return;
     const atoms=measAtoms.split(/[ ,]+/).map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
-    if(!atoms.length)return alert('Enter atom indices (from the Atomic table), e.g. 0, 1');
+    if(!atoms.length)return toast('Enter atom indices (from the Atomic table), e.g. 0, 1','warn');
     try{const r=await api(`/calculations/${detail.id}/geometry`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({conformer:confIx,measurements:[{kind:measKind,atoms}]})});
-      setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){alert('Measure failed: '+e.message);}};
+      setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){toast('Measure failed: '+e.message);}};
   const analyze=async()=>{if(!dsTag)return;setAnalytics('loading');const p=query();if(nNbr!=='auto')p.set('n_neighbors',nNbr);
     try{setAnalytics(await api('/analytics/dataset?'+p.toString()));}catch(e){setAnalytics({note:e.message});}};
   const findMcs=()=>{if(!dsTag)return;setMcs('loading');
@@ -1030,7 +1198,7 @@ function App(){
     let body;
     if(predMode==='custom'){
       const vals=Object.fromEntries(Object.entries(targetVals).filter(([k,v])=>v!=null&&v!==''&&!isNaN(v)).map(([k,v])=>[k,+v]));
-      if(Object.keys(vals).length<6)return alert('Enter a target value for at least 6 molecules');
+      if(Object.keys(vals).length<6)return toast('Enter a target value for at least 6 molecules','warn');
       body={target:targetLabel.trim()||'target',target_values:vals,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv};
     }else{ if(!mlTarget)return; body={target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv}; }
     // train on the selected dataset at the same descriptor pool the Analysis page
@@ -1039,7 +1207,7 @@ function App(){
     body.preset=preset; body.aggregation=agg;
     setTraining(true);setTrained(null);setPred(null);
     try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      setTrained(r);setPfeat(r.feature_means||{});}catch(e){alert('Train failed: '+e.message);}finally{setTraining(false);}};
+      setTrained(r);setPfeat(r.feature_means||{});}catch(e){toast('Train failed: '+e.message);}finally{setTraining(false);}};
   const predictOne=async()=>{if(!trained)return;
     try{setPred(await api('/predict',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({target:trained.target,features:pfeat})}));}catch(e){setPred({err:e.message});}};
@@ -1047,33 +1215,65 @@ function App(){
 
   const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();loadProfiles();loadSubmissions();
     api('/auth/me').then(m=>setIsAdmin(!!m.is_admin)).catch(()=>setIsAdmin(false));};
-  const authAction=async(kind)=>{try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({username:uname.trim(),password:pw})});setToken(r.token,r.username);setUname('');setPw('');}
-    catch(e){alert(kind+' failed: '+e.message);}};
+  const authAction=async(kind)=>{setAuthErr('');setAuthBusy(true);
+    try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:uname.trim(),password:pw})});
+      setToken(r.token,r.username);setUname('');setPw('');setAuthOpen(null);
+      toast(kind==='register'?`Welcome, ${r.username}.`:`Signed in as ${r.username}.`,'ok');}
+    catch(e){setAuthErr(e.message||String(e));}      // inline, next to the field it concerns
+    finally{setAuthBusy(false);}};
   const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);setProfiles([]);setSubmissions([]);setDsScope('shared');loadProjects();};
   const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
   const loadPresets=()=>api('/compute/presets').then(setPresets).catch(()=>{});
   const loadProfiles=()=>{if(!authToken){setProfiles([]);return;}api('/compute/profiles').then(setProfiles).catch(()=>setProfiles([]));};
-  const createProfile=async()=>{if(!user)return alert('Log in to connect a cluster');setCpBusy(true);
+  const createProfile=async()=>{if(!user)return toast('Log in to connect a cluster','warn');setCpBusy(true);
     try{const p=await api('/compute/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cpForm)});
       setCpNew(p);setCpForm({...cpForm,username:'',label:'',host:''});loadProfiles();}
-    catch(e){alert('Create failed: '+e.message);}finally{setCpBusy(false);}};
+    catch(e){toast('Create failed: '+e.message);}finally{setCpBusy(false);}};
   const testProfile=async id=>{setCpTest(t=>({...t,[id]:'testing'}));
     try{const r=await api('/compute/profiles/'+id+'/test',{method:'POST'});setCpTest(t=>({...t,[id]:r}));loadProfiles();}
     catch(e){setCpTest(t=>({...t,[id]:{ok:false,error:e.message}}));}};
-  const setDefaultProfile=async id=>{try{await api('/compute/profiles/'+id+'/default',{method:'POST'});loadProfiles();}catch(e){alert(e.message);}};
-  const deleteProfile=async id=>{if(!confirm('Remove this cluster connection?'))return;try{await api('/compute/profiles/'+id,{method:'DELETE'});loadProfiles();}catch(e){alert(e.message);}};
+  const setDefaultProfile=async id=>{try{await api('/compute/profiles/'+id+'/default',{method:'POST'});loadProfiles();}catch(e){toast(e.message);}};
+  const deleteProfile=async id=>{if(!confirm('Remove this cluster connection?'))return;try{await api('/compute/profiles/'+id,{method:'DELETE'});loadProfiles();}catch(e){toast(e.message);}};
   const createProject=async()=>{if(!pname.trim())return;try{await api('/projects',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:pname.trim(),is_public:ppub})});setPname('');setPpub(false);loadProjects();}catch(e){alert('Create failed: '+e.message);}};
-  const addToProject=async(pid)=>{if(!mol)return alert('Add/select a molecule first');
+    body:JSON.stringify({name:pname.trim(),is_public:ppub})});setPname('');setPpub(false);loadProjects();}catch(e){toast('Create failed: '+e.message);}};
+  const addToProject=async(pid)=>{if(!mol)return toast('Add/select a molecule first','warn');
     try{await api(`/projects/${pid}/molecules`,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({inchikey:mol.inchikey})});loadProjects();}catch(e){alert('Add failed: '+e.message);}};
+      body:JSON.stringify({inchikey:mol.inchikey})});loadProjects();}catch(e){toast('Add failed: '+e.message);}};
   const shareProject=async(pid)=>{const u=prompt('Share with username:');if(!u)return;
     try{await api(`/projects/${pid}/share`,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){alert('Share failed: '+e.message);}};
+      body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){toast('Share failed: '+e.message);}};
 
-  const go=v=>{setView(v);window.scrollTo(0,0);};
-  const onSearch=e=>{setQ(e.target.value);if(view!=='dataset')setView('dataset');};
+  // Notifications. Defaults to 'error' because every call site this replaced was a
+  // failure path except the few passing 'ok'/'warn' explicitly. Returns undefined so
+  // `return toast(...)` reads the same as the early-return guards it replaced.
+  const toastSeq=useRef(0);
+  const dismissToast=useCallback(id=>setToasts(ts=>ts.filter(t=>t.id!==id)),[]);
+  const toast=useCallback((msg,kind='error')=>{
+    const id=++toastSeq.current;
+    setToasts(ts=>[...ts.slice(-4),{id,msg:String(msg),kind}]);   // cap the stack
+    setTimeout(()=>dismissToast(id),kind==='error'?8000:4500);
+  },[dismissToast]);
+
+  // navigating writes the URL; the hashchange listener below applies it to state, so
+  // back/forward and a pasted link all take the same path
+  const go=(v,opts)=>{const h=hashFor(v,{tag:TAG_VIEWS[v]?dsTag:'',...(opts||{})});
+    if(location.hash===h){setView(v);window.scrollTo(0,0);} else location.hash=h;};
+
+  // --- URL <-> state ---------------------------------------------------------
+  useEffect(()=>{const on=()=>setRoute(parseHash());
+    window.addEventListener('hashchange',on); return()=>window.removeEventListener('hashchange',on);},[]);
+  useEffect(()=>{ setView(route.view); window.scrollTo(0,0);
+    if(route.tag&&TAG_VIEWS[route.view]&&route.tag!==dsTag)setDsTag(route.tag);
+    if(route.view==='molecule'&&route.id&&route.id!==sel)loadDetail(route.id);
+  },[route]);
+  // Keep the URL current as the selection changes, without pushing a history entry
+  // for every refinement -- replaceState does not fire hashchange, so no loop.
+  useEffect(()=>{ if(!TAG_VIEWS[view])return; const want=hashFor(view,{tag:dsTag});
+    if(location.hash!==want)history.replaceState(null,'',want); },[dsTag,view]);
+  useEffect(()=>{ if(view!=='molecule'||!sel)return; const want=hashFor('molecule',{id:sel});
+    if(location.hash!==want)history.replaceState(null,'',want); },[sel,view]);
+  const onSearch=e=>{setQ(e.target.value);if(view!=='dataset')go('dataset');};
   const ql=q.trim().toLowerCase();
   const shown=ql?dataset.filter(m=>[(m.formula||''),(m.canonical_smiles||''),(m.inchikey||''),...(m.tags||[])]
     .join(' ').toLowerCase().includes(ql)):dataset;
@@ -1128,7 +1328,9 @@ function App(){
           const pcls=(c.status==='done'||c.status==='uploaded')?' done':c.status==='failed'?' failed':'';
           const conf=c.conformer_source==='crest'?'CREST':c.conformer_source==='rdkit'?'RDKit ETKDG':c.conformer_source==='openbabel'?'OpenBabel':'—';
           const lot=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':'—');
-          return html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+          return html`<tr key=${c.id} className="clk" tabIndex="0" role="button"
+            aria-label=${`Open calculation ${c.id}`} onClick=${()=>openDetail(c.id)}
+            onKeyDown=${e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(c.id);}}}>
             <td className="mono">${c.id}</td>
             <td className="mono mut">${c.inchikey?c.inchikey.slice(0,14):'—'}</td>
             <td><span className="eng">${c.engine}</span></td>
@@ -1418,7 +1620,9 @@ function App(){
         <div className="card-h"><h2>Recent calculations</h2><span className="ct">${calcSummary.total.toLocaleString()}</span>
           <a className="link" style=${{marginLeft:'auto',cursor:'pointer'}} onClick=${()=>go('calculate')}>Open calculator →</a></div>
         <div className="calc-scroll" style=${{maxHeight:'360px'}}><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th></tr></thead>
-          <tbody>${calcs.slice(0,15).map(c=>html`<tr key=${c.id} className="clk" onClick=${()=>openDetail(c.id)}>
+          <tbody>${calcs.slice(0,15).map(c=>html`<tr key=${c.id} className="clk" tabIndex="0" role="button"
+            aria-label=${`Open calculation ${c.id}`} onClick=${()=>openDetail(c.id)}
+            onKeyDown=${e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(c.id);}}}>
             <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
             <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td></tr>`)}</tbody></table></div>
         <div className="hint">Showing the ${Math.min(15,calcs.length)} most recent · click a row for its 3D structure + descriptors.</div></section>`
@@ -1438,7 +1642,7 @@ function App(){
           <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
           <button onClick=${addMol}>Add / draw molecule</button>
           <div className="struct">${previewSmiles?html`<img src=${`/render/svg?smiles=${encodeURIComponent(previewSmiles)}`} alt="structure preview"/>`
-            :mol?html`<img src=${`/molecules/${mol.inchikey}/svg`}/>`
+            :mol?html`<img alt=${`Structure of ${mol.canonical_smiles||mol.inchikey}`} src=${`/molecules/${mol.inchikey}/svg`}/>`
             :html`<span className="mut">structure preview</span>`}</div>
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
           ${mol&&(isAdmin||!molHasData(mol))&&html`<button className="del-mol" onClick=${delMol} title=${isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}>🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`}
@@ -1486,13 +1690,14 @@ function App(){
       ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Filter “${q}” — ${shown.length} of ${dataset.length} loaded match.</div>`:
         html`<div className="hint">Showing ${dataset.length.toLocaleString()} of ${dsTotal.toLocaleString()} molecules.${dsCursor?html` Narrow with a <b style=${{color:'var(--ink)'}}>tag</b> or <b style=${{color:'var(--ink)'}}>substructure</b> filter above — or keep loading pages.`:''}</div>`}
       ${datasetMethodsCard}
-      <div className="grid">${shown.length?shown.map(m=>html`<div key=${m.inchikey} className="molcard"
+      <div className="grid">${shown.length?shown.map(m=>html`<button key=${m.inchikey} type="button" className="molcard"
         title=${m.canonical_smiles||m.inchikey}
+        aria-label=${`Open ${m.canonical_smiles||m.inchikey}${m.formula?', '+m.formula:''}`}
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
-        <div className="thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div>
+        <div className="thumb"><img loading="lazy" alt=${`Structure of ${m.canonical_smiles||m.inchikey}`} src=${`/molecules/${m.inchikey}/svg`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
         <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${m.visibility==='private'?html`<span className="chip" style=${{background:'#fbeae7',color:'#c0392b'}}>staged</span>`:''}${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
-      </div>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the Calculate tab.'}</div>`}</div>
+      </button>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the Calculate tab.'}</div>`}</div>
       ${user&&dsScope==='mine'?html`<div className="divide">
         <div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Publish to the shared corpus</div>
         <p className="mut" style=${{fontSize:'12.5px',margin:'0 0 10px'}}>Your added molecules are staged privately. Request to add the staged ones shown above to the shared dataset — an admin reviews it.</p>
@@ -1554,7 +1759,7 @@ function App(){
             ${mcs.sampled?html`<div className="hint">From a representative sample of ${mcs.sampled.n} of ${mcs.sampled.of} molecules.</div>`:''}
             <div style=${{display:'flex',gap:'26px',flexWrap:'wrap',marginTop:'12px',alignItems:'flex-start'}}>
             <div style=${{flex:'0 0 auto'}}>
-              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img loading="lazy" src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
+              <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'220px'}}><img loading="lazy" alt="" src=${`/substructure/svg?smarts=${encodeURIComponent(mcs.smarts)}`} style=${{width:'100%'}}/></div>
               <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${mcs.smarts}</div>
               <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${mcs.source==='mcs'?'MCS':'query'} · ${mcs.n_atoms} core atoms · matched <span className="energy">${mcs.n_matched}</span>/${mcs.n_molecules}</div>
             </div>
@@ -1600,7 +1805,7 @@ function App(){
                   <div style=${{display:'flex',flexWrap:'wrap',gap:'10px'}}>${Object.entries(analytics.clusters.medoids).map(([lab,idx])=>{const ik=analytics.molecules&&analytics.molecules[idx];
                     return html`<div key=${lab} className="molcard" style=${{width:'112px',cursor:ik?'pointer':'default'}}
                       onClick=${()=>{if(ik){const m=dataset.find(d=>d.inchikey===ik);if(m){drawMol(m);if(m.calc_id)openDetail(m.calc_id);}}}}>
-                      <div className="thumb" style=${{height:'70px'}}>${ik?html`<img loading="lazy" src=${`/molecules/${ik}/svg`}/>`:''}</div>
+                      <div className="thumb" style=${{height:'70px'}}>${ik?html`<img loading="lazy" alt="" src=${`/molecules/${ik}/svg`}/>`:''}</div>
                       <div className="mono" style=${{fontSize:'11px',marginTop:'5px'}}>cluster ${lab}</div></div>`;})}</div></div>`:''}
               </div>
             </div>
@@ -1642,7 +1847,7 @@ function App(){
             ${series.sampled?html`<div className="hint">From a representative sample of ${series.sampled.n} of ${series.sampled.of} molecules.</div>`:''}
             <div style=${{display:'flex',gap:'24px',flexWrap:'wrap',alignItems:'flex-start',marginTop:'10px'}}>
               <div style=${{flex:'0 0 auto'}}>
-                <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'180px'}}><img loading="lazy" src=${`/substructure/svg?smarts=${encodeURIComponent(series.smarts)}`} style=${{width:'100%'}}/></div>
+                <div style=${{background:'#fff',borderRadius:'11px',padding:'6px',width:'180px'}}><img loading="lazy" alt="" src=${`/substructure/svg?smarts=${encodeURIComponent(series.smarts)}`} style=${{width:'100%'}}/></div>
                 <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',wordBreak:'break-all'}}>${series.smarts}</div>
                 <div className="mut" style=${{fontSize:'12.5px',marginTop:'4px'}}>${series.source==='mcs'?'MCS':'query'} core · ${series.n_atoms} atoms · ${series.n_matched} molecules · ${series.descriptors.length} descriptors</div>
               </div>
@@ -1788,7 +1993,7 @@ function App(){
             <div><b>${s.submitter}</b> <span className="mut" style=${{fontSize:'12px'}}>requests to publish ${s.n} molecule${s.n===1?'':'s'} as</span> <span className="chip">${s.proposed_tag}</span> <b style=${{color:s.status==='approved'?'var(--acc-l)':s.status==='rejected'?'#c0392b':'var(--ink)'}}>${s.status}</b></div>
             ${s.note?html`<div className="mut" style=${{fontSize:'12px',marginTop:'3px'}}>“${s.note}”</div>`:''}
             ${s.reviewed_by?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'3px'}}>reviewed by ${s.reviewed_by}${s.decision_note?' — '+s.decision_note:''}</div>`:''}
-            <div style=${{display:'flex',flexWrap:'wrap',gap:'6px',marginTop:'8px'}}>${(s.inchikeys||[]).slice(0,12).map(ik=>html`<div key=${ik} style=${{width:'62px',height:'46px',background:'#fff',borderRadius:'6px',overflow:'hidden'}}><img loading="lazy" src=${`/molecules/${ik}/svg`} style=${{width:'100%',height:'100%',objectFit:'contain'}}/></div>`)}${s.n>12?html`<span className="mut" style=${{fontSize:'12px',alignSelf:'center'}}>+${s.n-12}</span>`:''}</div>
+            <div style=${{display:'flex',flexWrap:'wrap',gap:'6px',marginTop:'8px'}}>${(s.inchikeys||[]).slice(0,12).map(ik=>html`<div key=${ik} style=${{width:'62px',height:'46px',background:'#fff',borderRadius:'6px',overflow:'hidden'}}><img loading="lazy" alt="" src=${`/molecules/${ik}/svg`} style=${{width:'100%',height:'100%',objectFit:'contain'}}/></div>`)}${s.n>12?html`<span className="mut" style=${{fontSize:'12px',alignSelf:'center'}}>+${s.n-12}</span>`:''}</div>
           </div>
           ${s.status==='pending'?html`<div style=${{display:'flex',flexDirection:'column',gap:'6px',minWidth:'170px'}}>
             <input value=${tag} onInput=${e=>setModTag({...modTag,[s.id]:e.target.value})} placeholder="tag on publish" style=${{padding:'7px 10px'}}/>
@@ -1800,13 +2005,20 @@ function App(){
   };
 
   return html`<div className="app">
+    <${Toasts} items=${toasts} dismiss=${dismissToast}/>
+    ${authOpen?html`<${AuthDialog} mode=${authOpen} setMode=${m=>{setAuthErr('');setAuthOpen(m);}}
+      onClose=${()=>setAuthOpen(null)} onSubmit=${authAction} busy=${authBusy} err=${authErr}
+      uname=${uname} setUname=${setUname} pw=${pw} setPw=${setPw}/>`:''}
+    <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className="sidebar">
-      <div className="brand"><div className="mark">A</div><div className="name">Auto-QChem+<small>DFT · MLIP platform</small></div></div>
-      ${NAV.map(g=>html`<div key=${g.group}>
-        <div className="navgroup">${g.group}</div>
-        ${g.items.map(it=>html`<div key=${it.id} className=${'navitem'+((view===it.id||(view==='molecule'&&it.id==='dataset'))?' active':'')} onClick=${()=>go(it.id)}>
-          ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</div>`)}
-      </div>`)}
+      <div className="brand"><div className="mark" aria-hidden="true">A</div><div className="name">Auto-QChem+<small>DFT · MLIP platform</small></div></div>
+      ${NAV.map(g=>html`<nav key=${g.group} aria-label=${g.group}>
+        <div className="navgroup" aria-hidden="true">${g.group}</div>
+        ${g.items.map(it=>{const on=view===it.id||(view==='molecule'&&it.id==='dataset');
+          return html`<a key=${it.id} href=${hashFor(it.id,{tag:TAG_VIEWS[it.id]?dsTag:''})}
+            className=${'navitem'+(on?' active':'')} aria-current=${on?'page':null}>
+            ${it.icon}<span>${it.label}</span>${it.count?html`<span className="count">${it.count}</span>`:''}</a>`;})}
+      </nav>`)}
       <div className="side-foot">${(()=>{const ac=((profiles.find(p=>p.is_default)||{}).label)||clusterName;
         return ac?html`<span className="on"><i></i>${ac} · ready</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>No default cluster</span>`;})()}
         <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a></div></div>
@@ -1815,17 +2027,15 @@ function App(){
       <div className="topbar">
         <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
         <div className="spacer"></div>
-        <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
-        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<span className="pill" style=${{cursor:'pointer'}} onClick=${()=>setView('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Browse-only</b>`}</span>`;})()}
+        <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} aria-label=${theme==='dark'?'Switch to light theme':'Switch to dark theme'} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
+        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<button className="pill pill-btn" onClick=${()=>go('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Browse-only</b>`}</button>`;})()}
         ${user?html`<span className="pill">signed in as <b>${user}</b></span>
-            <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${logout}>Logout</button>
+            <button className="sec authbtn" onClick=${logout}>Logout</button>
             <div className="avatar">${user[0].toUpperCase()}</div>`
-          :html`<input style=${{width:'116px',padding:'8px 11px'}} placeholder="username" value=${uname} onInput=${e=>setUname(e.target.value)}/>
-            <input style=${{width:'116px',padding:'8px 11px'}} type="password" placeholder="password" value=${pw} onInput=${e=>setPw(e.target.value)}/>
-            <button className="sec" style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('login')}>Login</button>
-            <button style=${{width:'auto',margin:0,padding:'8px 14px'}} onClick=${()=>authAction('register')}>Register</button>`}
+          :html`<button className="sec authbtn" onClick=${()=>{setAuthErr('');setAuthOpen('login');}}>Sign in</button>
+            <button className="authbtn" onClick=${()=>{setAuthErr('');setAuthOpen('register');}}>Create account</button>`}
       </div>
-      <main className="content">
+      <main className="content" id="main-content" tabIndex="-1">
         <div key=${view} className="route-in">
           <div className="page-head">
             <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules · ${engines.length} engines</span>`:''}</div>
