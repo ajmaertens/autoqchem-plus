@@ -729,7 +729,11 @@ function CountUp({value,dur=900}){
       const v=Math.round(from+(to-from)*e); cur.current=v; setN(v);
       if(k<1)raf=requestAnimationFrame(tick);};
     raf=requestAnimationFrame(tick);
-    return ()=>cancelAnimationFrame(raf);
+    // A browser pauses rAF in a background tab, which leaves the counter frozen on an
+    // interpolated value -- a plausible but WRONG number on a page whose whole point is
+    // trustworthy figures. Guarantee the final value independently of the animation.
+    const backstop=setTimeout(()=>{cur.current=to;setN(to);},dur+150);
+    return ()=>{cancelAnimationFrame(raf);clearTimeout(backstop);};
   },[value]);
   return html`${(n||0).toLocaleString()}`;
 }
