@@ -29,7 +29,8 @@ mlip = ["torch>=2", "fairchem-core>=2", "mace-torch>=0.3", "ase>=3.22"]  # UMA/e
 db = ["sqlalchemy>=2", "psycopg[binary]>=3", "boto3>=1.28", "pymongo>=4"]  # Postgres + S3 persistence
 export = ["openpyxl>=3.1"]                       # .xlsx descriptor export
 test = ["pytest>=7", "httpx>=0.27"]   # httpx: starlette's TestClient refuses to import without it
-all = ["autoqchem-plus[web,geom,analytics,db,export,test]"]
+docs = ["markdown>=3.4"]              # build-time only: scripts/build_guide.py -> api/guide.html
+all = ["autoqchem-plus[web,geom,analytics,db,export,test,docs]"]
 
 [project.urls]
 Homepage = "https://github.com/ajmaertens/autoqchem-plus"

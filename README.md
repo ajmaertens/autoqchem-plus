@@ -39,10 +39,17 @@ AQP_FEATURES=analysis,predict
 
 `GET /health` reports which optional features are enabled, and the UI renders from that.
 
-**Documentation:** [ajmaertens.github.io/autoqchem-plus](https://ajmaertens.github.io/autoqchem-plus)
-— getting started, browsing and exporting descriptors, running your own calculations, and
-the REST API. The descriptor set is documented in
-[`docs/descriptor_coverage.md`](docs/descriptor_coverage.md).
+**Documentation** lives in [`docs/`](docs/) and is served by the app itself at **`/guide`**
+([on the live app](https://amaertens-autoqchem-plus.hf.space/guide)) — getting started,
+browsing and exporting descriptors, running your own calculations, and the REST API.
+
+The guide is generated from those Markdown files; after editing them run:
+
+```bash
+python scripts/build_guide.py
+```
+
+`tests/test_guide.py` fails if the built page is stale, so a forgotten rebuild cannot ship.
 Architecture and design rationale live in [`docs/modernization/`](docs/modernization/), and
 [`AUTOQCHEM_PLUS.md`](AUTOQCHEM_PLUS.md) has the module-by-module breakdown.
 

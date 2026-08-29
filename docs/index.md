@@ -40,7 +40,6 @@ The descriptor list is documented in **[descriptor coverage](descriptor_coverage
 
 - **[The REST API](api.md)** — everything the web app does, scriptable
 - **[Descriptor coverage](descriptor_coverage.md)** — what is extracted, and from where
-- **[Source on GitHub](https://github.com/ajmaertens/autoqchem-plus)**
 
 ## Credit
 
