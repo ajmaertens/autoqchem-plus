@@ -1545,3 +1545,41 @@ def test_prefetch_descriptors_batches_and_keeps_conformers_loadable(tmp_path):
     services.prefetch_descriptors(["c1"])
     assert services._descriptors_for("c1")[0]["name"] == "homo_energy"
     assert services._conformers_for("c1")                     # geometry still loadable
+
+
+def test_conformers_xyz_download():
+    """The Molecule page offers XYZ (what QM tooling reads) instead of SDF."""
+    from autoqchem_plus.persistence.store import SqlStore
+    import tempfile
+
+    store = SqlStore(f"sqlite:///{tempfile.mkdtemp()}/x.db")
+    store.upsert_molecule("IK1", "CCO", formula="C2H6O")
+    store.record_calculation("IK1", "xtb", external_id="c1", status="done", energy_h=-1.5,
+                             conformers=[{"energy_h": -1.5, "xyz": "1\n\nH 0.0 0.0 0.0\n"},
+                                         {"energy_h": -1.4, "xyz": "1\n\nH 0.0 0.0 1.0\n"}])
+    client = TestClient(create_app(Services(store=store)))
+    r = client.get("/calculations/c1/conformers.xyz")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("chemical/x-xyz")
+    assert "c1_conformers.xyz" in r.headers["content-disposition"]
+    assert r.text.count("H 0.0 0.0") == 2          # both frames concatenated
+    assert client.get("/calculations/nope/conformers.xyz").status_code == 404
+
+
+def test_export_carries_a_smiles_column():
+    """The InChIKey identifies a molecule; the SMILES is what a chemist reads and
+    what downstream cheminformatics tooling ingests."""
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["demo"]})
+    header, *rows = client.get("/export/descriptors.csv?tag=demo").text.strip().splitlines()
+    assert header.split(",")[:2] == ["molecule", "smiles"]
+    assert rows and rows[0].split(",")[1] == "CCO"
+
+
+def test_lowest_energy_aggregation_picks_the_lowest_calc():
+    services = Services()
+    feats = [{"a": 10.0}, {"a": 1.0}, {"a": 5.0}]
+    energies = [-1.0, -9.0, -3.0]                       # the middle one is lowest
+    assert services._aggregate_features(feats, energies, "lowest") == {"a": 1.0}
+    # ...and with no energies recorded it degrades to the first rather than raising
+    assert services._aggregate_features(feats, [None, None, None], "lowest") == {"a": 10.0}
