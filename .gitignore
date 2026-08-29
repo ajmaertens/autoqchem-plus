@@ -1,5 +1,8 @@
 
-/auto_qchem.egg-info/
+# build artifacts -- setuptools regenerates these on every `pip wheel`/`pip install -e`,
+# so tracking them dirties the tree on any build (and they were twice committed by
+# accident before being untracked)
+*.egg-info/
 /build/
 /db_access/
 /dist/
