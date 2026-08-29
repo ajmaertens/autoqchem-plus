@@ -611,7 +611,8 @@ class Services:
 
     def browse_molecules(self, tag: Optional[str] = None, substructure: Optional[str] = None,
                          smiles: Optional[str] = None, viewer: Optional[str] = None,
-                         q: Optional[str] = None) -> List[dict]:
+                         q: Optional[str] = None, level_of_theory: Optional[str] = None,
+                         conformer_source: Optional[str] = None) -> List[dict]:
         """Filtered, enriched molecule list for the dataset browser. ``viewer`` gates
         moderation visibility (None -> public-only shared corpus)."""
         matched = self._smarts_matches(substructure) if substructure else None
@@ -632,8 +633,53 @@ class Services:
                 continue
             if matched is not None and ik not in matched:
                 continue
+            if (level_of_theory or conformer_source) and not self._calc_matches_method(
+                    ik, level_of_theory, conformer_source):
+                continue
             rows.append(self._dataset_row(ik, m))
         return rows
+
+    def _calc_ids_for_method(self, inchikey: str, level_of_theory: Optional[str] = None,
+                             conformer_source: Optional[str] = None) -> "List[str]":
+        """The molecule's calc ids, restricted to one method when asked.
+
+        Narrowing the molecule LIST is not enough: a molecule can hold several
+        calculations at different levels of theory, and both the consistency badge
+        and the exported descriptors read every calc a molecule has. Without this,
+        narrowing to one method still produced a 'mixed' badge and a CSV that
+        aggregated across methods.
+        """
+        ids = self._calc_ids_for(inchikey)
+        if not (level_of_theory or conformer_source):
+            return ids
+        keep = []
+        for cid in ids:
+            rec = self._jobs.get(cid)
+            if rec is None:
+                continue
+            md = rec.spec.metadata
+            if level_of_theory and md.get("level_of_theory") != level_of_theory:
+                continue
+            if conformer_source and md.get("conformer_source") != conformer_source:
+                continue
+            keep.append(cid)
+        return keep
+
+    def _calc_matches_method(self, inchikey: str, level_of_theory: Optional[str],
+                             conformer_source: Optional[str]) -> bool:
+        """Whether any of the molecule's calculations used this method. Narrowing a
+        tag to one method is what turns a 'mixed' selection into a consistent one."""
+        for cid in self._calc_ids_for(inchikey):
+            rec = self._jobs.get(cid)
+            if rec is None:
+                continue
+            md = rec.spec.metadata
+            if level_of_theory and md.get("level_of_theory") != level_of_theory:
+                continue
+            if conformer_source and md.get("conformer_source") != conformer_source:
+                continue
+            return True
+        return False
 
     def _smarts_matches(self, substructure: str) -> "frozenset":
         """Inchikeys whose structure contains ``substructure``, cached per corpus
@@ -746,7 +792,8 @@ class Services:
     def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
                               smiles: Optional[str] = None, limit: int = 48,
                               cursor: Optional[str] = None, viewer: Optional[str] = None,
-                              q: Optional[str] = None) -> dict:
+                              q: Optional[str] = None, level_of_theory: Optional[str] = None,
+                              conformer_source: Optional[str] = None) -> dict:
         """Keyset-paginated dataset page for the browser UI -- bounded work per
         request (see docs/modernization/scaling.md). Returns
         ``{items, next_cursor, total}``, ordered by inchikey. ``viewer`` gates
@@ -756,9 +803,11 @@ class Services:
         keyset pagination (scales past the in-memory set). The substructure path
         and the no-store fallback filter/sort/slice in memory."""
         limit = max(1, min(int(limit or 48), 200))
-        if substructure or self.store is None:
+        # the method filter needs per-calc metadata, which only the in-memory path has
+        if substructure or self.store is None or level_of_theory or conformer_source:
             rows = self.browse_molecules(tag=tag, substructure=substructure, smiles=smiles,
-                                         viewer=viewer, q=q)
+                                         viewer=viewer, q=q, level_of_theory=level_of_theory,
+                                         conformer_source=conformer_source)
             rows.sort(key=lambda r: r["inchikey"])
             total = len(rows)
             start = next((i for i, r in enumerate(rows) if r["inchikey"] > cursor), total) if cursor else 0
@@ -1772,7 +1821,7 @@ class Services:
 
     # --- descriptor-matrix export (preset x conformer aggregation) ---
     def _export_chunk(self, group: list, aggregation: str, preset: str,
-                      per_mol: list, cols: set) -> None:
+                      per_mol: list, cols: set, method: "tuple" = (None, None)) -> None:
         """Feature rows for one already-prefetched chunk (see export_descriptor_matrix)."""
         from ..featurize.descriptors import Descriptor
         from ..model.features import molecule_features
@@ -1780,7 +1829,7 @@ class Services:
         for m in group:
             ik = m["inchikey"]
             feat_dicts, energies = [], []
-            for cid in self._calc_ids_for(ik):
+            for cid in self._calc_ids_for_method(ik, *method):
                 rows = self._descriptors_for(cid)
                 descs = [Descriptor(r["name"], r["scope"], r["value"],
                                     atom_index=r.get("atom_index"), atom_label=r.get("atom_label"))
@@ -1794,7 +1843,9 @@ class Services:
             cols |= set(feats)
 
     def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
-                                 aggregation: str = "boltzmann", include_substructure: bool = False):
+                                 aggregation: str = "boltzmann", include_substructure: bool = False,
+                                 level_of_theory: Optional[str] = None,
+                                 conformer_source: Optional[str] = None):
         """Assemble a molecules x descriptors matrix for the queried set.
 
         Reuses model.features.molecule_features (global cols + atomic min/max/mean)
@@ -1812,8 +1863,10 @@ class Services:
         ordered = list(molecules)
         for i in range(0, len(ordered), chunk):
             group = ordered[i:i + chunk]
-            self.prefetch_descriptors([c for m in group for c in self._calc_ids_for(m["inchikey"])])
-            self._export_chunk(group, aggregation, preset, per_mol, cols)
+            method = (level_of_theory, conformer_source)
+            self.prefetch_descriptors([c for m in group
+                                       for c in self._calc_ids_for_method(m["inchikey"], *method)])
+            self._export_chunk(group, aggregation, preset, per_mol, cols, method)
 
         columns = sorted(cols)
         # SMILES next to the InChIKey: the key identifies a molecule, the SMILES is
@@ -1915,7 +1968,8 @@ class Services:
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
 
-    def dataset_methods(self, molecules: list) -> dict:
+    def dataset_methods(self, molecules: list, level_of_theory: Optional[str] = None,
+                        conformer_source: Optional[str] = None) -> dict:
         """Distinct (level_of_theory, conformer_source) combinations across the
         selection's calculations -- powers the dataset-completeness indicator.
         A dataset is only sound for cross-molecule feature analysis when every
@@ -1925,7 +1979,7 @@ class Services:
         combos: Counter = Counter()
         n_calcs = 0
         for m in molecules:
-            for cid in self._calc_ids_for(m["inchikey"]):
+            for cid in self._calc_ids_for_method(m["inchikey"], level_of_theory, conformer_source):
                 rec = self._jobs.get(cid)
                 if rec is None:
                     continue
@@ -1941,7 +1995,9 @@ class Services:
                 "recorded": bool(lots or confs),
                 "complete": bool(lots) and len(lots) == 1 and len(confs) <= 1}
 
-    def substructure_features(self, molecules: list, smarts: Optional[str] = None) -> dict:
+    def substructure_features(self, molecules: list, smarts: Optional[str] = None,
+                              level_of_theory: Optional[str] = None,
+                              conformer_source: Optional[str] = None) -> dict:
         """Common-substructure atomic features (roadmap: MCS core + Get_Properties).
 
         Finds the dataset's maximum common substructure (or uses an explicit
@@ -1966,7 +2022,8 @@ class Services:
 
         # Cache by the (stable) sampled selection + any explicit SMARTS, so a
         # repeat click returns instantly instead of re-fetching every molecule.
-        ckey = repr((tuple(sorted(m["inchikey"] for m, _ in pairs)), smarts or ""))
+        ckey = repr((tuple(sorted(m["inchikey"] for m, _ in pairs)), smarts or "",
+                     level_of_theory or "", conformer_source or ""))
         cached = self._mcs_cache.get(ckey)
         if cached is not None:
             return {**cached, "cached": True}
@@ -1996,7 +2053,9 @@ class Services:
                 continue
             matched += 1
             by_atom: dict = defaultdict(dict)
-            for r in self._descriptors_for(m.get("calc_id")):
+            cids = self._calc_ids_for_method(m["inchikey"], level_of_theory, conformer_source)
+            cid = next((c for c in cids if self._descriptors_for(c)), m.get("calc_id"))
+            for r in self._descriptors_for(cid):
                 if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
                     by_atom[r["atom_index"]][r["name"]] = r["value"]
             for pos, atom_idx in enumerate(match):

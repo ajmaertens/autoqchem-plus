@@ -1583,3 +1583,127 @@ def test_lowest_energy_aggregation_picks_the_lowest_calc():
     assert services._aggregate_features(feats, energies, "lowest") == {"a": 1.0}
     # ...and with no energies recorded it degrades to the first rather than raising
     assert services._aggregate_features(feats, [None, None, None], "lowest") == {"a": 10.0}
+
+
+def _mixed_method_services():
+    """A tag whose molecules were computed at different levels of theory -- the real
+    shape of the legacy corpus (Boronic_Acids: 1,669 molecules, 9 method combos,
+    1,604 of them sharing one)."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    plan = [("APFD/6-31G*", "openbabel", 6), ("B3LYP/6-31G**", "rdkit", 2), ("HF/STO-3G", "rdkit", 1)]
+    i = 0
+    for lot, conf, n in plan:
+        for _ in range(n):
+            ik = f"IK{i:03d}"
+            services._molecules[ik] = {"inchikey": ik, "canonical_smiles": "CCO", "tags": ["mixed"]}
+            services._register_job(f"c{i}", JobRecord(
+                spec=JobSpec(name=f"c{i}", command=["x"],
+                             metadata={"inchikey": ik, "engine": "gaussian",
+                                       "level_of_theory": lot, "conformer_source": conf}),
+                status=JobStatus.DONE, executor="local"))
+            i += 1
+    return services
+
+
+def test_dataset_can_be_narrowed_to_one_method():
+    client = TestClient(create_app(_mixed_method_services()))
+    assert client.get("/dataset/molecules?tag=mixed").json()["total"] == 9
+    assert client.get("/dataset/methods?tag=mixed").json()["complete"] is False
+
+    narrowed = "/dataset/molecules?tag=mixed&level_of_theory=APFD/6-31G*&conformer_source=openbabel"
+    assert client.get(narrowed).json()["total"] == 6
+    # ...and the consistency badge must agree with that same selection, or it lies
+    m = client.get("/dataset/methods?tag=mixed&level_of_theory=APFD/6-31G*"
+                   "&conformer_source=openbabel").json()
+    assert m["complete"] is True and m["n_molecules"] == 6
+
+
+def test_export_honours_the_method_filter():
+    """The CSV must be the consistent set the badge promised, not the mixed tag."""
+    client = TestClient(create_app(_mixed_method_services()))
+    full = client.get("/export/descriptors.csv?tag=mixed").text.strip().splitlines()
+    narrow = client.get("/export/descriptors.csv?tag=mixed&level_of_theory=B3LYP/6-31G**").text.strip().splitlines()
+    assert len(full) - 1 == 9
+    assert len(narrow) - 1 == 2
+
+
+def test_method_filter_reaches_the_calculations_not_just_the_molecule_list():
+    """A molecule can hold several calculations at different levels of theory.
+    Narrowing only the molecule list left the badge 'mixed' and produced a CSV that
+    still aggregated descriptors across methods."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    # one molecule, computed three ways -- the shape of the bundled demo dataset
+    services._molecules["IK0"] = {"inchikey": "IK0", "canonical_smiles": "CCO", "tags": ["multi"]}
+    for i, (lot, conf) in enumerate([("A/1", "rdkit"), ("B/2", "rdkit"), ("C/3", "crest")]):
+        services._register_job(f"c{i}", JobRecord(
+            spec=JobSpec(name=f"c{i}", command=["x"],
+                         metadata={"inchikey": "IK0", "engine": "gaussian",
+                                   "level_of_theory": lot, "conformer_source": conf}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[f"c{i}"] = [
+            {"name": "homo_energy", "scope": "global", "atom_index": None,
+             "atom_label": None, "value": float(i), "units": ""}]
+    client = TestClient(create_app(services))
+
+    wide = client.get("/dataset/methods?tag=multi").json()
+    assert wide["n_calcs"] == 3 and wide["complete"] is False
+
+    one = client.get("/dataset/methods?tag=multi&level_of_theory=B/2").json()
+    assert one["n_calcs"] == 1 and one["complete"] is True
+
+    # and the exported value comes from that calculation alone
+    body = client.get("/export/descriptors.csv?tag=multi&level_of_theory=B/2").text
+    row = body.strip().splitlines()[1].split(",")
+    assert "1.0" in row, row
+
+
+def test_common_core_lives_on_the_dataset_and_is_not_feature_gated():
+    """The common core is a property of a dataset, so it stays available even with
+    the analysis feature parked."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()          # features=frozenset() -> analysis parked
+    for i, smi in enumerate(["c1ccccc1C(=O)O", "Cc1ccccc1C(=O)O", "Clc1ccccc1C(=O)O"]):
+        ik = f"IK{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": ["acids"]}
+        services._register_job(f"c{i}", JobRecord(
+            spec=JobSpec(name=f"c{i}", command=["x"], metadata={"inchikey": ik, "engine": "gaussian"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[f"c{i}"] = [
+            {"name": "mulliken_charge", "scope": "atomic", "atom_index": 0,
+             "atom_label": "C", "value": -0.1 * (i + 1), "units": ""}]
+    client = TestClient(create_app(services))
+
+    assert client.get("/analytics/substructure?tag=acids").status_code == 404   # still parked
+    r = client.get("/dataset/substructure?tag=acids")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["smarts"] and body["n_matched"] >= 2
+    assert any(p["features"] for p in body["positions"])
+    # a dataset must be chosen -- a core across the whole corpus is meaningless
+    assert client.get("/dataset/substructure").status_code == 400
+
+
+def test_export_can_include_core_columns():
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    for i, smi in enumerate(["c1ccccc1C(=O)O", "Cc1ccccc1C(=O)O", "Clc1ccccc1C(=O)O"]):
+        ik = f"IK{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": ["acids"]}
+        services._register_job(f"c{i}", JobRecord(
+            spec=JobSpec(name=f"c{i}", command=["x"], metadata={"inchikey": ik, "engine": "gaussian"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[f"c{i}"] = [
+            {"name": "mulliken_charge", "scope": "atomic", "atom_index": 0,
+             "atom_label": "C", "value": -0.1 * (i + 1), "units": ""}]
+    client = TestClient(create_app(services))
+
+    plain = client.get("/export/descriptors.csv?tag=acids").text.splitlines()[0].split(",")
+    withcore = client.get("/export/descriptors.csv?tag=acids&include_core=true").text.splitlines()[0].split(",")
+    assert not [c for c in plain if c.startswith("core")]
+    assert [c for c in withcore if c.startswith("core")]
