@@ -1816,7 +1816,11 @@ class Services:
             self._export_chunk(group, aggregation, preset, per_mol, cols)
 
         columns = sorted(cols)
-        rows = [{"molecule": ik, **{c: feats.get(c) for c in columns}} for ik, feats in per_mol]
+        # SMILES next to the InChIKey: the key identifies a molecule, the SMILES is
+        # what a chemist reads and what downstream cheminformatics tools ingest.
+        smiles_of = {m["inchikey"]: m.get("canonical_smiles") for m in molecules}
+        rows = [{"molecule": ik, "smiles": smiles_of.get(ik) or "",
+                 **{c: feats.get(c) for c in columns}} for ik, feats in per_mol]
         if include_substructure:
             sub, _ = self.substructure_feature_columns(molecules)
             if sub:
@@ -1875,6 +1879,12 @@ class Services:
         if not feat_dicts:
             return {}
         keys: set = set().union(*(set(f) for f in feat_dicts))
+        if aggregation == "lowest":
+            # take every value from the lowest-energy calculation rather than
+            # combining across calculations
+            known = [i for i, e in enumerate(energies) if e is not None]
+            idx = min(known, key=lambda i: energies[i]) if known else 0
+            return dict(feat_dicts[min(idx, len(feat_dicts) - 1)])
         weights = None
         if aggregation == "boltzmann" and len(feat_dicts) > 1 and all(e is not None for e in energies):
             weights = boltzmann_weights(energies)
@@ -2174,10 +2184,11 @@ class Services:
         import io
 
         buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=["molecule"] + columns)
+        head = ["molecule"] + (["smiles"] if any("smiles" in r for r in rows) else [])
+        writer = csv.DictWriter(buf, fieldnames=head + columns)
         writer.writeheader()
         for r in rows:
-            writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in ["molecule"] + columns})
+            writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in head + columns})
         return buf.getvalue()
 
     # --- users / auth ---

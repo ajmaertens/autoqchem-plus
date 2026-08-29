@@ -147,6 +147,7 @@
      rule ever drew a focus ring. Nav items are now real links, and every interactive
      element gets a visible focus indicator. */
   :focus-visible{outline:2px solid var(--acc-l);outline-offset:2px;border-radius:6px}
+  .hero-cta{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
   .skip-link{position:absolute;left:-9999px;top:8px;z-index:100;padding:10px 16px;border-radius:9px;
     background:var(--acc);color:#fff;font-weight:600;text-decoration:none}
   .skip-link:focus{left:8px}
@@ -380,8 +381,10 @@
   .pop-seg{background:var(--acc-soft);min-width:3px;cursor:pointer;transition:background .12s;border-radius:2px}
   .pop-seg:hover{background:var(--acc-l)} .pop-seg.on{background:var(--acc)}
   /* clickable 2D atom map <-> atomic descriptor table */
-  .atommap{position:relative;background:#fff;border-radius:11px;overflow:hidden}
-  .atommap .am-svg svg{display:block;width:100%;height:auto}
+  .atommap{position:relative;background:#fff;border-radius:11px;overflow:hidden;
+    height:var(--viz-panel-h);display:flex;align-items:center;justify-content:center}  /* == #molstar-box */
+  .atommap .am-svg{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+  .atommap .am-svg svg{display:block;max-width:100%;max-height:var(--viz-panel-h);width:auto;height:auto}
   .am-hot{position:absolute;inset:0;width:100%;height:100%}
   .am-dot{fill:transparent;cursor:pointer;transition:fill .12s}
   .am-dot:hover{fill:rgba(89,131,188,.22)}
@@ -447,14 +450,21 @@
   .calc-scroll{max-height:460px;overflow:auto;border-radius:10px;border:1px solid var(--line)}
   .calc-scroll table{margin:0}.calc-scroll thead th{position:sticky;top:0;z-index:1}
   .calc-scroll td:first-child,.calc-scroll th:first-child{padding-left:14px}
-  .desc-scroll{max-height:400px;overflow:auto;border-radius:8px;border:1px solid var(--line-s)}
+  /* fill the column rather than stopping short and leaving dead space under the
+     tables -- the descriptor column now ends level with the atom map */
+  /* the two tables end level with the atom map: both viewer panels plus their captions */
+  .desc-scroll{flex:1;min-height:240px;max-height:calc(var(--viz-panel-h)*2 + 45px);
+    overflow:auto;border-radius:8px;border:1px solid var(--line-s)}
+  .desc-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:22px;flex:1;min-height:0}
+  .desc-cols>div{display:flex;flex-direction:column;min-width:0;min-height:0}
   /* molecule detail as a full-width work surface (no outer card) */
   .detail-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-bottom:15px;margin-bottom:22px;border-bottom:1px solid var(--line-s)}
   .detail-top .d-id{font-family:var(--mono);font-size:13px;color:var(--ink)}
   .detail-top .d-exports{margin-left:auto;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
-  .detail-work{display:flex;gap:36px;flex-wrap:wrap;align-items:flex-start}
+  :root{--viz-panel-h:340px}          /* 3D viewer AND atom map; descriptor tables track it */
+  .detail-work{display:flex;gap:36px;flex-wrap:wrap;align-items:stretch}
   .dw-structure{flex:0 0 auto;width:420px;max-width:100%}
-  .dw-desc{flex:1;min-width:340px}
+  .dw-desc{flex:1;min-width:340px;display:flex;flex-direction:column}
   .d-sec{font-family:var(--mono);font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--dim);margin:0 0 13px;font-weight:500}
   .d-sec span{text-transform:none;letter-spacing:0;color:var(--dim)}
   .desc-scroll thead th{position:sticky;top:0;z-index:1}
@@ -473,16 +483,21 @@
   .grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
   .dl-off{opacity:.45;cursor:not-allowed}
   .molcard{font:inherit;color:inherit;text-align:left;margin:0;display:block;width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
-  .molcard:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
+  /* .molcard is a <button>, so it inherits `button:hover{background:var(--acc-d)}` --
+     which filled the whole card dark blue and made its text unreadable in light mode.
+     Keep the accent BORDER (the useful signal) and hold the surface. */
+  .molcard:hover{background:var(--surface2);border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
+  .molcard:focus-visible{background:var(--surface2)}
   .molcard .thumb{background:#fff;border-radius:9px;height:98px;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .molcard .thumb img{max-width:100%;max-height:100%}
-  .chip{font-size:10.5px;font-weight:700;background:var(--hover);color:var(--mut);border-radius:20px;padding:2px 9px}
+  .chip{font-size:10.5px;font-weight:700;background:var(--hover);color:var(--mut);border-radius:20px;padding:2px 9px;
+    max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .dl{display:inline-flex;align-items:center;gap:7px;padding:12px 18px;border-radius:var(--rs);font-weight:700;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
   .dl:hover{background:var(--hover);text-decoration:none}
   .divide{margin-top:26px;border-top:1px solid var(--line-s);padding-top:22px}
   .del-mol{margin-top:8px;width:auto;background:transparent;color:#c0392b;border:1px solid #e2b6b0;font-size:12px;padding:6px 12px}
   .del-mol:hover{background:#fbeae7;border-color:#c0392b}
-  #molstar-box{width:100%;height:340px;position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
+  #molstar-box{width:100%;height:var(--viz-panel-h);position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
   .msp-plugin .msp-layout-standard{border:0}
   .tip{position:fixed;pointer-events:none;background:#0b0f14;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:11.5px;color:var(--ink);z-index:50;display:none;box-shadow:var(--shadow)}
 </style>
@@ -518,11 +533,6 @@ const I={
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
   atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
-const statIco={
-  mol:html`<svg viewBox="0 0 24 24" stroke="#5983BC"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="17" cy="17" r="2.2"/><path d="M8 16.5L15.5 7.5M8.6 17.4l6.6.2"/></svg>`,
-  calc:html`<svg viewBox="0 0 24 24" stroke="#A8A8A8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>`,
-  done:html`<svg viewBox="0 0 24 24" stroke="#8C8DB7"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>`,
-};
 
 // ---------- Mol* viewer ----------
 function MolstarView({conformers,index}){
@@ -534,7 +544,11 @@ function MolstarView({conformers,index}){
         viewerRef.current=await molstar.Viewer.create(ref.current,{
           layoutIsExpanded:false,layoutShowControls:false,layoutShowSequence:false,
           layoutShowLog:false,layoutShowLeftPanel:false,viewportShowExpand:false,
-          viewportShowControls:false,collapseLeftPanel:true});
+          viewportShowControls:false,collapseLeftPanel:true,
+          // a structure viewer, not a Mol* session: no animation/settings/selection/
+          // trajectory chrome, and no "unknown entity" hover toast
+          viewportShowAnimation:false,viewportShowSettings:false,
+          viewportShowSelectionMode:false,viewportShowTrajectoryControls:false});
       }
       if(dead)return;
       const v=viewerRef.current, c=conformers&&conformers[index];
@@ -993,7 +1007,6 @@ function App(){
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
   const [focusAtom,setFocusAtom]=useState(null);   // atom index linking 2D structure <-> atomic table
-  const [measKind,setMeasKind]=useState('distance'); const [measAtoms,setMeasAtoms]=useState(''); const [measRes,setMeasRes]=useState([]);
   const [dsTag,setDsTag]=useState(''); const [dsSub,setDsSub]=useState(''); const [tagList,setTagList]=useState([]);
   const [dataset,setDataset]=useState([]); const [analytics,setAnalytics]=useState(null); const [q,setQ]=useState('');
   const [qApplied,setQApplied]=useState('');   // debounced: what the server is actually filtering on
@@ -1176,7 +1189,7 @@ function App(){
   // Navigation only -- the route effect below does the loading, so opening a molecule
   // from a click and opening one from a pasted #/molecule/<id> link take the same path.
   const openDetail=id=>go('molecule',{id});
-  const loadDetail=async id=>{setSel(id);setConfIx(0);setFocusAtom(null);setMeasRes([]);setMeasAtoms('');
+  const loadDetail=async id=>{setSel(id);setConfIx(0);setFocusAtom(null);
     // fetch the calc row (+ the molecule's sibling calcs) from the server rather
     // than the bounded recent list, so opening a corpus molecule still has its
     // level of theory, multi-engine strip, and failure state.
@@ -1192,12 +1205,6 @@ function App(){
   const showEngine=async c=>{setConfIx(0);
     const r=await api(`/calculations/${c.id}/conformers`).catch(()=>({conformers:[]}));
     setDetail(d=>({...d,confs:r.conformers,viewCalc:c.id,viewEngine:c.engine}));};
-  const runMeasure=async()=>{if(!detail)return;
-    const atoms=measAtoms.split(/[ ,]+/).map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
-    if(!atoms.length)return toast('Enter atom indices (from the Atomic table), e.g. 0, 1','warn');
-    try{const r=await api(`/calculations/${detail.id}/geometry`,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({conformer:confIx,measurements:[{kind:measKind,atoms}]})});
-      setMeasRes(m=>[...(r.measurements||[]),...m]);}catch(e){toast('Measure failed: '+e.message);}};
   const analyze=async()=>{if(!dsTag)return;setAnalytics('loading');const p=query();if(nNbr!=='auto')p.set('n_neighbors',nNbr);
     try{setAnalytics(await api('/analytics/dataset?'+p.toString()));}catch(e){setAnalytics({note:e.message});}};
   const findMcs=()=>{if(!dsTag)return;setMcs('loading');
@@ -1325,7 +1332,7 @@ function App(){
     calculate:['Descriptor calculation',canRun?'Submit single molecules or a CSV batch to the cluster, and watch the job queue live'
       :'Browse the job queue — attach a cluster in Compute settings to submit your own runs'],
     molecule:['Molecule','3D structure and the descriptors extracted for it'],
-    dataset:['Dataset','Browse the molecule corpus and export descriptor matrices'],
+    dataset:['Dataset','Browse the molecular feature libraries and export descriptors'],
     analysis:['Analysis','Feature correlation, common substructure, and the chemical-space map'],
     projects:['Projects','Organize and share molecule collections'],
     predict:['Predict','Property prediction with uncertainty'],
@@ -1405,7 +1412,7 @@ function App(){
       <div className="d-id">${detail.id}${detail.inchikey?html` · <span className="mut">${detail.inchikey}</span>`:''}</div>
       <div className="d-exports">
         <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>CSV</a>
-        <a className="link" href=${`/calculations/${detail.id}/conformers.sdf`}>SDF</a>
+        <a className="link" href=${`/calculations/${detail.id}/conformers.xyz`}>XYZ</a>
         <a className="link" href=${`/calculations/${detail.id}/manifest.json`}>Manifest</a>
         <a className="link" style=${{cursor:'pointer'}} onClick=${()=>copyMethods(detail.id)}>Copy methods</a></div></div>
     ${fg&&html`<div className="fail-callout">
@@ -1446,31 +1453,14 @@ function App(){
       </div>
       <div className="dw-desc">
         <div className="d-sec">Descriptors</div>
-        ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div style=${{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'22px'}}>
+        ${(detail.desc.global.length||detail.desc.atomic.length)?html`<div className="desc-cols">
           <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Global · ${detail.desc.global.length}</div>
-            <div className="desc-scroll"><${DescTable} rows=${detail.desc.global} cols=${['name','value','units']}/></div></div>
+            <div className="desc-scroll"><${DescTable} rows=${detail.desc.global}
+              cols=${detail.desc.global.some(r=>r.units)?['name','value','units']:['name','value']}/></div></div>
           <div style=${{minWidth:0}}><div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Atomic · ${detail.desc.atomic.length}${focusAtom!=null?html` <span className="mono" style=${{color:'var(--gold)'}}>· atom ${focusAtom}</span>`:''}</div>
             <div className="desc-scroll" id="atomic-scroll"><${DescTable} rows=${detail.desc.atomic} cols=${['name','atom_index','atom_label','value']} activeAtom=${focusAtom} onAtom=${setFocusAtom}/></div></div>
         </div>`:html`<div className="empty">No descriptors (CREST/MLIP, or ORCA 6 vs cclib).</div>`}
       </div>
-    </div>
-    <div className="divide">
-      <div className="d-sec">Geometry measurements <span>· atom indices from the Atomic table (0-based)</span></div>
-      <div className="row" style=${{alignItems:'flex-end'}}>
-        <div style=${{flex:'0 0 170px'}}><label>Type</label><select value=${measKind} onChange=${e=>setMeasKind(e.target.value)}>
-          <option value="distance">distance (2 atoms)</option><option value="angle">angle (3 atoms)</option>
-          <option value="dihedral">dihedral (4 atoms)</option><option value="plane_angle">plane angle (6 atoms)</option>
-          <option value="buried_volume">buried-volume scan (1 atom)</option>
-          <option value="sterimol">Sterimol (2: dummy, attached)</option><option value="buried_sterimol">buried Sterimol (2 atoms)</option></select></div>
-        <div><label>Atom indices</label><input value=${measAtoms} placeholder="e.g. 0, 1" onInput=${e=>setMeasAtoms(e.target.value)}/></div>
-        <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${runMeasure}>Measure</button></div>
-      </div>
-      ${measRes.length?html`<div style=${{marginTop:'12px'}}>${measRes.map((m,i)=>html`<div key=${i} className="mono" style=${{fontSize:'13px',padding:'6px 0',borderBottom:'1px solid var(--line)'}}>
-        <span className="mut">${m.kind} [${(m.atoms||[]).join(', ')}]</span> = ${
-          m.value!=null?html`<span className="energy">${m.value.toFixed(3)} ${m.units||''}</span>`
-          :m.scan?html`<span className="energy">${Object.entries(m.scan).map(([r,v])=>`${r}Å ${v.toFixed(1)}%`).join('   ')}</span>`
-          :(m.sterimol_L??m.buried_sterimol_L)!=null?html`<span className="energy">L ${(m.sterimol_L??m.buried_sterimol_L).toFixed(2)} · B1 ${(m.sterimol_B1??m.buried_sterimol_B1).toFixed(2)} · B5 ${(m.sterimol_B5??m.buried_sterimol_B5).toFixed(2)} Å</span>`
-          :'—'}</div>`)}</div>`:''}
     </div>
   </div>`;})();
 
@@ -1619,27 +1609,27 @@ function App(){
     dashboard:html`<div>
       <div className="hero">
         <div className="h-txt">
-          <h1>Welcome to Auto-QChem+ 👋</h1>
-          <p>An engine-agnostic DFT + MLIP platform.${canRun
-            ? html` Draw a molecule, submit it to the cluster${engines.length?html` (${engines.map(engDisplay).join(' · ')})`:''}, and browse the descriptors it extracts.`
-            : html` Browse ${molTotal.toLocaleString()} molecules and their${engines.length?html` ${engines.map(engDisplay).join(' · ')}`:''} descriptors,
-                map the chemical space, and export a feature matrix. To run your own calculations, attach a cluster in Compute settings.`}</p>
-          <button style=${{width:'auto'}} onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse the dataset'}</button>
+          <h1>Welcome to Auto-QChem+</h1>
+          <p>A molecular featurization platform. Browse the molecular feature libraries, or create an
+             account and configure your own Compute settings to run and manage your own calculations.
+             Auto-QChem+ supports DFT features from <b>Gaussian 16</b> and <b>ORCA</b>, alongside
+             semiempirical <b>xTB</b> and <b>machine-learned interatomic potentials</b>. Export and
+             analyze the descriptors for your own data-driven cheminformatics campaigns.</p>
+          <div className="hero-cta">
+            <button style=${{width:'auto'}} onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse the datasets'}</button>
+            <a className="link" href="https://github.com/ajmaertens/autoqchem-plus#readme" target="_blank" rel="noopener noreferrer">Documentation &amp; getting started →</a>
+          </div>
         </div>
-        <div className="glyph">${I.atom}</div>
       </div>
       <div className="stats">
-        <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span>
-          <span className="s-ico" style=${{background:'var(--acc-soft)'}}>${statIco.mol}</span></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span></div>
           <div className="s-val"><${CountUp} value=${molTotal}/></div>
           <div className="s-foot">in the shared corpus</div></div>
-        <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
-          <span className="s-ico" style=${{background:'var(--gray-soft)'}}>${statIco.calc}</span></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span></div>
           <div className="s-val"><${CountUp} value=${calcSummary.total}/></div>
-          <div className="s-foot">${calcSummary.total?html`${(calcSummary.total/Math.max(molTotal,1)).toFixed(1)} per molecule`:'total runs'}</div>
+          <div className="s-foot">total runs</div>
           <${StatusBar} counts=${calcSummary.counts||{}} total=${calcSummary.total}/></div>
-        <div className="card stat"><div className="s-top"><span className="s-label">Datasets</span>
-          <span className="s-ico" style=${{background:'var(--purple-soft)'}}>${statIco.done}</span></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Datasets</span></div>
           <div className="s-val"><${CountUp} value=${tagList.length}/></div>
           <div className="s-foot">tagged collections${tagList.length?html` · <a className="link" style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>browse</a>`:''}</div></div>
       </div>
@@ -1743,10 +1733,11 @@ function App(){
       </div>`:''}
       ${dsCursor?html`<div style=${{textAlign:'center',marginTop:'14px'}}><button className="sec" style=${{width:'auto'}} disabled=${dsMore} onClick=${loadMore}>${dsMore?'Loading…':`Load more (${dataset.length} of ${dsTotal})`}</button></div>`:''}
       <div className="divide">
-        <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptor matrix</div>
+        <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export molecular descriptor table</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
-          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
+          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}>
+            <option value="boltzmann">Boltzmann average</option><option value="lowest">Lowest-energy conformer</option></select></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
             ${(exportMax&&dsTotal>exportMax)
               ?html`<span className="dl dl-off" title=${`Limited to ${exportMax.toLocaleString()} molecules per export`}>⬇ Download CSV</span>`
@@ -1767,7 +1758,8 @@ function App(){
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Dataset tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="Select a dataset tag…" allowAll=${false}/></div>
           <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
-          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
+          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}>
+            <option value="boltzmann">Boltzmann average</option><option value="lowest">Lowest-energy conformer</option></select></div>
         </div>
         <div className="hint">${dsTag?html`Runs on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`:html`<b style=${{color:'var(--acc-l)'}}>Pick a dataset tag to begin.</b> Analysis runs on one dataset — not the whole corpus — so descriptors are comparable across a shared level of theory.`} Use the <b style=${{color:'var(--ink)'}}>Dataset</b> tab to browse the molecules.</div>
         ${datasetMethodsCard}
@@ -1921,7 +1913,8 @@ function App(){
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Dataset tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="Select a dataset tag…" allowAll=${false}/></div>
           <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
-          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
+          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}>
+            <option value="boltzmann">Boltzmann average</option><option value="lowest">Lowest-energy conformer</option></select></div>
         </div>
         <div className="hint">${dsTag?html`Trains on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`
           :html`<b style=${{color:'var(--acc-l)'}}>Pick a dataset tag to begin.</b> A model trains on one dataset — not the whole corpus — so its descriptors share a level of theory and the scores mean something.`}</div>
@@ -2049,7 +2042,7 @@ function App(){
       uname=${uname} setUname=${setUname} pw=${pw} setPw=${setPw}/>`:''}
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className="sidebar">
-      <div className="brand"><div className="mark" aria-hidden="true">A</div><div className="name">Auto-QChem+<small>DFT · MLIP platform</small></div></div>
+      <div className="brand"><div className="mark" aria-hidden="true">A</div><div className="name">Auto-QChem+<small>Molecular featurization</small></div></div>
       ${NAV.map(g=>html`<nav key=${g.group} aria-label=${g.group}>
         <div className="navgroup" aria-hidden="true">${g.group}</div>
         ${g.items.map(it=>{const on=view===it.id||(view==='molecule'&&it.id==='dataset');
@@ -2076,7 +2069,7 @@ function App(){
       <main className="content" id="main-content" tabIndex="-1">
         <div key=${view} className="route-in">
           <div className="page-head">
-            <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules · ${engines.length} engines</span>`:''}</div>
+            <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules</span>`:''}</div>
             <h1 className="page-h">${PAGE[shownView][0]}</h1>
             <p className="crumb">${PAGE[shownView][1]}</p>
           </div>

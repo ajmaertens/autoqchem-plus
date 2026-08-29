@@ -723,6 +723,21 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return Response(content=json.dumps(manifest, indent=2), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_manifest.json"'})
 
+    @app.get("/calculations/{calc_id}/conformers.xyz", include_in_schema=False)
+    def get_calc_xyz(calc_id: str):
+        """Conformer geometries as a multi-frame XYZ -- the format QM tooling reads
+        directly, and what the Molecule page offers instead of SDF."""
+        try:
+            confs = services.conformers_with_populations(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        frames = [c["xyz"] for c in confs if c.get("xyz")]
+        if not frames:
+            raise HTTPException(status_code=404, detail="no conformer geometries for this calculation")
+        body = "".join(f if f.endswith("\n") else f + "\n" for f in frames)
+        return Response(content=body, media_type="chemical/x-xyz",
+                        headers={"Content-Disposition": f'attachment; filename="{calc_id}_conformers.xyz"'})
+
     @app.get("/calculations/{calc_id}/conformers.sdf", include_in_schema=False)
     def get_calc_sdf(calc_id: str):
         try:
