@@ -1,0 +1,66 @@
+# Browsing and exporting descriptors
+
+Everything on this page works without an account.
+
+## Find molecules
+
+The search box (**⌘K** / **Ctrl-K**) searches the whole corpus — not just what is on
+screen — by molecular formula, SMILES, InChIKey, or dataset tag. Results paginate.
+
+You can also filter the **Dataset** page by:
+
+- **Tag** — a named collection, e.g. `Boronic_Acids`
+- **Substructure** — a SMARTS pattern, e.g. `[OX2H]` for hydroxyls
+
+## Make the dataset consistent before you export
+
+This is the step most worth understanding.
+
+Descriptors are only comparable across molecules when every molecule was computed **the
+same way**. A tag is a label, not a guarantee: collections were often built up over years,
+so one tag can contain calculations at several levels of theory.
+
+The **Dataset consistency** panel tells you which situation you are in:
+
+- **✓ complete** — every molecule shares one level of theory and one conformer protocol.
+  Safe to compare and export.
+- **⚠ mixed · N levels** — the selection spans N methods. Comparing descriptors across
+  them is not meaningful.
+
+When a dataset is mixed, the panel lists each level-of-theory + conformer-protocol
+combination with a molecule count. **Click one** to narrow the dataset to it. The badge
+flips to *complete*, and the browser, the common core and the export all follow.
+
+> Mixed datasets usually have one dominant method. `Boronic_Acids`, for example, is 1,669
+> molecules across 9 combinations — but 1,604 of them (96%) share a single level of theory.
+> Narrowing keeps almost everything and makes the set sound.
+
+## The common core
+
+For a dataset of related molecules, **Find common core** locates the maximum common
+substructure and reports, for each core position, the element and the mean ± standard
+deviation of its atomic descriptors across the dataset.
+
+This aligns per-atom descriptors across different molecules: `core3` means the same
+scaffold position in every molecule, so those columns are directly comparable.
+
+Narrow to one method first — core statistics computed across different levels of theory
+are not comparable.
+
+## Export
+
+**Export molecular descriptor table** produces a CSV:
+
+- `molecule` — InChIKey
+- `smiles` — canonical SMILES
+- one column per descriptor
+
+Options:
+
+- **Descriptor preset** — `min_max` (global + atomic min/max), `global`, or `all`
+- **Conformer aggregation** — **Boltzmann average** (population-weighted at 298.15 K) or
+  **lowest-energy conformer**
+- **Include common-core descriptors** — adds `core<n>_<element>_<descriptor>` columns
+
+The export covers the current selection, including any search, substructure or method
+filter. One export is limited to 5,000 molecules; narrow the selection if you hit that.

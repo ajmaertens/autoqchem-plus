@@ -12,7 +12,7 @@ cluster (xTB, ORCA, Gaussian) or a machine-learned interatomic potential locally
 a few hundred electronic, thermochemical, NMR, charge and steric descriptors, and
 Boltzmann-averages them into a feature matrix you can analyze, export, or train on.
 
-**→ [Try the live app](https://amaertens-autoqchem-plus.hf.space)** — browsing, analysis
+**→ [Try the live app](https://amaertens-autoqchem-plus.hf.space)** — browsing, searching
 and export are open to everyone; running your own calculations needs an account and your
 own HPC cluster.
 
@@ -39,7 +39,10 @@ AQP_FEATURES=analysis,predict
 
 `GET /health` reports which optional features are enabled, and the UI renders from that.
 
-The descriptor set is documented in [`docs/descriptor_coverage.md`](docs/descriptor_coverage.md).
+**Documentation:** [ajmaertens.github.io/autoqchem-plus](https://ajmaertens.github.io/autoqchem-plus)
+— getting started, browsing and exporting descriptors, running your own calculations, and
+the REST API. The descriptor set is documented in
+[`docs/descriptor_coverage.md`](docs/descriptor_coverage.md).
 Architecture and design rationale live in [`docs/modernization/`](docs/modernization/), and
 [`AUTOQCHEM_PLUS.md`](AUTOQCHEM_PLUS.md) has the module-by-module breakdown.
 
