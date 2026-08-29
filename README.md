@@ -92,8 +92,9 @@ a Gaussian-only, single-MongoDB, Dash-1.x descriptor factory into an engine-agno
 platform with multiple QM backends, an MLIP track, a versioned SQL schema, and an API-first
 web app. The original's 58k-molecule corpus is importable read-only.
 
-The legacy package (`autoqchem/`) and Dash app (`dash_app/`) are kept in-tree for
-reference; the current code lives entirely under `src/autoqchem_plus/`.
+The original's `autoqchem/` package and `dash_app/` Dash UI have been removed — nothing
+in this project imported them. They remain in git history at the `legacy-trees-final`
+tag if you need to consult them. All current code lives under `src/autoqchem_plus/`.
 
 If you use this work, please cite the original Auto-QChem paper:
 
