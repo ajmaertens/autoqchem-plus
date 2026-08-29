@@ -12,6 +12,7 @@ class Health(BaseModel):
     engines: List[str] = []
     executor: Optional[str] = None     # the app-default cluster's name, if one is configured
     features: List[str] = []           # enabled optional feature areas (analysis, predict)
+    export_max_molecules: int = 0      # cap on one CSV export, so the UI can gate
 
 
 class MoleculeIn(BaseModel):

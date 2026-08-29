@@ -471,6 +471,7 @@
   .empty{color:var(--mut);font-size:13.5px;padding:26px 10px;text-align:center}
   .hint{font-size:12.5px;color:var(--mut);margin-top:10px}
   .grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
+  .dl-off{opacity:.45;cursor:not-allowed}
   .molcard{font:inherit;color:inherit;text-align:left;margin:0;display:block;width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
   .molcard:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:var(--shadow)}
   .molcard .thumb{background:#fff;border-radius:9px;height:98px;display:flex;align-items:center;justify-content:center;overflow:hidden}
@@ -969,6 +970,7 @@ function App(){
   const [authOpen,setAuthOpen]=useState(null);   // null | 'login' | 'register'
   const [authErr,setAuthErr]=useState(''); const [authBusy,setAuthBusy]=useState(false);
   const [features,setFeatures]=useState(null);   // null = /health not answered yet
+  const [exportMax,setExportMax]=useState(0);    // server's per-export molecule cap
   const [toasts,setToasts]=useState([]);
   const [route,setRoute]=useState(parseHash);
   const [view,setView]=useState(()=>parseHash().view);
@@ -1022,7 +1024,7 @@ function App(){
   useEffect(()=>{ const t=setTimeout(()=>setPreviewSmiles(smiles.trim()),350); return()=>clearTimeout(t); },[smiles]);
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);
-      setFeatures(h.features||[]);}).catch(()=>setFeatures([]));
+      setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);}).catch(()=>setFeatures([]));
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
@@ -1735,8 +1737,18 @@ function App(){
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
-          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><a className="dl" href=${exportUrl()} download>⬇ Download CSV</a></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
+            ${(exportMax&&dsTotal>exportMax)
+              ?html`<span className="dl dl-off" title=${`Limited to ${exportMax.toLocaleString()} molecules per export`}>⬇ Download CSV</span>`
+              :html`<a className="dl" href=${exportUrl()} download>⬇ Download CSV</a>`}
+          </div>
         </div>
+        <div className="hint">${(exportMax&&dsTotal>exportMax)
+          ? html`This selection has <b>${dsTotal.toLocaleString()}</b> molecules — one export is limited to ${' '}
+                 <b>${exportMax.toLocaleString()}</b>. Filter by tag or substructure first; a descriptor matrix
+                 spanning the whole corpus mixes levels of theory anyway.`
+          : html`Exports the <b>${dsTotal.toLocaleString()}</b> molecule${dsTotal===1?'':'s'} currently
+                 selected${dsTag?html` (tag “${dsTag}”)`:''}, at the ${preset} preset / ${agg} aggregation.`}</div>
       </div>
     </section></div>`,
 
