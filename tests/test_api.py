@@ -1496,3 +1496,52 @@ def test_substructure_matches_are_cached_and_invalidated():
     services.add_molecule({"canonical_smiles": "CCCCO"})
     grown = {m["inchikey"] for m in services.browse_molecules(substructure="[OX2H]")}
     assert len(grown) == 3
+
+
+def test_dataset_search_spans_the_corpus_not_the_page():
+    """The search box used to filter only the ~48 loaded rows, so a 51,891-molecule
+    corpus could report '3 matches'. `q` searches formula / SMILES / InChIKey / tag."""
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["alcohols"]})
+    client.post("/molecules", json={"canonical_smiles": "c1ccccc1", "tags": ["arenes"]})
+    client.post("/molecules", json={"canonical_smiles": "CCN", "tags": ["amines"]})
+
+    by_formula = client.get("/dataset/molecules?q=C2H6O").json()
+    assert by_formula["total"] == 1 and by_formula["items"][0]["canonical_smiles"] == "CCO"
+    assert client.get("/dataset/molecules?q=arenes").json()["total"] == 1      # by tag
+    assert client.get("/dataset/molecules?q=c1ccccc1").json()["total"] == 1    # by SMILES
+    ik = by_formula["items"][0]["inchikey"]
+    assert client.get(f"/dataset/molecules?q={ik[:8]}").json()["total"] == 1   # by InChIKey
+    assert client.get("/dataset/molecules?q=zzzznope").json()["total"] == 0
+    # search composes with the tag filter rather than replacing it
+    assert client.get("/dataset/molecules?tag=arenes&q=CCO").json()["total"] == 0
+
+
+def test_export_matches_the_searched_selection():
+    client = TestClient(create_app(Services()))
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["alcohols"]})
+    client.post("/molecules", json={"canonical_smiles": "c1ccccc1", "tags": ["arenes"]})
+    csv_text = client.get("/export/descriptors.csv?q=arenes").text
+    assert len(csv_text.strip().splitlines()) == 2          # header + the one match
+
+
+def test_prefetch_descriptors_batches_and_keeps_conformers_loadable(tmp_path):
+    """A descriptors-only prefetch must not mark a calc fully loaded, or a later
+    conformer read silently returns []."""
+    from autoqchem_plus.persistence.store import SqlStore
+
+    store = SqlStore(f"sqlite:///{tmp_path}/b.db")
+    store.upsert_molecule("IK1", "CCO", formula="C2H6O")
+    store.record_calculation("IK1", "xtb", external_id="c1", status="done", energy_h=-1.5,
+                             descriptors=[{"name": "homo_energy", "scope": "global",
+                                           "value": -0.25, "units": "Ha"}],
+                             conformers=[{"energy_h": -1.5, "xyz": "1\n\nH 0 0 0\n"}])
+    batch = store.calc_descriptors_batch(["c1", "missing"])
+    assert [d["name"] for d in batch["c1"]] == ["homo_energy"]
+    assert "missing" not in batch
+
+    services = Services(store=store)
+    services._lazy = True
+    services.prefetch_descriptors(["c1"])
+    assert services._descriptors_for("c1")[0]["name"] == "homo_energy"
+    assert services._conformers_for("c1")                     # geometry still loadable

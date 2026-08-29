@@ -610,10 +610,12 @@ class Services:
         return viewer is not None and m.get("contributor") == viewer
 
     def browse_molecules(self, tag: Optional[str] = None, substructure: Optional[str] = None,
-                         smiles: Optional[str] = None, viewer: Optional[str] = None) -> List[dict]:
+                         smiles: Optional[str] = None, viewer: Optional[str] = None,
+                         q: Optional[str] = None) -> List[dict]:
         """Filtered, enriched molecule list for the dataset browser. ``viewer`` gates
         moderation visibility (None -> public-only shared corpus)."""
         matched = self._smarts_matches(substructure) if substructure else None
+        ql = (q or "").strip().lower()
 
         rows = []
         for ik, m in self._molecules.items():
@@ -622,6 +624,11 @@ class Services:
             if tag and tag not in (m.get("tags") or []):
                 continue
             if smiles and smiles.lower() not in m["canonical_smiles"].lower():
+                continue
+            if ql and not any(ql in f for f in
+                              (str(m.get("formula") or "").lower(),
+                               m["canonical_smiles"].lower(), ik.lower(),
+                               *(t.lower() for t in (m.get("tags") or [])))):
                 continue
             if matched is not None and ik not in matched:
                 continue
@@ -669,8 +676,10 @@ class Services:
         """Fetch a calc's heavy rows (descriptors + conformers) from the store and
         cache them, evicting the least-recently-used calc past AQP_CORPUS_CACHE.
         Only the heavy rows are evicted; the light summary/energy stay resident."""
-        if cid in self._descriptors or not (self._lazy and self.store):
+        if not (self._lazy and self.store):
             return
+        if cid in self._descriptors and cid in self._conformers:
+            return                    # a descriptors-only prefetch still needs the geometry
         payload = self.store.calc_payload(cid) or {}
         self._descriptors[cid] = payload.get("descriptors", []) or []
         self._conformers[cid] = payload.get("conformers", []) or []
@@ -680,6 +689,29 @@ class Services:
         while len(self._lazy_lru) > self._corpus_cache_cap:
             old = self._lazy_lru.pop(0)
             if old != cid:
+                self._descriptors.pop(old, None)
+                self._conformers.pop(old, None)
+
+    def prefetch_descriptors(self, calc_ids: "List[str]") -> None:
+        """Warm the descriptor cache for many calcs in a fixed number of queries.
+
+        Without this, iterating molecules costs one store round-trip each -- the
+        pattern behind both the missing-index incident and the 26s export."""
+        if not (self._lazy and self.store):
+            return
+        want = [c for c in dict.fromkeys(calc_ids) if c and c not in self._descriptors]
+        if not want or not hasattr(self.store, "calc_descriptors_batch"):
+            return
+        try:
+            batch = self.store.calc_descriptors_batch(want)
+        except Exception:
+            return                                   # fall back to per-calc loads
+        for cid in want:
+            self._descriptors[cid] = batch.get(cid, [])
+            self._lazy_lru.append(cid)
+        while len(self._lazy_lru) > self._corpus_cache_cap:
+            old = self._lazy_lru.pop(0)
+            if old not in want:                      # don't evict what we just warmed
                 self._descriptors.pop(old, None)
                 self._conformers.pop(old, None)
 
@@ -713,7 +745,8 @@ class Services:
 
     def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
                               smiles: Optional[str] = None, limit: int = 48,
-                              cursor: Optional[str] = None, viewer: Optional[str] = None) -> dict:
+                              cursor: Optional[str] = None, viewer: Optional[str] = None,
+                              q: Optional[str] = None) -> dict:
         """Keyset-paginated dataset page for the browser UI -- bounded work per
         request (see docs/modernization/scaling.md). Returns
         ``{items, next_cursor, total}``, ordered by inchikey. ``viewer`` gates
@@ -724,15 +757,16 @@ class Services:
         and the no-store fallback filter/sort/slice in memory."""
         limit = max(1, min(int(limit or 48), 200))
         if substructure or self.store is None:
-            rows = self.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, viewer=viewer)
+            rows = self.browse_molecules(tag=tag, substructure=substructure, smiles=smiles,
+                                         viewer=viewer, q=q)
             rows.sort(key=lambda r: r["inchikey"])
             total = len(rows)
             start = next((i for i, r in enumerate(rows) if r["inchikey"] > cursor), total) if cursor else 0
             page = rows[start:start + limit]
         else:
-            store_rows = self.store.list_molecules_page(tag=tag, smiles=smiles,
-                                                        limit=limit, cursor=cursor, viewer=viewer)
-            total = self.store.count_molecules(tag=tag, smiles=smiles, viewer=viewer)
+            store_rows = self.store.list_molecules_page(tag=tag, smiles=smiles, limit=limit,
+                                                        cursor=cursor, viewer=viewer, q=q)
+            total = self.store.count_molecules(tag=tag, smiles=smiles, viewer=viewer, q=q)
             page = [self._dataset_row(r["inchikey"], self._molecules.get(r["inchikey"], r))
                     for r in store_rows]
         next_cursor = page[-1]["inchikey"] if len(page) == limit else None
@@ -1737,22 +1771,13 @@ class Services:
         raise KeyError("record not in store")
 
     # --- descriptor-matrix export (preset x conformer aggregation) ---
-    def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
-                                 aggregation: str = "boltzmann", include_substructure: bool = False):
-        """Assemble a molecules x descriptors matrix for the queried set.
-
-        Reuses model.features.molecule_features (global cols + atomic min/max/mean)
-        and featurize.aggregate for Boltzmann weighting. Returns (columns, rows).
-        Aggregation combines a molecule's multiple descriptor-bearing calcs; with a
-        single calc it's a passthrough (per-conformer DFT descriptors would make it
-        a true conformer average).
-        """
+    def _export_chunk(self, group: list, aggregation: str, preset: str,
+                      per_mol: list, cols: set) -> None:
+        """Feature rows for one already-prefetched chunk (see export_descriptor_matrix)."""
         from ..featurize.descriptors import Descriptor
         from ..model.features import molecule_features
 
-        cols: set = set()
-        per_mol = []
-        for m in molecules:
+        for m in group:
             ik = m["inchikey"]
             feat_dicts, energies = [], []
             for cid in self._calc_ids_for(ik):
@@ -1767,6 +1792,28 @@ class Services:
                                        preset)
             per_mol.append((ik, feats))
             cols |= set(feats)
+
+    def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
+                                 aggregation: str = "boltzmann", include_substructure: bool = False):
+        """Assemble a molecules x descriptors matrix for the queried set.
+
+        Reuses model.features.molecule_features (global cols + atomic min/max/mean)
+        and featurize.aggregate for Boltzmann weighting. Returns (columns, rows).
+        Aggregation combines a molecule's multiple descriptor-bearing calcs; with a
+        single calc it's a passthrough (per-conformer DFT descriptors would make it
+        a true conformer average).
+        """
+        cols: set = set()
+        per_mol: list = []
+        # Warm the descriptor cache a chunk at a time -- one batch of queries per chunk
+        # instead of a store round-trip per molecule. Prefetch and consume the SAME
+        # chunk before moving on, so a large export cannot evict its own warmed rows.
+        chunk = max(1, min(self._corpus_cache_cap // 2, 500))
+        ordered = list(molecules)
+        for i in range(0, len(ordered), chunk):
+            group = ordered[i:i + chunk]
+            self.prefetch_descriptors([c for m in group for c in self._calc_ids_for(m["inchikey"])])
+            self._export_chunk(group, aggregation, preset, per_mol, cols)
 
         columns = sorted(cols)
         rows = [{"molecule": ik, **{c: feats.get(c) for c in columns}} for ik, feats in per_mol]
