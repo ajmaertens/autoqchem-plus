@@ -639,11 +639,28 @@ function DimSweep({sweep,chosen}){
   </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>silhouette vs UMAP dimension — peak (teal) is where clusters form; shown in 2D</div>`;
 }
 
-// ---------- sparkline (decorative) ----------
-function Spark({series,color}){
-  const W=88,H=40,n=series.length,max=Math.max(...series,1),bw=(W/n);
-  return html`<svg width=${W} height=${H}>${series.map((v,i)=>{const h=Math.max(3,(v/max)*H);
-    return html`<rect key=${i} className="g-bar" style=${{animationDelay:(i*0.03)+'s'}} x=${(i*bw+1).toFixed(1)} y=${(H-h).toFixed(1)} width=${(bw-2).toFixed(1)} height=${h.toFixed(1)} rx="1.5" fill=${color} opacity=${0.35+0.65*(v/max)}/>`;})}</svg>`;
+// ---------- run-status bar: the real breakdown behind the calculation count ----------
+// (replaces a decorative sparkline that drew hardcoded numbers under real totals)
+function StatusBar({counts,total}){
+  const ORDER=[['done','var(--ok)','done'],['running','var(--acc)','running'],
+               ['submitted','var(--mut)','queued'],['created','var(--mut)','queued'],
+               ['failed','var(--err)','failed'],['incomplete','var(--warn)','incomplete'],
+               ['inspect','var(--warn)','needs review']];
+  const seen=new Map();
+  for(const [k,c,label] of ORDER){ const n=counts[k]||0; if(!n)continue;
+    const cur=seen.get(label); seen.set(label,{n:(cur?cur.n:0)+n,c:cur?cur.c:c}); }
+  const segs=[...seen.entries()];
+  if(!total||!segs.length)return null;
+  return html`<div style=${{marginTop:'10px'}}>
+    <div style=${{display:'flex',height:'5px',borderRadius:'3px',overflow:'hidden',background:'var(--surface2)'}}>
+      ${segs.map(([label,s])=>html`<div key=${label} title=${`${s.n.toLocaleString()} ${label}`}
+        style=${{width:(100*s.n/total)+'%',background:s.c}}></div>`)}
+    </div>
+    <div style=${{display:'flex',flexWrap:'wrap',gap:'10px',marginTop:'7px',fontSize:'11.5px',color:'var(--mut)'}}>
+      ${segs.map(([label,s])=>html`<span key=${label} style=${{display:'inline-flex',alignItems:'center',gap:'5px'}}>
+        <i style=${{width:'7px',height:'7px',borderRadius:'50%',background:s.c,display:'inline-block'}}></i>
+        ${s.n.toLocaleString()} ${label}</span>`)}
+    </div></div>`;
 }
 
 // ---------- count-up (animates a stat number on mount / change) ----------
@@ -920,6 +937,10 @@ function App(){
   const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}api('/dataset/methods?'+query().toString()).then(setDsMethods).catch(()=>setDsMethods(null));};
   const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
   useEffect(()=>{if(view==='analysis'){loadFeatCols();loadDatasetMethods();}},[view,dsTag,preset,agg]);
+  // browse() too: "Model my values" lists `dataset` for value entry, so the rows
+  // must be the tag's molecules -- not whatever the Dataset tab last loaded
+  useEffect(()=>{if(view==='predict'){loadCols();loadDatasetMethods();if(dsTag)browse();}},[view,dsTag,dsSub,preset,agg]);
+  useEffect(()=>{setTrained(null);setPred(null);},[dsTag,preset,agg]);   // a model belongs to the dataset it was trained on
   useEffect(()=>{setSeries(null);setMcs(null);},[dsTag]);   // stale core/series belong to the old tag
   useEffect(()=>{if(focusAtom==null)return;const el=document.querySelector('#atomic-scroll tr.row-active');
     if(el)el.scrollIntoView({block:'nearest'});},[focusAtom]);   // reveal the picked atom's rows
@@ -998,8 +1019,13 @@ function App(){
     api('/analytics/substructure?tag='+encodeURIComponent(dsTag)).then(setMcs).catch(e=>setMcs({note:e.message}));};
   const compareSeries=()=>{if(!dsTag)return;setSeries('loading');
     api('/analytics/series?tag='+encodeURIComponent(dsTag)).then(setSeries).catch(e=>setSeries({note:e.message}));};
-  const loadCols=()=>api('/dataset/features').then(r=>{setMlCols(r.columns||[]);setMlTargets(r.targets||[]);
-    setMlTarget(t=>t||((r.targets||[]).find(x=>['homo_lumo_gap','logp','dipole'].includes(x))||(r.targets||[])[0]||''));}).catch(()=>{});
+  // Scoped to the selected dataset, like Analysis: a model trained across the whole
+  // corpus mixes levels of theory, so its descriptors are not comparable.
+  const loadCols=()=>{ if(!dsTag&&!dsSub.trim()){setMlCols([]);setMlTargets([]);setMlTarget('');return;}
+    api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg)
+      .then(r=>{setMlCols(r.columns||[]);setMlTargets(r.targets||[]);
+        setMlTarget(t=>((r.targets||[]).includes(t)&&t)||(r.targets||[]).find(x=>['homo_lumo_gap','logp','dipole'].includes(x))||(r.targets||[])[0]||'');})
+      .catch(()=>{setMlCols([]);setMlTargets([]);});};
   const trainModel=async()=>{
     let body;
     if(predMode==='custom'){
@@ -1007,6 +1033,10 @@ function App(){
       if(Object.keys(vals).length<6)return alert('Enter a target value for at least 6 molecules');
       body={target:targetLabel.trim()||'target',target_values:vals,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv};
     }else{ if(!mlTarget)return; body={target:mlTarget,split:mlSplit,test_frac:+mlTestFrac,cv_folds:+mlCv}; }
+    // train on the selected dataset at the same descriptor pool the Analysis page
+    // shows -- without these the server defaults to the whole corpus at preset=all
+    if(dsTag)body.tag=dsTag; if(dsSub.trim())body.substructure=dsSub.trim();
+    body.preset=preset; body.aggregation=agg;
     setTraining(true);setTrained(null);setPred(null);
     try{const r=await api('/model/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       setTrained(r);setPfeat(r.feature_means||{});}catch(e){alert('Train failed: '+e.message);}finally{setTraining(false);}};
@@ -1372,16 +1402,17 @@ function App(){
       <div className="stats">
         <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span>
           <span className="s-ico" style=${{background:'var(--acc-soft)'}}>${statIco.mol}</span></div>
-          <div className="s-val"><${CountUp} value=${molTotal}/></div><div className="s-foot">in the dataset</div>
-          <div style=${{marginTop:'8px'}}><${Spark} series=${[4,6,5,8,7,10,9,12,11,14]} color="#5983BC"/></div></div>
+          <div className="s-val"><${CountUp} value=${molTotal}/></div>
+          <div className="s-foot">in the shared corpus</div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span>
           <span className="s-ico" style=${{background:'var(--gray-soft)'}}>${statIco.calc}</span></div>
-          <div className="s-val"><${CountUp} value=${calcSummary.total}/></div><div className="s-foot">total runs</div>
-          <div style=${{marginTop:'8px'}}><${Spark} series=${[2,3,3,5,4,6,8,7,9,11]} color="#A8A8A8"/></div></div>
-        <div className="card stat"><div className="s-top"><span className="s-label">Completed</span>
+          <div className="s-val"><${CountUp} value=${calcSummary.total}/></div>
+          <div className="s-foot">${calcSummary.total?html`${(calcSummary.total/Math.max(molTotal,1)).toFixed(1)} per molecule`:'total runs'}</div>
+          <${StatusBar} counts=${calcSummary.counts||{}} total=${calcSummary.total}/></div>
+        <div className="card stat"><div className="s-top"><span className="s-label">Datasets</span>
           <span className="s-ico" style=${{background:'var(--purple-soft)'}}>${statIco.done}</span></div>
-          <div className="s-val"><${CountUp} value=${calcSummary.done}/></div><div className="s-foot">finished with descriptors</div>
-          <div style=${{marginTop:'8px'}}><${Spark} series=${[1,2,2,3,5,4,6,7,8,10]} color="#8C8DB7"/></div></div>
+          <div className="s-val"><${CountUp} value=${tagList.length}/></div>
+          <div className="s-foot">tagged collections${tagList.length?html` · <a className="link" style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>browse</a>`:''}</div></div>
       </div>
       ${calcs.length?html`<section className="card">
         <div className="card-h"><h2>Recent calculations</h2><span className="ct">${calcSummary.total.toLocaleString()}</span>
@@ -1442,7 +1473,7 @@ function App(){
       :html`<section className="card"><div className="empty">Select a molecule in the <a style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>Dataset</a> browser, or click a job in <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>Calculate</a>, to inspect its 3D structure and descriptors here.</div></section>`,
 
     dataset:html`<div><section className="card">
-      <div className="card-h"><h2>Dataset browser</h2>${dsTotal?html`<span className="ct">${dsTotal}</span>`:''}
+      <div className="card-h"><h2>Dataset browser</h2>${dsTotal?html`<span className="ct">${dsTotal.toLocaleString()}</span>`:''}
         ${user?html`<div style=${{marginLeft:'auto',display:'flex',gap:'6px'}}>
           <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',opacity:dsScope==='shared'?1:0.5}} onClick=${()=>setDsScope('shared')}>Shared corpus</button>
           <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',opacity:dsScope==='mine'?1:0.5}} onClick=${()=>setDsScope('mine')}>My contributions</button>
@@ -1453,9 +1484,10 @@ function App(){
         <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
       </div>
       ${(ql&&shown.length!==dataset.length)?html`<div className="hint">Filter “${q}” — ${shown.length} of ${dataset.length} loaded match.</div>`:
-        html`<div className="hint">Showing ${dataset.length} of ${dsTotal} molecules${dsCursor?' — Load more for the rest':''}.</div>`}
+        html`<div className="hint">Showing ${dataset.length.toLocaleString()} of ${dsTotal.toLocaleString()} molecules.${dsCursor?html` Narrow with a <b style=${{color:'var(--ink)'}}>tag</b> or <b style=${{color:'var(--ink)'}}>substructure</b> filter above — or keep loading pages.`:''}</div>`}
       ${datasetMethodsCard}
       <div className="grid">${shown.length?shown.map(m=>html`<div key=${m.inchikey} className="molcard"
+        title=${m.canonical_smiles||m.inchikey}
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
         <div className="thumb"><img loading="lazy" src=${`/molecules/${m.inchikey}/svg`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
@@ -1642,6 +1674,18 @@ function App(){
 
     predict:html`<div>
       <section className="card">
+        <div className="card-h"><h2>Dataset</h2>${dsTag?html`<span className="ct">${dsTag}</span>`:''}</div>
+        <div className="row" style=${{alignItems:'flex-end'}}>
+          <div><label>Dataset tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="Select a dataset tag…" allowAll=${false}/></div>
+          <div><label>Descriptor preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
+          <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}><option>boltzmann</option><option>mean</option><option>min</option><option>max</option><option>std</option></select></div>
+        </div>
+        <div className="hint">${dsTag?html`Trains on tag “${dsTag}” · descriptor pool = ${preset} preset, ${agg} aggregation.`
+          :html`<b style=${{color:'var(--acc-l)'}}>Pick a dataset tag to begin.</b> A model trains on one dataset — not the whole corpus — so its descriptors share a level of theory and the scores mean something.`}</div>
+        ${dsTag?datasetMethodsCard:''}
+      </section>
+      ${!dsTag?'':html`
+      <section className="card">
         <div className="card-h"><h2>Train a property model</h2>${mlCols.length?html`<span className="ct">${mlCols.length} descriptors</span>`:''}</div>
         <div className="fchips" style=${{marginBottom:'14px'}}>
           <button className=${'fchip'+(predMode==='column'?' on':'')} onClick=${()=>setPredMode('column')}>Predict a descriptor</button>
@@ -1702,6 +1746,7 @@ function App(){
           ${pred&&html`<div className="mono" style=${{marginTop:'16px',fontSize:'16px'}}>${pred.err?('error: '+pred.err):
             html`${trained.target} = <b style=${{color:'var(--acc-l)'}}>${pred.mean.toFixed(4)}</b> ± ${pred.std.toFixed(4)} <span className="mut">(v${pred.model_version})</span>`}</div>`}
         </section>`}
+      `}
     </div>`,
 
     compute:!user?html`<section className="card"><div className="empty">Log in to connect your own HPC cluster — your jobs then run under <b>your</b> account, not a shared one.</div></section>`:html`<div>
