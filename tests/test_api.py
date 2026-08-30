@@ -1788,3 +1788,46 @@ def test_signed_in_user_can_write_when_an_api_key_is_configured():
     # a bogus token is not a session
     assert client.post("/molecules", json={"canonical_smiles": "CCCC"},
                        headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_gaussian_route_uses_gaussian_basis_keywords():
+    """The app stores/display canonical 'def2-SVP' (ORCA/Psi4 style). Gaussian
+    rejects the hyphen and exits non-zero, which is how a real submission failed."""
+    from autoqchem_plus.engines.gaussian import build_route, level_of_theory
+
+    assert build_route("B3LYP", "def2-SVP", opt=True).startswith("#p B3LYP/def2SVP")
+    assert "def2TZVPP" in build_route("B3LYP", "def2-TZVPP")
+    assert build_route("wB97-XD", "def2-TZVP").startswith("#p wB97XD/def2TZVP")
+    # anything unknown passes through untouched (custom / GenECP keywords)
+    assert build_route("B3LYP", "6-31G*").startswith("#p B3LYP/6-31G*")
+    assert build_route("MP2", "aug-cc-pVTZ").startswith("#p MP2/aug-cc-pVTZ")
+    # the human-facing level of theory keeps the canonical spelling
+    assert level_of_theory("B3LYP", "def2-SVP", sp_basis="def2-TZVPP",
+                           linked=True) == "B3LYP/def2-TZVPP//B3LYP/def2-SVP"
+
+
+def test_failed_job_retains_the_engine_output(tmp_path):
+    """A failure category with no engine output left users unable to see why."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    services._register_job("c1", JobRecord(
+        spec=JobSpec(name="c1", command=["x"], metadata={"inchikey": "IK", "engine": "gaussian"}),
+        status=JobStatus.FAILED, executor="sge"))
+
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "mol.log").write_text("Gibberish\n l101.exe: unrecognised basis set def2-SVP\n")
+
+    class R:
+        output_dir = str(out)
+        stderr_path = None
+        stdout_path = None
+        exit_code = 2
+        detail = "engine exited 2"
+    services._capture_failure("c1", R())
+
+    client = TestClient(create_app(services))
+    d = client.get("/calculations/c1/diagnostics").json()
+    assert d["exit_code"] == 2 and "unrecognised basis set" in d["log"]
+    assert client.get("/calculations/nope/diagnostics").status_code == 404

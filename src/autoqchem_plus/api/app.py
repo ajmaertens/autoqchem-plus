@@ -408,6 +408,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
 
+    @app.get("/calculations/{calc_id}/diagnostics")
+    def calc_diagnostics(calc_id: str):
+        """What the engine actually said when a job failed.
+
+        The failure glossary tells the user to read the raw log; without this there
+        was nothing to read -- the executor fetched it and the app dropped it."""
+        try:
+            return services.failure_diagnostics(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+
     @app.get("/failures/glossary")
     def failures_glossary():
         """Plain-language explanation for every failure kind (title, likely cause,
