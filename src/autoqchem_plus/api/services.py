@@ -240,9 +240,19 @@ class Services:
             if calc.get("conformer_source"):
                 meta["conformer_source"] = calc["conformer_source"]
             spec = JobSpec(name=cid, command=[calc.get("engine", "")], metadata=meta)
-            self._register_job(cid, JobRecord(spec=spec, status=status,
-                                              executor=calc.get("executor") or "store",
-                                              remote_job_id=calc.get("remote_job_id")))
+            rec = JobRecord(spec=spec, status=status,
+                            executor=calc.get("executor") or "store",
+                            remote_job_id=calc.get("remote_job_id"))
+            # restore WHY it failed too, or the failure card comes back with no
+            # title, cause, action or retry affordance
+            fk = calc.get("failure_kind")
+            if fk:
+                try:
+                    from ..execute.base import FailureKind
+                    rec.failure_kind = FailureKind(fk)
+                except Exception:
+                    rec.failure_kind = None
+            self._register_job(cid, rec)
             self._energy[cid] = calc.get("energy_h")
             if self._lazy:
                 # light only: heavy rows load on demand; keep the has-descriptors flag
@@ -1368,9 +1378,15 @@ class Services:
 
             if self.store is not None:            # durable record of the finished calc
                 try:
+                    # Persist the REAL outcome. This hardcoded "done", so a failed job
+                    # came back from a restart as a completed calculation with no energy
+                    # and no descriptors -- the failure, its reason and its retry button
+                    # all silently disappeared.
                     self.store.record_calculation(
                         inchikey, engine, kind=getattr(engine_obj, "kind", "dft"),
-                        status="done", energy_h=self._energy[calc_id], executor=record.executor,
+                        status=getattr(status, "value", status) or "done",
+                        failure_kind=failure_kind,
+                        energy_h=self._energy[calc_id], executor=record.executor,
                         remote_job_id=record.remote_job_id, external_id=calc_id,
                         descriptors=self._descriptors[calc_id],
                         conformers=self._conformers[calc_id],

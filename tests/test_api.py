@@ -1831,3 +1831,25 @@ def test_failed_job_retains_the_engine_output(tmp_path):
     d = client.get("/calculations/c1/diagnostics").json()
     assert d["exit_code"] == 2 and "unrecognised basis set" in d["log"]
     assert client.get("/calculations/nope/diagnostics").status_code == 404
+
+
+def test_a_failed_calculation_survives_a_restart_as_failed(tmp_path):
+    """It was persisted with a hardcoded status='done', so after a container restart
+    a failed job reappeared as a COMPLETED calculation with no energy -- the failure,
+    its reason and its retry button all silently gone."""
+    from autoqchem_plus.persistence.store import SqlStore
+
+    url = f"sqlite:///{tmp_path}/s.db"
+    store = SqlStore(url)
+    store.upsert_molecule("IK1", "CCO", formula="C2H6O")
+    store.record_calculation("IK1", "gaussian", external_id="calc-1", status="failed",
+                             failure_kind="nonzero_exit", energy_h=None,
+                             remote_job_id="14594149")
+
+    # a fresh Services hydrating that store is what a restarted container does
+    reborn = Services(store=SqlStore(url))
+    client = TestClient(create_app(reborn))
+    row = client.get("/calculations/calc-1").json()
+    assert row["status"] == "failed"
+    assert row["failure_kind"] == "nonzero_exit"
+    assert row["remote_job_id"] == "14594149"
