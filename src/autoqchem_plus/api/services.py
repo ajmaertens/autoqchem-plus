@@ -1184,13 +1184,25 @@ class Services:
 
         self._campaign_counter += 1
         camp_id = f"camp-{self._campaign_counter}"
+        # The campaign's name IS the dataset tag. A campaign is "these molecules, this
+        # method, this run"; a tag is the durable name of what it produced. Keeping
+        # them separate meant a finished batch was not findable in the browser at all
+        # unless the CSV happened to carry its own tags.
+        camp_tag = (name or camp_id).strip()
         calc_ids, skipped = [], []
         for row in rows:
             smi = (row.get("smiles") or "").strip()
             if not smi:
                 continue
+            tags = list(row.get("tags") or [])
+            if camp_tag and camp_tag not in tags:
+                tags.append(camp_tag)
             try:
-                mol = self.add_molecule({"canonical_smiles": smi, "tags": row.get("tags", [])})
+                # NB: deliberately NOT contributor=owner. Campaign molecules go
+                # straight into the shared corpus, as they always have. Staging them
+                # would hide a finished batch behind moderation -- the very
+                # "my tag shows no molecules" confusion this change exists to fix.
+                mol = self.add_molecule({"canonical_smiles": smi, "tags": tags})
             except Exception:
                 skipped.append(smi)
                 continue
@@ -2618,6 +2630,47 @@ class Services:
         view["molecule_details"] = [self._molecules[ik] for ik in proj["molecules"]
                                     if ik in self._molecules]
         return view
+
+    def add_molecules_to_project(self, pid: str, user: str, rows: "List[dict]") -> dict:
+        """Bulk-load a project from parsed CSV rows ({smiles, name?, tags?}).
+        Molecules are created if new. Invalid SMILES are skipped and reported, so
+        one bad row never loses the rest of the upload."""
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)
+        if proj["owner"] != user and user not in proj["shared_with"]:
+            raise Forbidden("only the owner or a shared collaborator can add molecules")
+        added, skipped = [], []
+        for row in rows:
+            smi = (row.get("smiles") or "").strip()
+            if not smi:
+                continue
+            try:
+                mol = self.add_molecule({"canonical_smiles": smi,
+                                         "tags": list(row.get("tags") or [])})
+            except Exception:
+                skipped.append(smi)
+                continue
+            proj["molecules"].add(mol["inchikey"])
+            added.append(mol["inchikey"])
+        self._persist_projects()
+        view = self._project_view(proj)
+        view["added"] = added
+        view["skipped"] = skipped
+        return view
+
+    def project_campaign_rows(self, pid: str, user: Optional[str]) -> "List[dict]":
+        """The project's molecules as campaign rows -- this is what makes
+        'run a campaign from this project' just a campaign. Raises ProjectNotFound."""
+        proj = self._projects.get(pid)
+        if proj is None or not self._can_access(proj, user):
+            raise ProjectNotFound(pid)
+        rows = []
+        for ik in sorted(proj["molecules"]):
+            m = self._molecules.get(ik)
+            if m and m.get("canonical_smiles"):
+                rows.append({"smiles": m["canonical_smiles"], "tags": []})
+        return rows
 
     def can_delete_project(self, pid: str, user: Optional[str]) -> bool:
         """Your own folder is yours to discard; an admin can clear any. Being

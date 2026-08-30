@@ -57,6 +57,20 @@ class CampaignIn(BaseModel):
     options: Optional[Dict[str, str]] = None
 
 
+class ProjectCsvIn(BaseModel):
+    csv: str = Field(description="CSV or newline SMILES list; optional header 'smiles[,name,tags]'")
+
+
+class ProjectCampaignIn(BaseModel):
+    """Featurize a whole project. `name` becomes the dataset tag; it defaults to
+    the project's own name, so the run is browsable under a label you already know."""
+    name: Optional[str] = None
+    engine: str = Field(default="orca", description="engine to featurize every molecule with")
+    workflow: str = Field(default="single_point")
+    conformer_source: str = Field(default="rdkit", description="rdkit | crest")
+    options: Optional[Dict[str, str]] = None
+
+
 class CalculationOut(BaseModel):
     id: str
     inchikey: str
