@@ -376,6 +376,19 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(
                 status_code=403,
                 detail="this molecule is in the shared corpus — only an admin can delete it")
+        # A molecule delete cascades to its calculations, so a single click could
+        # destroy completed results. Refuse while any remain -- including for an
+        # admin, since admin is exactly who can reach this. Deleting those runs
+        # individually first is the deliberate path (DELETE /calculations/{id}).
+        done = services.successful_calc_ids(inchikey)
+        if done:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{inchikey} has {len(done)} completed calculation"
+                        f"{'' if len(done) == 1 else 's'} ({', '.join(done[:5])}"
+                        f"{', …' if len(done) > 5 else ''}). Deleting the molecule would "
+                        "destroy them. Delete those runs individually first, then the "
+                        "molecule."))
         services.delete_molecule(inchikey)
         return {"deleted": inchikey}
 

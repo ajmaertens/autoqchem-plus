@@ -556,6 +556,8 @@
   .divide{margin-top:26px;border-top:1px solid var(--line-s);padding-top:22px}
   .del-mol{margin-top:8px;width:auto;background:transparent;color:#c0392b;border:1px solid #e2b6b0;font-size:12px;padding:6px 12px}
   .del-mol:hover{background:#fbeae7;border-color:#c0392b}
+  .del-mol:disabled{opacity:.45;cursor:not-allowed}
+  .del-mol:disabled:hover{background:transparent;border-color:#e2b6b0}
   #molstar-box{width:100%;height:var(--viz-panel-h);position:relative;background:var(--surface2);border-radius:12px;overflow:hidden}
   .msp-plugin .msp-layout-standard{border:0}
   .tip{position:fixed;pointer-events:none;background:#0b0f14;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:11.5px;color:var(--ink);z-index:50;display:none;box-shadow:var(--shadow)}
@@ -1264,9 +1266,12 @@ function App(){
       // status tiles (incl. "Failed") are now stale -- refresh them, not just the
       // molecule-side views, or a deleted failure keeps being counted until reload.
       setMol(null);setDetail(null);loadTags();browse();loadMolTotal();pollCalcs();}
-    catch(e){toast(/admin/i.test(e.message)
+    catch(e){toast(/completed calculation/i.test(e.message)
+      // the server refuses while completed runs exist; relay the reason, don't bury it
+      ?e.message
+      :/admin/i.test(e.message)
       ?'This molecule has calculation data — only an admin can delete it.'
-      :'Delete failed: '+e.message);}};
+      :'Delete failed: '+e.message,'warn');}};
   const isDFT=e=>e==='gaussian'||e==='orca';
   const submit=async()=>{if(!mol)return toast('Add a molecule first','warn');
     const options={};
@@ -1876,7 +1881,16 @@ function App(){
             :mol?html`<img alt=${`Structure of ${mol.canonical_smiles||mol.inchikey}`} src=${`/molecules/${mol.inchikey}/svg`}/>`
             :html`<span className="mut">structure preview</span>`}</div>
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
-          ${mol&&(isAdmin||!molHasData(mol))&&html`<button className="del-mol" onClick=${delMol} title=${isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}>🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`}
+          ${mol&&(isAdmin||!molHasData(mol))&&(()=>{
+            // The server refuses this while completed runs exist; show that BEFORE
+            // the click when we know it (the detail panel carries the statuses).
+            const dc=(detail&&detail.inchikey===mol.inchikey?(detail.molCalcs||[]):[])
+              .filter(c=>c.status==='done'||c.status==='uploaded');
+            return html`<button className="del-mol" disabled=${dc.length>0} onClick=${delMol}
+              title=${dc.length
+                ?`Blocked — ${dc.length} completed calculation${dc.length===1?'':'s'} (${dc.map(c=>c.id).join(', ')}) would be destroyed. Delete those runs first with the ✕ beside them in Calculate.`
+                :isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}
+              >🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`;})()}
           <div className="row" style=${{marginTop:'6px'}}>
             <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
             <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
