@@ -44,6 +44,21 @@ def orca_freq_keyword(method: Optional[str]) -> str:
     return "NumFreq" if orca_is_nl_functional(method) else "Freq"
 
 
+def orca_supports_tddft(method: Optional[str]) -> bool:
+    """ORCA 6 refuses TD-DFT on a DFT-NL functional outright:
+
+        WARNING: DFT-NL dispersion correction is not yet possible with TDDFT.
+          ===>   Skipping actual calculation
+        Error (ORCA_MAIN): ... aborting the run
+
+    ORCA validates the WHOLE compound input before running any of it, so one
+    unsupported `%tddft` block aborts the entire chain -- the optimization never
+    runs and no geometry is produced. Drop the excited-state step rather than
+    lose the calculation.
+    """
+    return not orca_is_nl_functional(method)
+
+
 def _orca_solv(solvent: Optional[str], solvation: Optional[str]) -> str:
     """ORCA implicit-solvation keyword, e.g. ' CPCM(Water)'. SMD uses the CPCM
     cavity with the SMD non-electrostatic terms toggled on via a ``%cpcm`` block
@@ -98,7 +113,7 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
     blocks = ["\n".join([f"! {method} {opt_basis} Opt {freq} CHELPG Hirshfeld{ex}{s}"] + hdr + geom)]
     xyzref = f"* xyzfile {charge} {mult} job.xyz *"
     blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + [xyzref]))
-    if tddft:
+    if tddft and orca_supports_tddft(method):
         blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
                                 [f"%tddft nroots {nroots} end", xyzref]))
     with open(inp_path, "w") as f:
@@ -176,7 +191,7 @@ def write_orca_sp_properties_input(inp_path, atoms, *, method: str = "wB97X-D3",
     geom = orca_geom_block(atoms, charge, mult)
     ex = f" {extra}" if extra else ""                    # retry keywords (e.g. SlowConv)
     blocks = ["\n".join([f"! {method} {sp_basis} CHELPG Hirshfeld{ex}{s}"] + hdr + geom)]
-    if tddft:
+    if tddft and orca_supports_tddft(method):
         blocks.append("\n".join(["$new_job", f"! {method} {sp_basis}{s}"] + hdr +
                                 [f"%tddft nroots {nroots} end"] + geom))
     with open(inp_path, "w") as f:

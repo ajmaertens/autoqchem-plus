@@ -435,3 +435,33 @@ def test_orca_uses_numfreq_for_nl_functionals(tmp_path):
         route = open(f).readline()
         assert want.strip() in route, f"{method}: expected {want!r} in {route!r}"
         assert unwanted.strip() not in route.replace("NumFreq", "") or method == "wB97M-V"
+
+
+def test_orca_drops_tddft_for_nl_functionals(tmp_path):
+    """ORCA 6 refuses TD-DFT on a DFT-NL functional:
+
+        WARNING: DFT-NL dispersion correction is not yet possible with TDDFT.
+        Error (ORCA_MAIN): ... aborting the run
+
+    ORCA validates the WHOLE compound input before running any of it, so that one
+    unsupported %tddft block aborted the entire chain -- the optimization never
+    ran and no geometry was produced. The excited-state step is dropped instead.
+    """
+    from autoqchem_plus.engines.orca import orca_supports_tddft, write_orca_linked_input
+    assert not orca_supports_tddft("wB97M-V")
+    assert orca_supports_tddft("wB97X-D3") and orca_supports_tddft("B3LYP")
+
+    atoms = [("N", 0.0, 0.0, 0.0), ("C", 1.4, 0.0, 0.0), ("O", 2.0, 1.0, 0.0)]
+    nl = tmp_path / "nl.inp"
+    write_orca_linked_input(str(nl), atoms, method="wB97M-V", opt_basis="def2-SVP",
+                            sp_basis="def2-TZVPP", charge=0, mult=1, nprocs=4, tddft=True)
+    txt = nl.read_text()
+    assert "%tddft" not in txt, "an NL functional must not get a TD-DFT block"
+    assert "Opt NumFreq" in txt                       # and still uses a numerical Hessian
+    assert txt.count("$new_job") == 1                 # opt+freq, then SP -- two jobs
+
+    ok = tmp_path / "ok.inp"
+    write_orca_linked_input(str(ok), atoms, method="wB97X-D3", opt_basis="def2-SVP",
+                            sp_basis="def2-TZVPP", charge=0, mult=1, nprocs=4, tddft=True)
+    txt2 = ok.read_text()
+    assert "%tddft nroots 10 end" in txt2 and txt2.count("$new_job") == 2
