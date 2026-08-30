@@ -595,6 +595,21 @@ class Services:
         accidental add) has none -- that's the 'mistake' anyone may clean up."""
         return bool(self._calc_ids_for(inchikey))
 
+    #: terminal states that mean a run actually produced a result worth keeping
+    SUCCESS_STATUSES = ("done", "uploaded")
+
+    def successful_calc_ids(self, inchikey: str) -> List[str]:
+        """The molecule's calculations that COMPLETED. Deleting the molecule would
+        destroy these, so the delete refuses while any remain (docs/moderation)."""
+        out = []
+        for cid in self._calc_ids_for(inchikey):
+            rec = self._jobs.get(cid)
+            if rec is None:
+                continue
+            if getattr(rec.status, "value", rec.status) in self.SUCCESS_STATUSES:
+                out.append(cid)
+        return out
+
     def calculation_owner_molecule(self, calc_id: str) -> str:
         """The inchikey a calculation belongs to. Raises KeyError if unknown."""
         record = self._jobs.get(calc_id)

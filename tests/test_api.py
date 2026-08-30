@@ -929,6 +929,11 @@ def test_admin_can_delete_data_molecule(monkeypatch):
     tok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
     hdr = {"Authorization": f"Bearer {tok}"}
     assert client.get("/auth/me", headers=hdr).json()["is_admin"] is True
+    # Admin clears the PERMISSION gate (a non-admin gets 403 here). The completed
+    # run is a separate precondition -> 409 until that run is deleted on its own.
+    assert client.delete(f"/molecules/{ik}").status_code == 403          # anonymous
+    assert client.delete(f"/molecules/{ik}", headers=hdr).status_code == 409
+    assert client.delete("/calculations/calc-seeded-1", headers=hdr).status_code == 200
     d = client.delete(f"/molecules/{ik}", headers=hdr)
     assert d.status_code == 200
     assert client.get(f"/molecules/{ik}").status_code == 404
@@ -940,7 +945,9 @@ def test_admin_mode_treats_any_writer_as_admin(monkeypatch):
     ik = _mol_with_data(services)
     client = TestClient(create_app(services))
     d = client.delete(f"/molecules/{ik}")               # no user, but deployment is admin-mode
-    assert d.status_code == 200
+    assert d.status_code == 409                        # gate passed; the completed run blocks
+    assert client.delete("/calculations/calc-seeded-1").status_code == 200
+    assert client.delete(f"/molecules/{ik}").status_code == 200
 
 
 def test_dataset_molecules_keyset_pagination(tmp_path):
@@ -1917,3 +1924,44 @@ def test_delete_calculation_refuses_a_signed_in_stranger(monkeypatch):
     r = client.delete("/calculations/calc-seeded-1",
                       headers={"Authorization": f"Bearer {atok}"})
     assert r.status_code == 403 and "admin" in r.json()["detail"]
+
+
+def test_molecule_delete_refuses_while_completed_calcs_exist(monkeypatch):
+    """A molecule delete cascades to its calculations, so one click could destroy
+    finished results. It must refuse while any remain -- for an admin too, since
+    admin is exactly who can reach it."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    client = TestClient(create_app(services))
+    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {btok}"}
+    ik = _mol_with_data(services)                       # one DONE calc
+
+    r = client.delete(f"/molecules/{ik}", headers=hdr)
+    assert r.status_code == 409
+    assert "calc-seeded-1" in r.json()["detail"]
+    assert client.get(f"/molecules/{ik}").status_code == 200      # still there
+
+    # the deliberate path: drop the run, THEN the molecule
+    assert client.delete("/calculations/calc-seeded-1", headers=hdr).status_code == 200
+    assert client.delete(f"/molecules/{ik}", headers=hdr).status_code == 200
+    assert client.get(f"/molecules/{ik}").status_code == 404
+
+
+def test_molecule_delete_still_allowed_with_only_failed_calcs(monkeypatch):
+    """A molecule whose runs all FAILED holds no results worth protecting."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    client = TestClient(create_app(services))
+    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    services.add_molecule({"inchikey": "FAILONLYXXXXXX-XXXXXXXXXX-N", "canonical_smiles": "CCO"})
+    services._register_job("calc-f1", JobRecord(
+        spec=JobSpec(name="calc-f1", command=["g16"],
+                     metadata={"inchikey": "FAILONLYXXXXXX-XXXXXXXXXX-N"}),
+        status=JobStatus.FAILED, executor="local"))
+
+    assert services.successful_calc_ids("FAILONLYXXXXXX-XXXXXXXXXX-N") == []
+    r = client.delete("/molecules/FAILONLYXXXXXX-XXXXXXXXXX-N",
+                      headers={"Authorization": f"Bearer {btok}"})
+    assert r.status_code == 200
