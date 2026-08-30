@@ -207,7 +207,8 @@ class SqlStore:
                            energy_h: float = None, executor: str = None,
                            remote_job_id: str = None, descriptors: Optional[list] = None,
                            conformers: Optional[list] = None, external_id: str = None,
-                           level_of_theory: str = None, conformer_source: str = None) -> int:
+                           level_of_theory: str = None, conformer_source: str = None,
+                           failure_kind: str = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
@@ -220,7 +221,7 @@ class SqlStore:
             calc = Calculation(molecule=mol, method=method, workflow=workflow, status=status,
                                energy_h=energy_h, executor=executor, remote_job_id=remote_job_id,
                                external_id=external_id, level_of_theory=level_of_theory,
-                               conformer_source=conformer_source)
+                               conformer_source=conformer_source, failure_kind=failure_kind)
             s.add(calc)
             # conformer 0 always exists and carries the (aggregated) descriptors + its
             # geometry; extra conformers carry their own geometries for the 3D viewer.
