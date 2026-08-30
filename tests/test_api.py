@@ -494,10 +494,11 @@ def test_conformers_boltzmann_populations():
     assert [c["rel_energy_kcal"] for c in confs][0] == 0.0          # lowest is the reference
     ws = [c["boltzmann_weight"] for c in confs]
     assert abs(sum(ws) - 1.0) < 0.01 and ws[0] > ws[1] > ws[2]      # ~1 (4-dp display rounding); lowest dominates
-    # single conformer -> no population (None), never crashes
+    # single conformer -> it IS the whole ensemble, so population 1.0 (it used
+    # to read None, which looked like the empty table of a job that never ran)
     services._conformers[cid] = [{"energy_h": -154.1, "xyz": xyz}]
     one = client.get(f"/calculations/{cid}/conformers").json()["conformers"]
-    assert one[0]["boltzmann_weight"] is None and one[0]["rel_energy_kcal"] == 0.0
+    assert one[0]["boltzmann_weight"] == 1.0 and one[0]["rel_energy_kcal"] == 0.0
 
 
 def test_calc_depiction_atom_coords():
@@ -2120,3 +2121,32 @@ def test_failure_excerpt_keeps_every_log_not_just_the_last(tmp_path):
     assert "MAIN_JOB_REAL_ERROR" in log, "the main job's error must survive"
     assert "NMR_CASCADE_SYMPTOM" in log
     assert "job.out" in log and "nmr.out" in log
+
+
+def test_single_conformer_has_full_boltzmann_population():
+    """A lone conformer with an energy IS the whole ensemble -- population 1.0,
+    not unknown. A blank weight made a perfectly good single-conformer run look
+    like the empty conformer table of a job that never ran."""
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    services = Services()
+
+    def _seed(cid, confs):
+        services._register_job(cid, JobRecord(
+            spec=JobSpec(name=cid, command=["xtb"], metadata={"inchikey": "X"}),
+            status=JobStatus.DONE, executor="local"))
+        services._conformers[cid] = confs
+
+    _seed("calc-solo", [{"energy_h": -21.036078686814, "xyz": "3\n\nN 0 0 0\n"}])
+    rows = services.conformers_with_populations("calc-solo")
+    assert len(rows) == 1
+    assert rows[0]["boltzmann_weight"] == 1.0
+    assert rows[0]["rel_energy_kcal"] == 0.0
+
+    # a lone conformer with NO energy stays unknown -- nothing to weight
+    _seed("calc-noe", [{"energy_h": None, "xyz": "3\n\nN 0 0 0\n"}])
+    assert services.conformers_with_populations("calc-noe")[0]["boltzmann_weight"] is None
+
+    # two conformers still use real Boltzmann weights that sum to 1
+    _seed("calc-two", [{"energy_h": -21.0, "xyz": "x"}, {"energy_h": -20.999, "xyz": "y"}])
+    w = [r["boltzmann_weight"] for r in services.conformers_with_populations("calc-two")]
+    assert all(x is not None for x in w) and abs(sum(w) - 1.0) < 1e-3

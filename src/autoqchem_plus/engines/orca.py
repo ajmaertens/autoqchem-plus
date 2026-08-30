@@ -25,6 +25,25 @@ def parse_energy(stdout: str) -> Optional[float]:
     return float(matches[-1].group(1)) if matches else None
 
 
+#: ORCA's non-local (VV10) correlation functionals. ORCA 6 has no ANALYTIC
+#: Hessian for these, so `! <nl-functional> ... Freq` aborts at the input check --
+#: before any SCF -- with "DFT-NL dispersion correction analytic Hessian not yet
+#: implemented: Please use !NUMFREQ instead!". That is what silently voided a whole
+#: campaign: every job died at startup, so nothing ever produced an energy.
+_ORCA_NL_FUNCTIONALS = {"WB97M-V", "WB97X-V", "B97M-V", "B97-V"}
+
+
+def orca_is_nl_functional(method: Optional[str]) -> bool:
+    """True for a VV10 / DFT-NL functional, whose Hessian ORCA can only do numerically."""
+    m = (method or "").strip().upper()
+    return m in _ORCA_NL_FUNCTIONALS or m.endswith("-V")
+
+
+def orca_freq_keyword(method: Optional[str]) -> str:
+    """`Freq`, or `NumFreq` when ORCA cannot do an analytic Hessian for `method`."""
+    return "NumFreq" if orca_is_nl_functional(method) else "Freq"
+
+
 def _orca_solv(solvent: Optional[str], solvation: Optional[str]) -> str:
     """ORCA implicit-solvation keyword, e.g. ' CPCM(Water)'. SMD uses the CPCM
     cavity with the SMD non-electrostatic terms toggled on via a ``%cpcm`` block
@@ -75,7 +94,8 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
     geom = [f"* xyz {charge} {mult}"] + [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}"
                                          for sym, x, y, z in atoms] + ["*"]
     ex = f" {extra}" if extra else ""                    # retry keywords (e.g. TightOpt, SlowConv)
-    blocks = ["\n".join([f"! {method} {opt_basis} Opt Freq CHELPG Hirshfeld{ex}{s}"] + hdr + geom)]
+    freq = orca_freq_keyword(method)
+    blocks = ["\n".join([f"! {method} {opt_basis} Opt {freq} CHELPG Hirshfeld{ex}{s}"] + hdr + geom)]
     xyzref = f"* xyzfile {charge} {mult} job.xyz *"
     blocks.append("\n".join(["$new_job", f"! {method} {sp_basis} CHELPG Hirshfeld{s}"] + hdr + [xyzref]))
     if tddft:
