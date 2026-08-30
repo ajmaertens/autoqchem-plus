@@ -48,6 +48,24 @@ def _disp(tok: Optional[str], table: dict) -> Optional[str]:
     return table.get(tok.upper(), tok) if tok else tok
 
 
+# The reverse of _DISPLAY_*: what GAUSSIAN itself accepts. The app shows and stores
+# the canonical spelling ("def2-SVP"), which is ORCA/Psi4 style; Gaussian rejects the
+# hyphen and exits non-zero on an unrecognised basis. Anything not listed is passed
+# through untouched, so custom/GenECP keywords still work.
+_G16_BASIS = {"DEF2-SVP": "def2SVP", "DEF2SVP": "def2SVP",
+              "DEF2-TZVP": "def2TZVP", "DEF2TZVP": "def2TZVP",
+              "DEF2-TZVPP": "def2TZVPP", "DEF2TZVPP": "def2TZVPP",
+              "DEF2-QZVP": "def2QZVP", "DEF2QZVP": "def2QZVP"}
+_G16_METHOD = {"WB97-XD": "wB97XD", "WB97X-D": "wB97XD", "WB97X-D3": "wB97XD",
+               "WB97XD": "wB97XD"}
+
+
+def to_gaussian_keywords(method: Optional[str], basis: Optional[str]) -> "tuple":
+    """Translate canonical method/basis spellings into Gaussian's own keywords."""
+    return (_G16_METHOD.get((method or "").upper(), method),
+            _G16_BASIS.get((basis or "").upper(), basis))
+
+
 def level_of_theory(method: str, opt_basis: str, *, sp_basis: Optional[str] = None,
                     solvent: Optional[str] = None, solvation: Optional[str] = None,
                     linked: bool = False) -> str:
@@ -76,6 +94,7 @@ def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = Fals
     geometry + thermochemistry + IR + all charge schemes); NMR=GIAO adds shielding;
     ``solvent``/``solvation`` add an implicit-solvent SCRF model.
     """
+    method, basis = to_gaussian_keywords(method, basis)
     parts = [f"#p {method}/{basis}", "Opt" if opt else "SP"]
     if freq:
         parts.append("Freq")

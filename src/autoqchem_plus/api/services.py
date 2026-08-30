@@ -139,6 +139,7 @@ class Services:
         # whole corpus is rescanned on each request -- including every page of the
         # same query. Cache which inchikeys match a SMARTS, keyed by corpus version
         # so an add/delete invalidates it. Bounded: SMARTS come from user input.
+        self._failure_logs: Dict[str, dict] = {}
         self._smarts_cache: "Dict[str, tuple]" = {}
         self._smarts_cache_max = int(os.environ.get("AQP_SMARTS_CACHE", "32"))
         self._corpus_version = 0
@@ -191,10 +192,21 @@ class Services:
         if self.store is not None:                   # rebuild working set from the DB
             try:
                 self._hydrate_from_store()
+                self._load_failure_logs()
             except Exception:                        # never let a bad DB block startup
                 pass
 
     # --- durability: hydrate the in-memory working set + mirror writes ---
+    def _load_failure_logs(self) -> None:
+        if self.store is None:
+            return
+        try:
+            data = self.store.get_state("failure_logs")
+            if isinstance(data, dict):
+                self._failure_logs.update(data)
+        except Exception:
+            pass
+
     def _hydrate_from_store(self) -> None:
         from ..execute import JobRecord, JobSpec, JobStatus
 
@@ -1367,12 +1379,79 @@ class Services:
                 except Exception as exc:
                     record.detail = f"persist warning: {exc}"
             record.failure_kind = failure_kind
+            if failure_kind:
+                self._capture_failure(calc_id, locals().get("result"))
             record.spec.metadata.pop("progress", None)   # terminal -> the bar reads from status
             record.status = status                # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
             record.spec.metadata.pop("progress", None)
             record.status = _JS.FAILED
             record.detail = f"{type(exc).__name__}: {exc}"
+
+    #: how much of an engine log to keep for a failed job
+    FAILURE_LOG_CHARS = int(os.environ.get("AQP_FAILURE_LOG_CHARS", "4000"))
+    #: how many failures to retain diagnostics for
+    FAILURE_LOG_KEEP = int(os.environ.get("AQP_FAILURE_LOG_KEEP", "200"))
+
+    def _capture_failure(self, calc_id: str, result) -> None:
+        """Keep why a job failed.
+
+        The executor already fetches the engine's output back from the cluster, but
+        nothing kept it -- so a failed job showed a category ('nonzero_exit') with no
+        way to see the engine's own words, even though the failure glossary tells the
+        user to read them. The run directory is a temp dir that does not survive a
+        container restart, so the excerpt is stored with the app state.
+        """
+        if result is None:
+            return
+        import glob as _glob
+
+        parts = []
+        try:
+            out_dir = getattr(result, "output_dir", None)
+            # the engine's own log first -- it names the bad keyword or SCF failure
+            paths = []
+            if out_dir and os.path.isdir(out_dir):
+                for pat in ("*.log", "*.out"):
+                    paths += sorted(_glob.glob(os.path.join(out_dir, pat)))
+            for attr in ("stderr_path", "stdout_path"):
+                p = getattr(result, attr, None)
+                if p:
+                    paths.append(p)
+            for path in paths[:4]:
+                try:
+                    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                        continue
+                    with open(path, errors="ignore") as f:
+                        text = f.read()[-self.FAILURE_LOG_CHARS:]
+                    if text.strip():
+                        parts.append(f"--- {os.path.basename(path)} (tail) ---\n{text.strip()}")
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        entry = {"exit_code": getattr(result, "exit_code", None),
+                 "detail": (getattr(result, "detail", "") or "")[:500],
+                 "log": "\n\n".join(parts)[-self.FAILURE_LOG_CHARS:]}
+        if not (entry["log"] or entry["detail"] or entry["exit_code"] is not None):
+            return
+        self._failure_logs[calc_id] = entry
+        while len(self._failure_logs) > self.FAILURE_LOG_KEEP:
+            self._failure_logs.pop(next(iter(self._failure_logs)))
+        if self.store is not None:
+            try:
+                self.store.put_state("failure_logs", self._failure_logs)
+            except Exception:
+                pass
+
+    def failure_diagnostics(self, calc_id: str) -> dict:
+        """What the engine actually said, for a failed calculation."""
+        rec = self._jobs.get(calc_id)
+        if rec is None:
+            raise KeyError(calc_id)
+        entry = self._failure_logs.get(calc_id) or {}
+        return {"calculation": calc_id, "status": rec.status.value,
+                "failure_kind": rec.failure_kind, **entry}
 
     def calculation_energy(self, calc_id: str) -> Optional[float]:
         return self._energy.get(calc_id)
