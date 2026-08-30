@@ -4,26 +4,65 @@
     {
       "name": "aqp-demo",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "runtimeArgs": [
+        "-c",
+        "PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"
+      ],
       "port": 8000
     },
     {
       "name": "aqp-demo-offline",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "AQP_DEMO_OFFLINE=1 PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "runtimeArgs": [
+        "-c",
+        "AQP_DEMO_OFFLINE=1 PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"
+      ],
       "port": 8000
     },
     {
       "name": "aqp-demo-acids",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/carboxylic_acids.json PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "runtimeArgs": [
+        "-c",
+        "AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/carboxylic_acids.json PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "aqp-demo-admin",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/alexmaertens/Desktop/autoqchem-plus; AQP_DEMO_OFFLINE=1 AQP_ADMIN=1 AQP_NO_PERSIST=1 PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"
+      ],
       "port": 8000
     },
     {
       "name": "aqp-demo-legacy",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "cd /Users/alexmaertens/Desktop/autoqchem-plus; set -a; [ -f .env.legacy ] && . .env.legacy; set +a; AQP_DEMO_MODE=legacy PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"],
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/alexmaertens/Desktop/autoqchem-plus; set -a; [ -f .env.legacy ] && . .env.legacy; set +a; AQP_DEMO_MODE=legacy PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"
+      ],
       "port": 8000
+    },
+    {
+      "name": "aqp-legacy58k",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/alexmaertens/Desktop/autoqchem-plus; AQP_DEMO_OFFLINE=1 AQP_LAZY_CORPUS=1 AQP_DATABASE_URL=sqlite:///aqp_legacy.db PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "aqp-restyle",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/alexmaertens/Desktop/autoqchem-plus; AQP_DEMO_OFFLINE=1 AQP_DEMO_DATASET=src/autoqchem_plus/api/samples/carboxylic_acids.json PYTHONPATH=src exec python3 -m uvicorn autoqchem_plus.api.demo:app --host 127.0.0.1 --port 8013"
+      ],
+      "port": 8013
     }
   ]
 }

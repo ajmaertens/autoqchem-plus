@@ -209,3 +209,24 @@ def test_import_batch_bulk_migration(tmp_path):
     assert st.count_molecules() == 2
     row = next(r for r in st.list_molecules_page(limit=10) if r["inchikey"] == "AAA-1")
     assert set(row["tags"]) >= {"t", "t2"}
+
+
+def test_delete_calculation_is_surgical(tmp_path):
+    """Dropping one calc takes its descriptors with it and leaves the molecule and
+    its other calculations standing -- the durable half of pruning a failed run."""
+    store = SqlStore(f"sqlite:///{tmp_path/'aqp.db'}")
+    store.upsert_molecule("KEY1", "CCO")
+    store.record_calculation("KEY1", "gaussian", external_id="calc-good", energy_h=-76.3,
+                             descriptors=[{"name": "homo_energy", "scope": "global",
+                                           "value": -8.2, "units": "eV"}])
+    store.record_calculation("KEY1", "xtb", external_id="calc-bad", status="failed",
+                             failure_kind="nonzero_exit",
+                             descriptors=[{"name": "homo_energy", "scope": "global",
+                                           "value": -1.0, "units": "eV"}])
+    assert store.counts() == {"molecules": 1, "calculations": 2, "descriptors": 2}
+
+    assert store.delete_calculation("calc-bad") is True
+    assert store.delete_calculation("calc-bad") is False          # already gone
+    assert store.counts() == {"molecules": 1, "calculations": 1, "descriptors": 1}
+    assert store.calc_payload("calc-good")["energy_h"] == -76.3   # sibling intact
+    assert store.calc_payload("calc-bad") is None

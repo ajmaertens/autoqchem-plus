@@ -197,6 +197,19 @@ class SqlStore:
             s.commit()
             return True
 
+    def delete_calculation(self, external_id: str) -> bool:
+        """Remove ONE calculation and everything under it (conformers, descriptors
+        cascade via the ORM relationships), leaving the molecule and its other
+        calculations intact. Returns False if there is no such calc."""
+        with Session(self.engine) as s:
+            calc = s.scalar(
+                select(Calculation).where(Calculation.external_id == external_id))
+            if calc is None:
+                return False
+            s.delete(calc)
+            s.commit()
+            return True
+
     def list_tags(self) -> List[str]:
         with Session(self.engine) as s:
             return sorted(t.name for t in s.scalars(select(Tag)))

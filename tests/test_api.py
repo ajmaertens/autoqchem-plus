@@ -1853,3 +1853,67 @@ def test_a_failed_calculation_survives_a_restart_as_failed(tmp_path):
     assert row["status"] == "failed"
     assert row["failure_kind"] == "nonzero_exit"
     assert row["remote_job_id"] == "14594149"
+
+
+def test_delete_one_calculation_keeps_the_molecule_and_its_siblings():
+    """The failure case this exists for: a molecule with a good run and a bad one.
+    Deleting the bad calc must leave the molecule and the good result untouched --
+    DELETE /molecules would have destroyed both."""
+    services = Services()
+    ik = _mol_with_data(services)                      # registers calc-seeded-1
+    good = "calc-seeded-1"
+    # a second, failed calc on the same molecule
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+    bad = "calc-seeded-2"
+    services._register_job(bad, JobRecord(
+        spec=JobSpec(name=bad, command=["g16"], metadata={"inchikey": ik}),
+        status=JobStatus.FAILED, executor="local"))
+    services._failure_logs[bad] = {"tail": "boom"}
+
+    services.delete_calculation(bad)
+
+    assert services.get_molecule(ik)["inchikey"] == ik          # molecule survives
+    assert services._calc_ids_for(ik) == [good]                 # sibling survives
+    assert services._descriptors.get(good)                      # its data survives
+    assert bad not in services._failure_logs                    # its logs are gone
+    with pytest.raises(KeyError):
+        services.get_calculation(bad)
+
+
+def test_delete_calculation_gate_matches_the_parent_molecule(monkeypatch):
+    """Deleting one calc borrows the molecule's policy: a public molecule WITH data
+    is admin-only, so a signed-in stranger cannot prune the shared corpus."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    services.register_user("boss", "pw")
+    ik = _mol_with_data(services)                      # public, has a calc
+    assert services.can_delete_calculation("calc-seeded-1", "bob") is False
+    assert services.can_delete_calculation("calc-seeded-1", "boss") is True
+    assert services.can_delete_calculation("no-such-calc", "boss") is False
+
+
+def test_delete_calculation_endpoint(monkeypatch):
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    client = TestClient(create_app(services))
+    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    ik = _mol_with_data(services)
+    hdr = {"Authorization": f"Bearer {btok}"}
+
+    assert client.delete("/calculations/nope", headers=hdr).status_code == 404
+    r = client.delete("/calculations/calc-seeded-1", headers=hdr)
+    assert r.status_code == 200 and r.json()["deleted"] == "calc-seeded-1"
+    assert client.get("/molecules/" + ik).status_code == 200        # molecule kept
+    assert client.get("/calculations/calc-seeded-1").status_code == 404
+
+
+def test_delete_calculation_refuses_a_signed_in_stranger(monkeypatch):
+    """Production shape: a signed-in non-admin cannot prune the shared corpus."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    client = TestClient(create_app(services))
+    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    _mol_with_data(services)
+    r = client.delete("/calculations/calc-seeded-1",
+                      headers={"Authorization": f"Bearer {atok}"})
+    assert r.status_code == 403 and "admin" in r.json()["detail"]
