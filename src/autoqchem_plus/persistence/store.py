@@ -197,6 +197,20 @@ class SqlStore:
             s.commit()
             return True
 
+    def remove_tag(self, tag: str) -> int:
+        """Retire a dataset label: drop the tag from every molecule and delete the
+        tag row itself. Molecules and calculations are untouched. Returns how many
+        molecules were detached."""
+        with Session(self.engine) as s:
+            t = s.scalar(select(Tag).where(Tag.name == tag))
+            if t is None:
+                return 0
+            n = len(t.molecules)
+            t.molecules.clear()          # drops the molecule_tag rows
+            s.delete(t)
+            s.commit()
+            return n
+
     def delete_calculation(self, external_id: str) -> bool:
         """Remove ONE calculation and everything under it (conformers, descriptors
         cascade via the ORM relationships), leaving the molecule and its other

@@ -230,3 +230,22 @@ def test_delete_calculation_is_surgical(tmp_path):
     assert store.counts() == {"molecules": 1, "calculations": 1, "descriptors": 1}
     assert store.calc_payload("calc-good")["energy_h"] == -76.3   # sibling intact
     assert store.calc_payload("calc-bad") is None
+
+
+def test_remove_tag_survives_a_restart(tmp_path):
+    """upsert_molecule MERGES tags, so it can never remove one. Without a real
+    detach the retired tag reappears the moment the app rehydrates."""
+    url = f"sqlite:///{tmp_path/'aqp.db'}"
+    store = SqlStore(url)
+    store.upsert_molecule("KEY1", "CCO", tags=["keep_me", "retire_me"])
+    store.upsert_molecule("KEY2", "CCCO", tags=["retire_me"])
+    assert set(store.list_tags()) == {"keep_me", "retire_me"}
+
+    assert store.remove_tag("retire_me") == 2
+    assert store.remove_tag("retire_me") == 0            # idempotent
+
+    reopened = SqlStore(url)                              # fresh instance = a restart
+    assert reopened.list_tags() == ["keep_me"]
+    mols = {m["inchikey"]: m for m in reopened.list_molecules()}
+    assert mols["KEY1"]["tags"] == ["keep_me"] and mols["KEY2"]["tags"] == []
+    assert reopened.counts()["molecules"] == 2            # molecules untouched

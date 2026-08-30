@@ -543,6 +543,20 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def list_campaigns():
         return services.list_campaigns()          # summaries (counts only) -> scales to 1000s
 
+    @app.delete("/campaigns/{camp_id}", dependencies=[Depends(require_api_key)])
+    def delete_campaign(camp_id: str, user: Optional[str] = Depends(current_user)):
+        """Remove a campaign AND the calculations it submitted. The molecules stay in
+        the corpus -- they may belong to other campaigns and datasets too."""
+        try:
+            camp = services.campaign_summary(camp_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"campaign {camp_id} not found")
+        owner = camp.get("owner")
+        if not (services.is_admin(user) or (owner is not None and owner == user)):
+            raise HTTPException(status_code=403,
+                                detail="only the campaign's owner (or an admin) can delete it")
+        return services.delete_campaign(camp_id)
+
     @app.get("/campaigns/live")
     def campaign_live():
         """Live view of a standalone cluster campaign (the dataset-build driver):
@@ -620,6 +634,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         # scoped to what this viewer can browse, so the picker never offers a tag
         # whose molecules are all staged out of sight
         return services.list_tags(viewer=user)
+
+    @app.delete("/tags/{tag}", dependencies=[Depends(require_api_key)])
+    def delete_tag(tag: str, user: Optional[str] = Depends(current_user)):
+        """Retire a dataset label. Molecules and their calculations are untouched --
+        this removes the tag, not the data. Admin only: a tag spans the shared corpus."""
+        if not services.is_admin(user):
+            raise HTTPException(status_code=403, detail="only an admin can retire a dataset tag")
+        n = services.delete_tag(tag)
+        if not n:
+            raise HTTPException(status_code=404, detail=f"no molecules carry the tag {tag!r}")
+        return {"deleted": tag, "molecules_untagged": n}
 
     @app.get("/dataset/molecules")
     def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
