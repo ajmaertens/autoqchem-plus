@@ -334,7 +334,17 @@ def test_orca_extra_keyword_injection(tmp_path):
     ORCAEngine(properties=True).build_jobspec(str(xyz), str(tmp_path), extra="TightOpt")
     opt_line = next(l for l in (tmp_path / "job.inp").read_text().splitlines()
                     if l.startswith("!") and "Opt" in l)
-    assert "TightOpt" in opt_line and "Opt Freq" in opt_line
+    # the engine default (wB97M-V) is a DFT-NL functional -> NumFreq, not Freq
+    assert "TightOpt" in opt_line and "Opt NumFreq" in opt_line
+    # ... while a non-NL functional keeps the analytic Hessian
+    p_nl = tmp_path / "nonnl"
+    p_nl.mkdir()
+    (p_nl / "m.xyz").write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
+    ORCAEngine(properties=True, method="wB97X-D3").build_jobspec(
+        str(p_nl / "m.xyz"), str(p_nl), extra="TightOpt")
+    nonnl = next(l for l in (p_nl / "job.inp").read_text().splitlines()
+                 if l.startswith("!") and "Opt" in l)
+    assert "Opt Freq" in nonnl and "NumFreq" not in nonnl
 
     p2 = tmp_path / "sp"
     p2.mkdir()
@@ -400,3 +410,28 @@ def test_orca_run_script_propagates_the_engine_exit_status(tmp_path):
     write_orca_run_script(str(ok), "true")
     assert subprocess.run(["bash", str(ok)], cwd=tmp_path,
                           capture_output=True, text=True).returncode == 0
+
+
+def test_orca_uses_numfreq_for_nl_functionals(tmp_path):
+    """ORCA 6 has no analytic Hessian for VV10 / DFT-NL functionals.
+
+    `! wB97M-V ... Freq` aborts at the INPUT CHECK, before any SCF:
+        "DFT-NL dispersion correction analytic Hessian not yet implemented:
+         Please use !NUMFREQ instead!"
+    Every job in a campaign died at startup, so none produced an energy.
+    """
+    from autoqchem_plus.engines.orca import (orca_freq_keyword, orca_is_nl_functional,
+                                             write_orca_linked_input)
+    assert orca_is_nl_functional("wB97M-V") and orca_freq_keyword("wB97M-V") == "NumFreq"
+    assert not orca_is_nl_functional("wB97X-D3") and orca_freq_keyword("wB97X-D3") == "Freq"
+    assert orca_freq_keyword(None) == "Freq"
+
+    atoms = [("N", 0.0, 0.0, 0.0), ("C", 1.4, 0.0, 0.0), ("O", 2.0, 1.0, 0.0)]
+    for method, want, unwanted in (("wB97M-V", "NumFreq", " Freq "),
+                                   ("wB97X-D3", " Freq ", "NumFreq")):
+        f = tmp_path / f"{method}.inp"
+        write_orca_linked_input(str(f), atoms, method=method, opt_basis="def2-SVP",
+                                sp_basis="def2-TZVPP", charge=0, mult=1, nprocs=4)
+        route = open(f).readline()
+        assert want.strip() in route, f"{method}: expected {want!r} in {route!r}"
+        assert unwanted.strip() not in route.replace("NumFreq", "") or method == "wB97M-V"

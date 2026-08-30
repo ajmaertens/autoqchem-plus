@@ -1665,6 +1665,11 @@ class Services:
         energies = [c.get("energy_h") for c in confs]
         have_all = len(confs) > 1 and all(e is not None for e in energies)
         weights = boltzmann_weights(energies) if have_all else None
+        # A lone conformer with an energy IS the whole ensemble: its population is
+        # 1.0, not unknown. Leaving it blank made a perfectly good single-conformer
+        # run look like the empty conformer tables of a job that never ran.
+        if weights is None and len(confs) == 1 and energies[0] is not None:
+            weights = [1.0]
         emin = min((e for e in energies if e is not None), default=None)
         out = []
         for i, c in enumerate(confs):
