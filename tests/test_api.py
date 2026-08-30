@@ -1707,3 +1707,64 @@ def test_export_can_include_core_columns():
     withcore = client.get("/export/descriptors.csv?tag=acids&include_core=true").text.splitlines()[0].split(",")
     assert not [c for c in plain if c.startswith("core")]
     assert [c for c in withcore if c.startswith("core")]
+
+
+def _geom_services():
+    """Substituted benzoic acids with real 3D geometry, so the core's internal
+    coordinates are well defined."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    services = Services()
+    for i, smi in enumerate(["c1ccccc1C(=O)O", "Cc1ccccc1C(=O)O",
+                             "Clc1ccccc1C(=O)O", "Fc1ccccc1C(=O)O"]):
+        m = Chem.AddHs(Chem.MolFromSmiles(smi))
+        AllChem.EmbedMolecule(m, randomSeed=i)
+        AllChem.MMFFOptimizeMolecule(m)
+        xyz = Chem.MolToXYZBlock(Chem.RemoveHs(m))
+        ik = f"IK{i}"
+        services._molecules[ik] = {"inchikey": ik, "canonical_smiles": smi, "tags": ["acids"]}
+        services._register_job(f"c{i}", JobRecord(
+            spec=JobSpec(name=f"c{i}", command=["x"], metadata={"inchikey": ik, "engine": "gaussian"}),
+            status=JobStatus.DONE, executor="local"))
+        services._descriptors[f"c{i}"] = [
+            {"name": "mulliken_charge", "scope": "atomic", "atom_index": 0,
+             "atom_label": "C", "value": -0.1 * (i + 1), "units": ""}]
+        services._conformers[f"c{i}"] = [{"xyz": xyz, "energy_h": -1.0 * (i + 1)}]
+    return services
+
+
+def test_core_geometry_descriptors_are_chemically_sensible():
+    client = TestClient(create_app(_geom_services()))
+    body = client.get("/dataset/substructure?tag=acids").json()
+    geom = {g["name"]: g for g in body["geometry"]}
+    assert geom, "no core internal coordinates"
+
+    dists = [g for g in geom.values() if g["kind"] == "distance"]
+    angles = [g for g in geom.values() if g["kind"] == "angle"]
+    assert dists and angles
+    # aromatic C-C bonds land near 1.39 A, ring angles near 120 deg
+    assert any(1.3 < d["mean"] < 1.6 for d in dists), [d["mean"] for d in dists]
+    assert any(105 < a["mean"] < 130 for a in angles), [a["mean"] for a in angles]
+    # every value is averaged over all four molecules
+    assert all(g["n"] == 4 for g in geom.values())
+
+
+def test_dihedral_statistics_are_circular():
+    """Dihedrals wrap at +/-180: +179 and -179 are 2 degrees apart, not 358."""
+    services = Services()
+    assert services._linear_stats([179, -179, 180])[0] == 60.0          # the wrong answer
+    mean, std = services._angular_stats([179, -179, 180])
+    assert abs(abs(mean) - 180) < 1 and std < 5                          # the right one
+    wide_mean, wide_std = services._angular_stats([0, 90, 180, -90])
+    assert wide_std > 100                                                # real scatter still reads wide
+
+
+def test_core_geometry_reaches_the_export():
+    client = TestClient(create_app(_geom_services()))
+    head = client.get("/export/descriptors.csv?tag=acids&include_core=true").text.splitlines()[0]
+    cols = head.split(",")
+    assert [c for c in cols if c.endswith("_distance")], "no core bond distances exported"
+    assert [c for c in cols if c.endswith("_angle")], "no core angles exported"

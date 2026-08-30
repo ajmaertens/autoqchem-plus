@@ -628,6 +628,20 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.get("/substructure/depiction", include_in_schema=False)
+    def substructure_depiction(smarts: str):
+        """Core depiction + per-atom coords, so the core picture can be clickable."""
+        if len(smarts) > MAX_SMILES_LEN:
+            raise HTTPException(status_code=400,
+                                detail=f"SMARTS too long ({len(smarts)} chars; limit {MAX_SMILES_LEN})")
+        try:
+            dep = services.substructure_depiction(smarts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if dep is None:
+            raise HTTPException(status_code=404, detail="could not depict this core")
+        return dep
+
     @app.get("/dataset/features")
     def dataset_features(tag: Optional[str] = None, substructure: Optional[str] = None,
                          smiles: Optional[str] = None, preset: str = "all",

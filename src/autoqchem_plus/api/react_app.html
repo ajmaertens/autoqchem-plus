@@ -376,6 +376,20 @@
   tr.sm-ref{outline:2px solid var(--acc);outline-offset:-2px}
   tr.sm-ref td:first-child{font-weight:700}
   tr.sm-focus td.sm-mol{box-shadow:inset 3px 0 0 var(--gold)}
+  /* conformer picker: count, relative energy, Boltzmann population, click to view */
+  .conf-pick{margin-top:14px}
+  .conf-head{font-size:12.5px;margin-bottom:7px}
+  .conf-list{display:flex;flex-direction:column;gap:4px;max-height:190px;overflow:auto}
+  .conf-item{display:flex;align-items:center;gap:10px;width:100%;margin:0;padding:6px 10px;
+    border-radius:8px;background:var(--surface2);color:var(--ink);border:1px solid var(--line-s);
+    font-size:12px;cursor:pointer;text-align:left}
+  .conf-item:hover{background:var(--surface2);border-color:var(--acc)}
+  .conf-item.on{border-color:var(--acc);background:var(--acc-soft)}
+  .conf-item .conf-n{flex:0 0 22px;color:var(--mut)}
+  .conf-item .conf-e{flex:0 0 96px}
+  .conf-item .conf-bar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+  .conf-item .conf-bar i{display:block;height:100%;background:var(--acc)}
+  .conf-item .conf-p{flex:0 0 52px;text-align:right;color:var(--mut)}
   /* conformer Boltzmann population strip */
   .pop-strip{display:flex;gap:2px;margin-top:9px;height:14px;border-radius:5px;overflow:hidden}
   .pop-seg{background:var(--acc-soft);min-width:3px;cursor:pointer;transition:background .12s;border-radius:2px}
@@ -394,7 +408,11 @@
   .row{display:flex;gap:12px}.row>*{flex:1}
   button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
     font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
-  button:hover{background:var(--acc-d)}
+  /* Only PRIMARY buttons get the accent hover. Buttons that carry their own surface
+     (cards, pickers, chips, icon buttons) were being filled accent-blue on hover --
+     unreadable in light mode -- because a bare `.cls{}` rule loses to `button:hover`.
+     Add new surface-carrying button classes here. */
+  button:not(.conf-item):not(.molcard):not(.tp-field):not(.tp-opt):not(.pill):not(.dm-combo):not(.linkbtn):not(.modal-x):not(.t-x):not(.retry-btn):not(.fchip):not(.themebtn):not(.del-mol):not(.echip):hover{background:var(--acc-d)}
   button.sec{background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none}
   button.sec:hover{background:var(--hover);border-color:var(--mut)}
   .struct{margin-top:16px;background:#fff;border-radius:12px;height:190px;display:flex;align-items:center;justify-content:center;overflow:hidden}
@@ -1026,6 +1044,7 @@ function App(){
   const [qApplied,setQApplied]=useState('');   // debounced: what the server is actually filtering on
   const [dsLot,setDsLot]=useState(''); const [dsConf,setDsConf]=useState('');   // method narrowing
   const [dsCore,setDsCore]=useState(null); const [coreBusy,setCoreBusy]=useState(false);
+  const [coreDep,setCoreDep]=useState(null); const [corePos,setCorePos]=useState(null);
   const [exportCore,setExportCore]=useState(false);
   const [dsMethods,setDsMethods]=useState(null); const [featCols,setFeatCols]=useState(null);
   const [dsCursor,setDsCursor]=useState(null); const [dsTotal,setDsTotal]=useState(0); const [dsMore,setDsMore]=useState(false);
@@ -1156,11 +1175,16 @@ function App(){
   useEffect(()=>{if(view==='predict'){loadCols();loadDatasetMethods();if(dsTag)browse();}},[view,dsTag,dsSub,preset,agg]);
   useEffect(()=>{setTrained(null);setPred(null);},[dsTag,preset,agg]);   // a model belongs to the dataset it was trained on
   useEffect(()=>{setSeries(null);setMcs(null);setDsLot('');setDsConf('');},[dsTag]);   // stale core/series/method belong to the old tag
-  const findCore=async()=>{ setCoreBusy(true); setDsCore(null);
-    try{ setDsCore(await api('/dataset/substructure?'+query().toString())); }
+  const findCore=async()=>{ setCoreBusy(true); setDsCore(null); setCoreDep(null); setCorePos(null);
+    try{ const r=await api('/dataset/substructure?'+query().toString()); setDsCore(r);
+      if(r&&r.smarts){ // atom order of the SMARTS IS the core-position order
+        api('/substructure/depiction?smarts='+encodeURIComponent(r.smarts)).then(setCoreDep).catch(()=>{}); } }
     catch(e){ setDsCore({note:e.message}); }
     finally{ setCoreBusy(false); } };
-  useEffect(()=>{setDsCore(null);},[dsTag,dsLot,dsConf,dsSub,qApplied]);   // a core belongs to one selection
+  useEffect(()=>{setDsCore(null);setCoreDep(null);setCorePos(null);},[dsTag,dsLot,dsConf,dsSub,qApplied]);   // a core belongs to one selection
+  // keep the selected core row in view when picked from the picture
+  useEffect(()=>{if(corePos==null)return;const el=document.querySelector('.core-tbl tr.row-active');
+    if(el&&el.scrollIntoView)el.scrollIntoView({block:'nearest'});},[corePos]);
   const methodFirst=useRef(true);
   useEffect(()=>{ if(methodFirst.current){methodFirst.current=false;return;} browse(); },[dsLot,dsConf]);
   useEffect(()=>{if(focusAtom==null)return;const el=document.querySelector('#atomic-scroll tr.row-active');
@@ -1464,16 +1488,24 @@ function App(){
       <div className="dw-structure">
         <div className="d-sec">Structure</div>
         <${MolstarView} conformers=${detail.confs} index=${confIx}/>
-        ${detail.confs.length>1&&html`<input type="range" min="0" max=${detail.confs.length-1} value=${confIx}
-           style=${{width:'100%',marginTop:'12px'}} onInput=${e=>setConfIx(+e.target.value)}/>`}
-        <div className="mut mono" style=${{textAlign:'center',marginTop:'6px'}}>
-          ${detail.confs.length?(()=>{const c=detail.confs[confIx]||{};
-            return `${detail.viewEngine?detail.viewEngine+' · ':''}${detail.confs.length>1?`conformer ${confIx+1}/${detail.confs.length}`:'geometry'}${c.energy_h!=null?` · E = ${c.energy_h.toFixed(6)} Eh`:''}${c.rel_energy_kcal!=null?` · ΔE ${c.rel_energy_kcal.toFixed(2)} kcal/mol`:''}${c.boltzmann_weight!=null?` · ${(c.boltzmann_weight*100).toFixed(1)}% populated`:''}`;})():'no geometry'}</div>
-        ${detail.confs.length>1&&detail.confs.some(c=>c.boltzmann_weight!=null)?html`<div className="pop-strip" title="Boltzmann populations — click to view a conformer">
-          ${detail.confs.map((c,i)=>html`<div key=${i} className=${'pop-seg'+(i===confIx?' on':'')}
-            style=${{flexGrow:Math.max(0.02,c.boltzmann_weight||0)}} onClick=${()=>setConfIx(i)}
-            title=${`conformer ${i+1} · ${c.boltzmann_weight!=null?(c.boltzmann_weight*100).toFixed(1)+'%':'—'}${c.rel_energy_kcal!=null?' · ΔE '+c.rel_energy_kcal.toFixed(2):''}`}></div>`)}
-        </div><div className="mut" style=${{fontSize:'11px',textAlign:'center',marginTop:'3px'}}>Boltzmann population by conformer</div>`:''}
+        ${detail.confs.length>1?html`<div className="conf-pick">
+          <div className="conf-head">
+            <b>${detail.confs.length} conformers</b>${' '}
+            <span className="mut">· click to view · ΔE relative to the lowest</span></div>
+          <div className="conf-list">
+            ${detail.confs.map((c,i)=>html`<button key=${i} type="button"
+                className=${'conf-item'+(i===confIx?' on':'')} onClick=${()=>setConfIx(i)}>
+              <span className="conf-n mono">${i+1}</span>
+              <span className="conf-e mono">${c.rel_energy_kcal!=null?(c.rel_energy_kcal.toFixed(2)+' kcal/mol'):'—'}</span>
+              ${c.boltzmann_weight!=null?html`<span className="conf-bar" aria-hidden="true">
+                  <i style=${{width:Math.max(2,(c.boltzmann_weight*100))+'%'}}></i></span>
+                <span className="conf-p mono">${(c.boltzmann_weight*100).toFixed(1)}%</span>`
+                :html`<span className="conf-p mut">—</span>`}</button>`)}
+          </div>
+          <div className="hint" style=${{marginTop:'8px'}}>The viewer shows the selected conformer.
+            Descriptors below are the calculation's conformer-aggregated values, so they do not
+            change with this selection.</div>
+        </div>`:''}
         ${detail.depiction&&detail.depiction.svg&&detail.desc.atomic.length?html`
           <div style=${{marginTop:'14px'}}><div className="mut" style=${{fontWeight:600,fontSize:'12.5px',marginBottom:'6px',textAlign:'center'}}>Atom map <span style=${{fontWeight:400}}>· click an atom ↔ its rows</span></div>
             <${AtomMap} depiction=${detail.depiction} focus=${focusAtom} onFocus=${setFocusAtom}/>
@@ -1516,8 +1548,13 @@ function App(){
         ${dsCore&&dsCore.note?html`<div className="hint">${dsCore.note}</div>`:''}
         ${dsCore&&dsCore.smarts?html`<div className="core-wrap">
           <div className="core-pic">
-            <img alt=${`Common core ${dsCore.smarts}`}
-              src=${`/substructure/svg?smarts=${encodeURIComponent(dsCore.smarts)}`}/>
+            ${coreDep
+              ? html`<${AtomMap} depiction=${coreDep} focus=${corePos} onFocus=${setCorePos}/>`
+              : html`<img alt=${`Common core ${dsCore.smarts}`}
+                  src=${`/substructure/svg?smarts=${encodeURIComponent(dsCore.smarts)}`}/>`}
+            ${coreDep?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'5px',textAlign:'center'}}>
+              ${corePos!=null?html`core${corePos} selected · <button className="linkbtn" onClick=${()=>setCorePos(null)}>clear</button>`
+                             :'click an atom to find its row'}</div>`:''}
             <div className="mono mut" style=${{fontSize:'11px',marginTop:'6px',overflowWrap:'anywhere'}}>${dsCore.smarts}</div>
             <div className="mut" style=${{fontSize:'12px',marginTop:'6px'}}>
               matched in <b>${dsCore.n_matched.toLocaleString()}</b> of ${dsCore.n_molecules.toLocaleString()}
@@ -1527,7 +1564,9 @@ function App(){
           </div>
           <div className="core-tbl">
             <table><thead><tr><th>core atom</th><th>element</th><th>descriptors (mean ± sd)</th></tr></thead>
-              <tbody>${dsCore.positions.map(p=>html`<tr key=${p.position}>
+              <tbody>${dsCore.positions.map(p=>html`<tr key=${p.position}
+                  className=${'clk-atom'+(corePos===p.position?' row-active':'')}
+                  onClick=${()=>setCorePos(corePos===p.position?null:p.position)}>
                 <td className="mono">core${p.position}</td>
                 <td className="mono">${p.element}</td>
                 <td>${Object.keys(p.features).length
@@ -1535,7 +1574,20 @@ function App(){
                       <span className="mono mut">${n}</span> <span className="mono energy">${v.mean}</span>
                       <span className="mut"> ± ${v.std}</span></span>`)
                   : html`<span className="mut">—</span>`}</td></tr>`)}</tbody></table>
-            <div className="hint">These fold into the export as <span className="mono">core&lt;n&gt;_&lt;element&gt;_&lt;descriptor&gt;</span>
+            ${(dsCore.geometry||[]).length?html`<div style=${{marginTop:'16px'}}>
+              <div className="mut" style=${{fontWeight:600,fontSize:'12.5px',marginBottom:'6px'}}>
+                Core geometry · ${dsCore.geometry.length} internal coordinates</div>
+              <table><thead><tr><th>coordinate</th><th>atoms</th><th>mean ± sd</th></tr></thead>
+                <tbody>${dsCore.geometry.map(g=>html`<tr key=${g.name}>
+                  <td className="mono">${g.kind}</td>
+                  <td className="mono mut">${g.name.replace(/^core/,'').replace('_'+g.kind,'').split('_').map(n=>'core'+n).join(' – ')}</td>
+                  <td><span className="mono energy">${g.mean}</span>
+                    <span className="mut"> ± ${g.std} ${g.units==='A'?'Å':g.units}</span></td></tr>`)}</tbody></table>
+              <div className="hint">Bond distances, angles and dihedrals of the shared core, measured on
+                each molecule's optimized geometry. Dihedrals use circular statistics, so values either
+                side of ±180° average correctly.</div>
+            </div>`:''}
+            <div className="hint">These fold into the export as <span className="mono">${'core<n>_<element>_<descriptor>'}</span>${' '}
               columns when “include common-core descriptors” is ticked below.</div>
           </div>
         </div>`:''}
@@ -1701,7 +1753,7 @@ function App(){
              analyze the descriptors for your own data-driven cheminformatics campaigns.</p>
           <div className="hero-cta">
             <button style=${{width:'auto'}} onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse the datasets'}</button>
-            <a className="link" href="/guide">Documentation &amp; getting started →</a>
+            <a className="link" href="/guide">Documentation ${'&'} getting started →</a>
           </div>
         </div>
       </div>
@@ -1979,7 +2031,7 @@ function App(){
       <div className="card-h"><h2>Projects / folders</h2>${projects.length?html`<span className="ct">${projects.length}</span>`:''}</div>
       ${user?html`<div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>New project</label><input value=${pname} placeholder="project name" onInput=${e=>setPname(e.target.value)}/></div>
-          <div style=${{flex:'0 0 auto'}}><label>&nbsp;</label><label style=${{display:'flex',gap:'7px',alignItems:'center',color:'var(--mut)',fontSize:'13px',cursor:'pointer',margin:0}}>
+          <div style=${{flex:'0 0 auto'}}><label>${'\u00a0'}</label><label style=${{display:'flex',gap:'7px',alignItems:'center',color:'var(--mut)',fontSize:'13px',cursor:'pointer',margin:0}}>
             <input type="checkbox" style=${{width:'auto'}} checked=${ppub} onChange=${e=>setPpub(e.target.checked)}/> public</label></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
         </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
@@ -2055,7 +2107,7 @@ function App(){
           <div style=${{display:'flex',gap:'34px',flexWrap:'wrap',marginTop:'10px'}}>
             <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Parity — predicted vs measured</div>
               <${Parity} test=${trained.parity.test} cv=${trained.parity.cv} target=${trained.target}/>
-              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}><span style=${{color:'#5983BC'}}>●</span> held-out test&nbsp;&nbsp;<span style=${{color:'#8C8DB7'}}>●</span> CV out-of-fold · hover a point for its structure</div></div>
+              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}><span style=${{color:'#5983BC'}}>●</span> held-out test${'\u00a0\u00a0'}<span style=${{color:'#8C8DB7'}}>●</span> CV out-of-fold · hover a point for its structure</div></div>
             <div style=${{flex:1,minWidth:'340px'}}><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Feature importance</div>
               <${Importance} items=${trained.importance}/></div>
           </div>
