@@ -239,6 +239,11 @@
     border-radius:6px;background:#fff;cursor:pointer;overflow:hidden}
   .pm-thumb img{width:100%;height:100%;object-fit:contain;display:block}
   .pm-thumb:hover{background:#fff;border-color:var(--acc)}
+  /* job-queue provenance column: which campaign or user submitted the job */
+  .src-col{max-width:190px}
+  .src-col .chip{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+  .chip.sm{font-size:10px;padding:1px 6px}
+  .src-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px;align-items:center}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* admin-only per-row delete in the job queue */
@@ -359,9 +364,12 @@
   .tp-field.open,.tp-field:hover{border-color:var(--acc)}
   .tp-field .tp-ph{color:var(--mut)} .tp-caret{color:var(--mut);font-size:11px}
   .tp-menu{position:absolute;z-index:40;top:calc(100% + 5px);left:0;right:0;background:var(--surface);border:1px solid var(--line);
-    border-radius:var(--rs);box-shadow:var(--shadow);padding:8px;max-height:340px;display:flex;flex-direction:column}
+    border-radius:var(--rs);box-shadow:var(--shadow);padding:8px;
+    max-height:min(60vh,520px);display:flex;flex-direction:column}
   .tp-search{width:100%;padding:9px 11px;margin:0 0 6px;font-size:13px}
-  .tp-list{overflow:auto}
+  .tp-list{overflow:auto;flex:1;min-height:0}
+  .tp-count{flex:0 0 auto;border-top:1px solid var(--line-s);margin-top:6px;padding-top:6px;
+    color:var(--mut);font-size:11px;font-family:var(--mono)}
   .tp-opt{padding:8px 11px;border-radius:8px;font-size:13.5px;cursor:pointer}
   .tp-opt:hover,.tp-opt.active{background:var(--surface2)}   /* .active = arrow-key cursor */
   .tp-opt.on{background:var(--acc-soft);color:var(--acc-l);font-weight:600}
@@ -893,7 +901,10 @@ function TagPicker({value,onChange,tags,placeholder,allowAll}){
   const ql=q.trim().toLowerCase();
   const all=(tags||[]);
   const matches=(ql?all.filter(t=>t.toLowerCase().includes(ql)):all);
-  const shown=matches.slice(0,50);
+  // Show every match. This used to cap at 50 with "refine your search", which
+  // made the picker unusable for the ordinary question "what tags are there?".
+  // The list scrolls; the cap only guards a pathological corpus.
+  const shown=matches.slice(0,2000);
   const opts=(allowAll&&!ql?[''] :[]).concat(shown);      // '' = the "all molecules" row
   const pick=t=>{onChange(t);setQ('');setOpen(false);setActive(0);};
   useEffect(()=>{setActive(0);},[q,open]);
@@ -925,7 +936,9 @@ function TagPicker({value,onChange,tags,placeholder,allowAll}){
             onMouseEnter=${()=>setActive(i)} onMouseDown=${()=>pick(t)}>${t===''?'all molecules':t}</div>`)
           :html`<div className="tp-empty">no tags match “${q}”</div>`}
         ${matches.length>shown.length?html`<div className="tp-more">…${(matches.length-shown.length).toLocaleString()} more · refine your search</div>`:''}
-      </div></div>`:''}
+      </div>
+      <div className="tp-count">${matches.length.toLocaleString()} tag${matches.length===1?'':'s'}${ql?` matching “${q}”`:''}</div>
+    </div>`:''}
   </div>`;
 }
 
@@ -1027,6 +1040,11 @@ const VIEWS=['dashboard','projects','calculate','dataset','molecule','analysis',
              'compute','moderation'];
 const TAG_VIEWS={dataset:1,analysis:1,predict:1};   // views whose selected tag belongs in the URL
 
+// Default DFT functional per engine, each in that program's OWN keyword spelling:
+// Gaussian takes "wB97XD", ORCA takes "wB97M-V". Switching engine re-seeds the
+// field, so a Gaussian keyword never reaches ORCA (or vice versa) by accident.
+const DEFAULT_FUNCTIONAL={gaussian:'wB97XD',orca:'wB97M-V'};
+
 function hashFor(view,{id,tag}={}){
   let h='#/'+view+(id?'/'+encodeURIComponent(id):'');
   if(tag)h+='?tag='+encodeURIComponent(tag);
@@ -1060,7 +1078,8 @@ function App(){
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [previewSmiles,setPreviewSmiles]=useState('CCO');   // debounced -> live 2D structure preview
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
-  const [confSource,setConfSource]=useState('rdkit'); const [nConf,setNConf]=useState(5); const [functional,setFunctional]=useState('B3LYP');
+  const [confSource,setConfSource]=useState('rdkit'); const [nConf,setNConf]=useState(5);
+  const [functional,setFunctional]=useState(DEFAULT_FUNCTIONAL.orca);
   const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
   const [mlipModel,setMlipModel]=useState('uma-s');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
@@ -1110,7 +1129,11 @@ function App(){
       e.preventDefault(); const el=document.querySelector('.search input'); if(el){el.focus();el.select();} } };
     window.addEventListener('keydown',h); return()=>window.removeEventListener('keydown',h); },[]);
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
-  useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);setEngine(h.engines[0]||'');setClusterName(h.executor||null);
+  useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);
+      // ORCA is the default engine when the deployment offers it
+      const e0=(h.engines||[]).includes('orca')?'orca':((h.engines||[])[0]||'');
+      setEngine(e0); if(DEFAULT_FUNCTIONAL[e0])setFunctional(DEFAULT_FUNCTIONAL[e0]);
+      setClusterName(h.executor||null);
       setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);}).catch(()=>setFeatures([]));
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
@@ -1471,25 +1494,32 @@ function App(){
           <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
             <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
       </div>
-      <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th>${isAdmin?html`<th><span className="sr-only">Delete</span></th>`:''}</tr></thead>
+      <div className="calc-scroll"><table><thead><tr><th>Status</th><th>Progress</th><th>Job</th><th>Source</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Result</th><th>Node</th>${isAdmin?html`<th><span className="sr-only">Delete</span></th>`:''}</tr></thead>
         <tbody>${fcalcs.length?fcalcs.map(c=>{
           const term=c.status==='done'||c.status==='uploaded'||c.status==='failed';
           const pr=c.progress;   // real {stage,pct,label} while running, else null
           const prog=term?100:(pr&&pr.pct!=null)?Math.round(pr.pct*100):c.status==='running'?65:c.status==='submitted'?30:8;
           const pcls=(c.status==='done'||c.status==='uploaded')?' done':c.status==='failed'?' failed':'';
           const conf=c.conformer_source==='crest'?'CREST':c.conformer_source==='rdkit'?'RDKit ETKDG':c.conformer_source==='openbabel'?'OpenBabel':'—';
+          // provenance: which batch campaign, or which user, put this job here
+          const src={campaign:c.campaign||null,who:c.submitted_by||null,tags:c.tags||[]};
           const lot=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':'—');
           return html`<tr key=${c.id} className="clk" tabIndex="0" role="button"
             aria-label=${`Open calculation ${c.id}`} onClick=${()=>openDetail(c.id)}
             onKeyDown=${e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(c.id);}}}>
+            <td><span className=${'jst '+c.status}>${c.status}</span></td>
+            <td><span className=${'jprog'+pcls}><span style=${{width:prog+'%'}}></span></span>
+              ${!term&&pr&&pr.label?html`<div className="jstage mono" title=${pr.label}>${pr.label} · ${prog}%</div>`:''}</td>
             <td className="mono">${c.id}</td>
+            <td className="src-col">${src.campaign
+              ?html`<span className="chip" title=${'Batch campaign: '+src.campaign}>▤ ${src.campaign}</span>`
+              :src.who?html`<span className="mut" title=${'Submitted by '+src.who}>${src.who}</span>`
+              :html`<span className="mut">—</span>`}
+              ${src.tags.length?html`<div className="src-tags">${src.tags.slice(0,2).map(t=>html`<span key=${t} className="chip sm" title=${'Dataset tag: '+t}>${t}</span>`)}${src.tags.length>2?html`<span className="mut" style=${{fontSize:'10.5px'}}>+${src.tags.length-2}</span>`:''}</div>`:''}</td>
             <td className="mono mut">${c.inchikey?c.inchikey.slice(0,14):'—'}</td>
             <td><span className="eng">${c.engine}</span></td>
             <td className="mono mut">${conf}</td>
             <td className="lot-col" title=${lot}>${lot}</td>
-            <td><span className=${'jst '+c.status}>${c.status}</span></td>
-            <td><span className=${'jprog'+pcls}><span style=${{width:prog+'%'}}></span></span>
-              ${!term&&pr&&pr.label?html`<div className="jstage mono" title=${pr.label}>${pr.label} · ${prog}%</div>`:''}</td>
             <td className="mono">${c.status==='done'&&c.energy_h!=null?html`<span className="energy">${c.energy_h.toFixed(4)}</span>`
               :c.status==='failed'?(()=>{const g=failGloss[c.failure_kind]||{};const tip=[g.cause,g.action].filter(Boolean).join(' — ');
                 return html`<span style=${{display:'inline-flex',alignItems:'center',gap:'8px',flexWrap:'wrap'}}>
@@ -1499,7 +1529,7 @@ function App(){
             <td className="mono mut">${c.remote_job_id||'—'}</td>
             ${isAdmin?html`<td><button className="del-calc" title=${'Admin: delete '+c.id}
               aria-label=${'Delete calculation '+c.id} onClick=${e=>delCalc(c.id,e)}>✕</button></td>`:''}</tr>`;})
-          :html`<tr><td colSpan=${isAdmin?"10":"9"} className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
+          :html`<tr><td colSpan=${isAdmin?"11":"10"} className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
       <div className="hint">${fcalcs.length} of ${calcs.length} shown${calcSummary.total>calcs.length?html` · most recent ${calcs.length} of ${calcSummary.total.toLocaleString()} total runs`:''} · click a row for its 3D structure + descriptors.</div>`
       :html`<div className="empty">No jobs yet — submit a molecule or a batch to fill the queue.</div>`}
   </section>`;
@@ -1892,7 +1922,8 @@ function App(){
                 :isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}
               >🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`;})()}
           <div className="row" style=${{marginTop:'6px'}}>
-            <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
+            <div><label>Engine</label><select value=${engine} onChange=${e=>{const v=e.target.value;setEngine(v);
+              if(DEFAULT_FUNCTIONAL[v])setFunctional(DEFAULT_FUNCTIONAL[v]);}}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
             <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
               <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
             <div style=${{flex:'0 0 118px'}}><label>Max. # confs</label><input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>

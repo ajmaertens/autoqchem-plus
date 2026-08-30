@@ -148,7 +148,7 @@ class ORCAEngine(Engine):
     kind = "dft"
     descriptor_log = "engine_stdout.txt"    # ORCA prints to stdout; the executor captures it here
 
-    def __init__(self, binary: str = "orca", method: str = "wB97X-D3",
+    def __init__(self, binary: str = "orca", method: str = "wB97M-V",
                  opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVPP",
                  solvent: Optional[str] = "CH2Cl2", solvation: Optional[str] = "SMD",
                  nprocs: int = 4, tddft: bool = True, linked: bool = False,

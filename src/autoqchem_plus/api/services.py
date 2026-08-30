@@ -94,6 +94,12 @@ def _features_from_env() -> "FrozenSet[str]":
     return frozenset(f.strip().lower() for f in raw.split(",") if f.strip())
 
 
+#: Default DFT functional per engine, in each program's OWN keyword spelling.
+#: Gaussian writes "wB97XD"; ORCA writes "wB97M-V" (hyphenated). Mixing the two
+#: spellings is what made an earlier batch die with a route-line syntax error.
+DEFAULT_FUNCTIONAL = {"gaussian": "wB97XD", "orca": "wB97M-V"}
+
+
 @dataclass
 class Services:
     api_key: Optional[str] = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
@@ -677,8 +683,12 @@ class Services:
         self._persist_projects()
 
     # --- dataset browsing / query (Phase C) ---
-    def list_tags(self) -> List[str]:
-        return sorted({t for m in self._molecules.values() for t in (m.get("tags") or [])})
+    def list_tags(self, viewer: Optional[str] = None) -> List[str]:
+        """Tags the VIEWER can actually browse. Without the visibility filter the
+        picker offered tags carried only by staged (private) molecules, so choosing
+        one returned an empty dataset -- the tag existed, the molecules were hidden."""
+        return sorted({t for m in self._molecules.values() if self._visible(m, viewer)
+                       for t in (m.get("tags") or [])})
 
     @staticmethod
     def _visible(m: dict, viewer: Optional[str]) -> bool:
@@ -1070,7 +1080,8 @@ class Services:
         calc_id = f"calc-{self._counter}"
         spec = JobSpec(name=calc_id, command=[engine],  # placeholder; real cmd built by the engine
                        metadata={"inchikey": inchikey, "engine": engine, "workflow": workflow,
-                                 "conformer_source": conformer_source, "options": dict(options or {})})
+                                 "conformer_source": conformer_source, "options": dict(options or {}),
+                                 "submitted_by": user})
         record = JobRecord(spec=spec, status=JobStatus.CREATED,
                            executor=(ex.name if ex else "local"), n_submissions=1)
         self._register_job(calc_id, record)
@@ -1096,7 +1107,8 @@ class Services:
     def _lot_preview(engine: str, opts: dict) -> str:
         """The level-of-theory string a batch *would* run at (for preflight)."""
         if engine in ("gaussian", "orca"):
-            s = f"{opts.get('functional') or 'B3LYP'}/{opts.get('basis') or 'def2-SVP'}"
+            s = (f"{opts.get('functional') or DEFAULT_FUNCTIONAL[engine]}"
+                 f"/{opts.get('basis') or 'def2-SVP'}")
             solv, model = opts.get("solvent"), opts.get("solvation_model")
             if solv and model and model != "none":
                 s += f"/{model.upper()}({solv})"
@@ -1874,6 +1886,11 @@ class Services:
             "conformer_source": m.get("conformer_source"),
             "mlip_model": m.get("mlip_model") or (m.get("options") or {}).get("mlip_model"),
             "progress": m.get("progress"),        # live {stage,pct,label} while running; None otherwise
+            # provenance -- "where did this job come from?" (job queue Source column)
+            "submitted_by": m.get("submitted_by"),
+            "campaign_id": m.get("campaign_id"),
+            "campaign": (self._campaigns.get(m.get("campaign_id"), {}) or {}).get("name"),
+            "tags": list((self._molecules.get(m.get("inchikey"), {}) or {}).get("tags") or []),
         }
 
     def list_calculations(self, limit: Optional[int] = None,

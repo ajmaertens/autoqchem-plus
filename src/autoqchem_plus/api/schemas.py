@@ -71,6 +71,11 @@ class CalculationOut(BaseModel):
     conformer_source: Optional[str] = None  # how conformers were generated: rdkit | crest
     mlip_model: Optional[str] = None         # which MLIP potential, e.g. esen-sm | uma-s
     progress: Optional[dict] = None          # live {stage, pct, label} while running; None otherwise
+    # provenance for the job queue's Source column
+    submitted_by: Optional[str] = None       # user who submitted a single-molecule run
+    campaign_id: Optional[str] = None        # set when the job came from a batch campaign
+    campaign: Optional[str] = None           # that campaign's name
+    tags: List[str] = []                     # the molecule's dataset tags
 
 
 class Credentials(BaseModel):
