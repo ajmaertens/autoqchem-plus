@@ -578,8 +578,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     # --- dataset browsing / query / export (Phase C) ---
     @app.get("/tags", response_model=List[str])
-    def list_tags():
-        return services.list_tags()
+    def list_tags(user: Optional[str] = Depends(current_user)):
+        # scoped to what this viewer can browse, so the picker never offers a tag
+        # whose molecules are all staged out of sight
+        return services.list_tags(viewer=user)
 
     @app.get("/dataset/molecules")
     def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,

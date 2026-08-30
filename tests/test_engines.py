@@ -186,15 +186,25 @@ def test_level_of_theory_notation():
 
 
 def test_dft_engine_defaults_are_the_house_level():
+    """Each engine's default functional, written in ITS OWN keyword spelling.
+
+    NOTE these are no longer the same functional: Gaussian defaults to wB97XD
+    (omega-B97X-D) and ORCA to wB97M-V (omega-B97M-V, a range-separated meta-GGA
+    with VV10 non-local correlation). Descriptors from the two engines are
+    therefore NOT directly comparable at their respective defaults -- pin the
+    functional explicitly when a study mixes engines.
+    """
     from autoqchem_plus.engines import GaussianEngine, ORCAEngine, level_of_theory
     g = GaussianEngine(properties=True)
+    assert g.method == "wB97XD"
     assert level_of_theory(g.method, g.basis, sp_basis=g.sp_basis, solvent=g.solvent,
                            solvation=g.solvation, linked=True) \
         == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
     o = ORCAEngine(properties=True)
+    assert o.method == "wB97M-V"                    # ORCA's own spelling, hyphenated
     assert level_of_theory(o.method, o.opt_basis, sp_basis=o.sp_basis, solvent=o.solvent,
                            solvation=o.solvation, linked=True) \
-        == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
+        == "wB97M-V/def2-TZVPP/SMD(DCM)//wB97M-V/def2-SVP"
 
 
 def test_gaussian_single_step_properties_jobspec(tmp_path):
@@ -259,14 +269,14 @@ def test_orca_properties_engine_splits_nmr(tmp_path):
     from autoqchem_plus.engines import ORCAEngine
     xyz = tmp_path / "m.xyz"
     xyz.write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
-    eng = ORCAEngine(properties=True)          # default level wB97X-D3 (range-separated)
+    eng = ORCAEngine(properties=True)          # default level wB97M-V (range-separated meta-GGA)
     assert eng.linked
     spec = eng.build_jobspec(str(xyz), str(tmp_path))
     assert spec.name == "orca_linked" and spec.command == ["bash", "orca_run.sh"]
-    # property job = opt/sp/tddft at wB97X-D3, no NMR; NMR is its own PBE0 job.
+    # property job = opt/sp/tddft at wB97M-V, no NMR; NMR is its own PBE0 job.
     # named job.inp so ORCA writes job.xyz for the later steps to read back.
     main = (tmp_path / "job.inp").read_text()
-    assert "wB97X-D3" in main and "NMR" not in main
+    assert "wB97M-V" in main and "NMR" not in main
     assert "xyzfile 0 1 job.xyz" in main            # SP/TD-DFT read the optimized geom
     assert (tmp_path / "nmr.inp").read_text().startswith("! PBE0")
     assert "job.inp" in (tmp_path / "orca_run.sh").read_text()

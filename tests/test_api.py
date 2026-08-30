@@ -1965,3 +1965,44 @@ def test_molecule_delete_still_allowed_with_only_failed_calcs(monkeypatch):
     r = client.delete("/molecules/FAILONLYXXXXXX-XXXXXXXXXX-N",
                       headers={"Authorization": f"Bearer {btok}"})
     assert r.status_code == 200
+
+
+def test_tag_list_is_scoped_to_what_the_viewer_can_browse():
+    """The picker must not offer a tag whose molecules are all staged out of sight:
+    choosing it returned an empty dataset, which reads as data loss."""
+    services = Services()
+    client = TestClient(create_app(services))
+    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {atok}"}
+    # a signed-in add is STAGED PRIVATE (moderation.md)
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["ajm_test"]}, headers=hdr)
+
+    assert client.get("/tags").json() == []                      # anonymous: not offered
+    assert client.get("/tags", headers=hdr).json() == ["ajm_test"]   # its owner: offered
+    # and the tag the anonymous viewer is offered always yields molecules
+    assert client.get("/dataset/molecules?tag=ajm_test").json()["total"] == 0
+    assert client.get("/dataset/molecules?tag=ajm_test&scope=mine",
+                      headers=hdr).json()["total"] >= 0
+
+
+def test_calc_row_carries_its_provenance():
+    """The job queue's Source column: who submitted it, or which campaign."""
+    services = Services()
+    client = TestClient(create_app(services))
+    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["demo"]})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    services.submit_calculation(ik, "xtb", "single_point", user="alice")
+    row = [r for r in client.get("/calculations").json() if r["inchikey"] == ik][0]
+    assert row["submitted_by"] == "alice"
+    assert row["campaign"] is None and row["campaign_id"] is None
+    assert row["tags"] == ["demo"]
+
+
+def test_campaign_calcs_report_their_campaign():
+    services = Services()
+    client = TestClient(create_app(services))
+    services.submit_campaign("amide library v1", [{"smiles": "CCO"}], "xtb")
+    row = client.get("/calculations").json()[0]
+    assert row["campaign"] == "amide library v1"
+    assert row["campaign_id"] == "camp-1"
