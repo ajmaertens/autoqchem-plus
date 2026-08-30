@@ -233,6 +233,12 @@
     border:1px solid var(--line);border-radius:20px;background:var(--surface2);color:var(--acc-l);cursor:pointer}
   .retry-btn:hover:not(:disabled){border-color:var(--acc);color:var(--acc)}
   .retry-btn:disabled{opacity:.5;cursor:default}
+  /* project-card molecule thumbnails: a button, so it must restate its own hover
+     background or the global `button:hover` paints it dark blue */
+  .pm-thumb{width:44px;height:34px;padding:2px;margin:0;border:1px solid var(--line-s);
+    border-radius:6px;background:#fff;cursor:pointer;overflow:hidden}
+  .pm-thumb img{width:100%;height:100%;object-fit:contain;display:block}
+  .pm-thumb:hover{background:#fff;border-color:var(--acc)}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* admin-only per-row delete in the job queue */
@@ -1354,6 +1360,22 @@ function App(){
   const addToProject=async(pid)=>{if(!mol)return toast('Add/select a molecule first','warn');
     try{await api(`/projects/${pid}/molecules`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey})});loadProjects();}catch(e){toast('Add failed: '+e.message);}};
+  // Deletes the FOLDER only -- the molecules it collected stay in the corpus, so
+  // the confirm says so: "remove project" reads like "remove these molecules".
+  const delProject=async(p)=>{
+    if(!confirm(`Delete the project “${p.name}”?\n\nIts ${p.n_molecules} molecule${p.n_molecules===1?'':'s'} stay in the dataset — only the folder is removed. This can't be undone.`))return;
+    try{await api('/projects/'+p.id,{method:'DELETE'});loadProjects();toast(`Project “${p.name}” deleted.`,'ok');}
+    catch(e){toast(/owner|admin/i.test(e.message)?'Only the owner (or an admin) can delete this project.':'Delete failed: '+e.message);}};
+  // /projects returns each project's inchikeys but not the molecule rows, so fetch
+  // the one being opened rather than shipping details for every project up front.
+  const openProjectMol=async(ik)=>{
+    try{
+      const m=await api('/molecules/'+encodeURIComponent(ik));drawMol(m);
+      // the Molecule view renders off a CALCULATION detail, so open one (as the
+      // dataset card does); /molecules/{ik} carries no calc_id, hence the lookup
+      const cs=await api('/calculations?limit=1&inchikey='+encodeURIComponent(ik)).catch(()=>[]);
+      if(cs&&cs.length)openDetail(cs[0].id); else go('molecule');
+    }catch(e){toast('Could not open that molecule: '+e.message);}};
   const shareProject=async(pid)=>{const u=prompt('Share with username:');if(!u)return;
     try{await api(`/projects/${pid}/share`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){toast('Share failed: '+e.message);}};
@@ -2097,11 +2119,18 @@ function App(){
           <div style=${{marginTop:'8px',display:'flex',flexWrap:'wrap',gap:'5px'}}>
             <span className="chip" style=${p.is_public?{background:'var(--acc-soft)',color:'var(--acc-l)'}:{}}>${p.is_public?'public':'private'}</span>
             ${(p.shared_with||[]).length?html`<span className="chip">shared ×${p.shared_with.length}</span>`:''}</div>
-          ${user&&html`<div style=${{marginTop:'10px',display:'flex',gap:'7px'}}>
+          ${(p.molecules||[]).length?html`<div style=${{marginTop:'9px',display:'flex',flexWrap:'wrap',gap:'4px'}}>
+            ${(p.molecules||[]).slice(0,8).map(ik=>html`<button key=${ik} type="button" className="pm-thumb"
+              title=${'Open '+ik} aria-label=${'Open molecule '+ik} onClick=${()=>openProjectMol(ik)}>
+              <img loading="lazy" alt="" src=${`/molecules/${ik}/svg`}/></button>`)}
+            ${p.molecules.length>8?html`<span className="mut" style=${{fontSize:'11.5px',alignSelf:'center'}}>+${p.molecules.length-8}</span>`:''}
+          </div>`:html`<div className="mut" style=${{marginTop:'9px',fontSize:'11.5px'}}>Empty — open a molecule in the Dataset, then add it here.</div>`}
+          ${user&&html`<div style=${{marginTop:'10px',display:'flex',gap:'7px',flexWrap:'wrap'}}>
             <button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}}
               disabled=${!mol} title=${mol?`Add ${mol.canonical_smiles||mol.inchikey} — the molecule currently open`:'Open a molecule from the Dataset first'}
               onClick=${()=>addToProject(p.id)}>${mol?html`+ add ${mol.formula||'molecule'}`:'+ molecule'}</button>
             ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
+            ${(p.owner===user||isAdmin)&&html`<button className="del-mol" style=${{margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>delProject(p)}>delete</button>`}
           </div>`}
         </div>`):html`<div className="empty">No projects yet.</div>`}</div>
     </section>`,

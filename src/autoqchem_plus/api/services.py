@@ -2587,6 +2587,22 @@ class Services:
                                     if ik in self._molecules]
         return view
 
+    def can_delete_project(self, pid: str, user: Optional[str]) -> bool:
+        """Your own folder is yours to discard; an admin can clear any. Being
+        shared with a project (or it being public) does not confer deletion."""
+        proj = self._projects.get(pid)
+        if proj is None:
+            return False
+        return self.is_admin(user) or proj["owner"] == user
+
+    def delete_project(self, pid: str) -> None:
+        """Drop a project. This removes the FOLDER only -- the molecules it
+        collected stay in the corpus, along with their calculations."""
+        if pid not in self._projects:
+            raise ProjectNotFound(pid)
+        self._projects.pop(pid, None)
+        self._persist_projects()
+
     def share_project(self, pid: str, user: str, target_username: str) -> dict:
         proj = self._projects.get(pid)
         if proj is None or not self._can_access(proj, user):
