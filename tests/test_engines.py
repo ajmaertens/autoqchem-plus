@@ -331,3 +331,38 @@ def test_orca_extra_keyword_injection(tmp_path):
     (p2 / "m.xyz").write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
     ORCAEngine(sp_properties=True).build_jobspec(str(p2 / "m.xyz"), str(p2), extra="SlowConv")
     assert "SlowConv" in (p2 / "job.inp").read_text().splitlines()[0]
+
+
+def test_no_gaussian_route_line_uses_a_hyphenated_def2_basis(tmp_path):
+    """A real Hoffman2 job died with "A syntax error was detected in the input line"
+    on `#p B3LYP/def2-SVP ...`: Gaussian's keyword has no hyphen. The first fix
+    normalised only build_route, but production uses the CHAINED writer, which
+    composes its own route lines -- so the job failed again, identically.
+
+    Covers every writer, so a new route site cannot reintroduce it.
+    """
+    from autoqchem_plus.engines.gaussian import (build_route, write_gaussian_input,
+                                                 write_linked_gaussian_input)
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)]
+
+    single = tmp_path / "single.gjf"
+    write_gaussian_input(str(single), atoms, "B3LYP", "def2-SVP",
+                         opt=True, freq=True, solvent="dichloromethane", solvation="SMD")
+    linked = tmp_path / "linked.gjf"
+    write_linked_gaussian_input(str(linked), atoms, method="B3LYP", opt_basis="def2-SVP",
+                                sp_basis="def2-TZVPP", nmr=True, tddft=True,
+                                solvent="dichloromethane", solvation="SMD")
+
+    routes = [l.strip() for p in (single, linked)
+              for l in p.read_text().splitlines() if l.startswith("#p")]
+    assert routes, "no route lines produced"
+    for r in routes:
+        assert "def2-" not in r, f"hyphenated basis reached Gaussian: {r}"
+    assert any("def2SVP" in r for r in routes) and any("def2TZVPP" in r for r in routes)
+    # the chained job is what production submits: all four steps must be clean
+    linked_routes = [l for l in linked.read_text().splitlines() if l.startswith("#p")]
+    assert len(linked_routes) == 4, linked_routes
+
+    # ORCA keeps the hyphenated spelling -- that IS its keyword
+    assert build_route("B3LYP", "6-31G*").startswith("#p B3LYP/6-31G*")
