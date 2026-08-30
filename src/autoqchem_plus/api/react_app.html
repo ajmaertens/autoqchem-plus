@@ -1254,7 +1254,10 @@ function App(){
   const delMol=async()=>{if(!mol)return;
     if(!confirm(`Remove ${mol.canonical_smiles} from the dataset? This can't be undone.`))return;
     try{await api('/molecules/'+encodeURIComponent(mol.inchikey),{method:'DELETE'});
-      setMol(null);setDetail(null);loadTags();browse();loadMolTotal();}
+      // deleting a molecule deletes ITS calculations too, so the job queue and the
+      // status tiles (incl. "Failed") are now stale -- refresh them, not just the
+      // molecule-side views, or a deleted failure keeps being counted until reload.
+      setMol(null);setDetail(null);loadTags();browse();loadMolTotal();pollCalcs();}
     catch(e){toast(/admin/i.test(e.message)
       ?'This molecule has calculation data — only an admin can delete it.'
       :'Delete failed: '+e.message);}};
