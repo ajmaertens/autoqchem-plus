@@ -1768,3 +1768,23 @@ def test_core_geometry_reaches_the_export():
     cols = head.split(",")
     assert [c for c in cols if c.endswith("_distance")], "no core bond distances exported"
     assert [c for c in cols if c.endswith("_angle")], "no core angles exported"
+
+
+def test_signed_in_user_can_write_when_an_api_key_is_configured():
+    """Gating writes on the API key alone locked every signed-in user out of their
+    own calculations -- the web app cannot know a server-side secret."""
+    services = Services(api_key="secret")
+    client = TestClient(create_app(services))
+
+    # anonymous is still refused
+    assert client.post("/molecules", json=MOL).status_code == 401
+    # the machine path still works
+    assert client.post("/molecules", json=MOL, headers={"X-API-Key": "secret"}).status_code == 201
+    # and so does a signed-in user, with no key
+    token = client.post("/auth/register", json={"username": "ada", "password": "pw"}).json()["token"]
+    r = client.post("/molecules", json={"canonical_smiles": "CCC"},
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 201, r.text
+    # a bogus token is not a session
+    assert client.post("/molecules", json={"canonical_smiles": "CCCC"},
+                       headers={"Authorization": "Bearer nope"}).status_code == 401

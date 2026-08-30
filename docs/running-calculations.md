@@ -60,3 +60,9 @@ wrong and whether it is retryable, with a **Retry** button where it is.
 
 Availability depends on what is installed on *your* cluster; the app shows what the
 deployment knows about.
+
+**A note on paths.** ORCA and Gaussian are invoked by the deployment's configured
+location or environment module, which is shared by everyone using that deployment — so on
+a cluster like Hoffman2, every user gets the same system installation. CREST resolves
+through your cluster's own `PATH`/modules by default; if you use a private build, the
+deployment can point at it with `AQP_CREST_BIN`.

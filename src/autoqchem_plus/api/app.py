@@ -60,11 +60,26 @@ MAX_EXPORT_MOLECULES = int(os.environ.get("AQP_MAX_EXPORT_MOLECULES", "5000"))
 
 
 def _require_api_key_factory(services: Services):
-    def require_api_key(x_api_key: Optional[str] = Header(default=None)):
-        # If no key is configured, writes are open (dev mode). Configure
-        # AUTOQCHEM_API_KEY in any public deployment.
-        if services.api_key and x_api_key != services.api_key:
-            raise HTTPException(status_code=401, detail="invalid or missing API key")
+    def require_api_key(x_api_key: Optional[str] = Header(default=None),
+                        authorization: Optional[str] = Header(default=None)):
+        """Writes need EITHER the deployment API key or a signed-in account.
+
+        The key exists so scripts and pipelines can write. The web app cannot use
+        it -- it is a server-side secret -- so gating on the key alone locked every
+        signed-in user out of their own calculations: submitting returned
+        "invalid or missing API key" on any deployment with AUTOQCHEM_API_KEY set.
+        A session is a first-class writer; anonymous callers are still refused.
+        """
+        if not services.api_key:
+            return                                     # dev: writes open
+        if x_api_key == services.api_key:
+            return                                     # machine client
+        token = (authorization.split(" ", 1)[1]
+                 if authorization and authorization.lower().startswith("bearer ") else None)
+        if services.user_for_token(token):
+            return                                     # signed-in user
+        raise HTTPException(status_code=401,
+                            detail="sign in, or supply the deployment API key, to write")
     return require_api_key
 
 

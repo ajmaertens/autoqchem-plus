@@ -30,7 +30,11 @@ from .services import Services
 def _cluster_engines() -> dict:
     """The QM engine set + Hoffman2 invocation details (ORCA full path, g16 module)."""
     orca_bin = os.environ.get("AQP_ORCA_BIN", "/u/local/apps/orca/6.0.0/openmpi-4.1.6/orca")
-    crest_bin = os.environ.get("AQP_CREST_BIN", "/u/home/m/maertens/bin/crest/crest")
+    # NOT a personal path by default: the previous default pointed into one user's
+    # Hoffman2 home directory, so CREST conformer generation could only work for
+    # that account. A bare command resolves through the cluster's own modules/PATH;
+    # set AQP_CREST_BIN to a full path for a private build.
+    crest_bin = os.environ.get("AQP_CREST_BIN", "crest")
     return {
         "xtb": XTBEngine(),
         # descriptor-rich DFT chains: opt -> freq -> SP -> TD-DFT -> NMR
