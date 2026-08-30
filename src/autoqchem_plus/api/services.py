@@ -2672,6 +2672,45 @@ class Services:
                 rows.append({"smiles": m["canonical_smiles"], "tags": []})
         return rows
 
+    def delete_tag(self, tag: str) -> int:
+        """Strip a dataset tag from every molecule. The MOLECULES and their
+        calculations are untouched -- this retires a label, it does not delete
+        data. Returns how many molecules were touched."""
+        n = 0
+        for m in self._molecules.values():
+            tags = m.get("tags") or []
+            if tag in tags:
+                m["tags"] = [t for t in tags if t != tag]
+                n += 1
+        if n:
+            self._corpus_version += 1              # invalidates _smarts_cache
+        if self.store is not None:
+            try:
+                # upsert_molecule MERGES tags, so it can never remove one -- the
+                # store needs its own detach or the tag returns on the next restart
+                self.store.remove_tag(tag)
+            except Exception:
+                pass                               # store best-effort; memory is authoritative
+        return n
+
+    def delete_campaign(self, camp_id: str) -> dict:
+        """Remove a campaign AND the calculations it submitted. The molecules stay
+        in the corpus -- they may belong to other campaigns and datasets too.
+        Raises KeyError if there is no such campaign."""
+        camp = self._campaigns.get(camp_id)
+        if camp is None:
+            raise KeyError(camp_id)
+        removed = []
+        for cid in list(camp.get("calc_ids") or []):
+            try:
+                self.delete_calculation(cid)
+                removed.append(cid)
+            except KeyError:
+                pass                               # already gone
+        self._campaigns.pop(camp_id, None)
+        self._persist_campaigns()
+        return {"deleted": camp_id, "name": camp.get("name"), "calculations": removed}
+
     def can_delete_project(self, pid: str, user: Optional[str]) -> bool:
         """Your own folder is yours to discard; an admin can clear any. Being
         shared with a project (or it being public) does not confer deletion."""

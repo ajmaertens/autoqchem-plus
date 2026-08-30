@@ -2006,3 +2006,44 @@ def test_campaign_calcs_report_their_campaign():
     row = client.get("/calculations").json()[0]
     assert row["campaign"] == "amide library v1"
     assert row["campaign_id"] == "camp-1"
+
+
+def test_delete_tag_retires_the_label_not_the_data(monkeypatch):
+    """Retiring a dataset tag must not touch molecules or their calculations --
+    it removes a label, and only an admin can do it (a tag spans the corpus)."""
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    client = TestClient(create_app(services))
+    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    services.add_molecule({"inchikey": "TAGGEDXXXXXXXX-XXXXXXXXXX-N",
+                           "canonical_smiles": "CCO", "tags": ["keep_me", "retire_me"]})
+    ik = "TAGGEDXXXXXXXX-XXXXXXXXXX-N"
+
+    assert client.delete("/tags/retire_me",
+                         headers={"Authorization": f"Bearer {atok}"}).status_code == 403
+    r = client.delete("/tags/retire_me", headers={"Authorization": f"Bearer {btok}"})
+    assert r.status_code == 200 and r.json()["molecules_untagged"] == 1
+    assert client.get(f"/molecules/{ik}").status_code == 200          # molecule survives
+    assert client.get(f"/molecules/{ik}").json()["tags"] == ["keep_me"]
+    assert "retire_me" not in client.get("/tags").json()
+    assert client.delete("/tags/retire_me",
+                         headers={"Authorization": f"Bearer {btok}"}).status_code == 404
+
+
+def test_delete_campaign_removes_its_jobs_but_keeps_the_molecules(monkeypatch):
+    monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
+    services = Services()
+    client = TestClient(create_app(services))
+    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    services.submit_campaign("old_batch", [{"smiles": "CCO"}, {"smiles": "CCCO"}], "xtb")
+    before = {m["inchikey"] for m in client.get("/molecules").json()}
+    assert len(client.get("/calculations").json()) == 2
+
+    r = client.delete("/campaigns/camp-1", headers={"Authorization": f"Bearer {btok}"})
+    assert r.status_code == 200 and len(r.json()["calculations"]) == 2
+    assert client.get("/calculations").json() == []                  # jobs gone
+    assert {m["inchikey"] for m in client.get("/molecules").json()} == before   # molecules stay
+    assert client.get("/campaigns").json() == []
+    assert client.delete("/campaigns/camp-1",
+                         headers={"Authorization": f"Bearer {btok}"}).status_code == 404

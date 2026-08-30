@@ -1226,7 +1226,11 @@ function App(){
     try{ await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:campName.trim()||null,csv:campCsv,engine:campEngine})});
       setCampName('');setCampCsv('');setPreflight(null);
+      // A campaign CREATES molecules under a brand-new tag (its own name), so the
+      // dataset views and the tag picker are stale the moment it is submitted --
+      // without this the new dataset is invisible until a full page reload.
       loadCampaigns();loadCampLive();pollCalcs();   // wakes the live poll
+      loadTags();browse();loadMolTotal();
       go('calculate');
     }catch(e){toast('Campaign failed: '+e.message);} setCampBusy(false); };
   const retryCampaign=async id=>{ try{await api('/campaigns/'+id+'/retry',{method:'POST'});loadCampaigns();pollCalcs();
@@ -1438,6 +1442,7 @@ function App(){
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({engine:eng,conformer_source:confSource})});
       loadCampaigns();pollCalcs();
+      loadTags();browse();loadMolTotal();      // the run's tag is a NEW dataset
       toast(`Campaign “${r.name}” submitted — ${p.n_molecules} molecules on ${eng}.`,'ok');
       go('calculate');}
     catch(e){toast(/cluster/i.test(e.message)?'Attach a cluster in Compute settings first.':'Campaign failed: '+e.message);}
