@@ -95,3 +95,45 @@ def test_add_molecule_to_project():
     assert r.status_code == 200 and r.json()["n_molecules"] == 1
     # unknown molecule -> 404
     assert c.post(f"/projects/{proj['id']}/molecules", json={"inchikey": "NOPE"}, headers=alice).status_code == 404
+
+
+def test_delete_project_is_owner_gated_and_keeps_the_molecules():
+    """A project is a folder over the corpus, so deleting it must remove the
+    folder and nothing else -- the molecules it collected stay browsable."""
+    c = _client()
+    alice, bob = _auth(c, "alice"), _auth(c, "bob")
+    c.post("/molecules", json={"canonical_smiles": "CCO"})
+    ik = c.get("/molecules").json()[0]["inchikey"]
+    proj = c.post("/projects", json={"name": "p", "is_public": True}, headers=alice).json()
+    c.post(f"/projects/{proj['id']}/molecules", json={"inchikey": ik}, headers=alice)
+
+    assert c.delete(f"/projects/{proj['id']}").status_code == 401          # anonymous
+    assert c.delete(f"/projects/{proj['id']}", headers=bob).status_code == 403  # not owner
+    r = c.delete(f"/projects/{proj['id']}", headers=alice)
+    assert r.status_code == 200 and r.json()["deleted"] == proj["id"]
+
+    assert c.get(f"/projects/{proj['id']}", headers=alice).status_code == 404
+    assert c.get("/projects", headers=alice).json() == []
+    assert c.get(f"/molecules/{ik}").status_code == 200                    # molecule survives
+
+
+def test_delete_unknown_or_invisible_project_is_404():
+    c = _client()
+    alice, bob = _auth(c, "alice"), _auth(c, "bob")
+    priv = c.post("/projects", json={"name": "private"}, headers=alice).json()
+    assert c.delete("/projects/proj-999", headers=alice).status_code == 404
+    # bob cannot even see it, so its existence stays hidden
+    assert c.delete(f"/projects/{priv['id']}", headers=bob).status_code == 404
+
+
+def test_project_detail_lists_its_molecules():
+    """The Projects card needs the contents, not just a count."""
+    c = _client()
+    alice = _auth(c, "alice")
+    c.post("/molecules", json={"canonical_smiles": "CCO"})
+    ik = c.get("/molecules").json()[0]["inchikey"]
+    proj = c.post("/projects", json={"name": "p"}, headers=alice).json()
+    c.post(f"/projects/{proj['id']}/molecules", json={"inchikey": ik}, headers=alice)
+    detail = c.get(f"/projects/{proj['id']}", headers=alice).json()
+    assert detail["molecules"] == [ik]
+    assert [m["inchikey"] for m in detail["molecule_details"]] == [ik]

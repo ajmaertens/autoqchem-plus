@@ -211,6 +211,18 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except ProjectNotFound:
             raise HTTPException(status_code=404, detail=f"project {pid} not found")
 
+    @app.delete("/projects/{pid}")
+    def delete_project(pid: str, user: str = Depends(require_user)):
+        # Deletes the FOLDER only -- the molecules it collected stay in the corpus.
+        try:
+            services.get_project(pid, user)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail=f"project {pid} not found")
+        if not services.can_delete_project(pid, user):
+            raise HTTPException(status_code=403, detail="only the owner (or an admin) can delete this project")
+        services.delete_project(pid)
+        return {"deleted": pid}
+
     @app.post("/projects/{pid}/share", response_model=ProjectOut)
     def share_project(pid: str, body: ShareIn, user: str = Depends(require_user)):
         try:
