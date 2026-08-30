@@ -118,8 +118,18 @@ def write_orca_run_script(path: str, binary: str) -> None:
                 "set -o pipefail\n"
                 "rc=0\n"
                 f"{binary} job.inp > job.out 2>&1 || rc=$?\n"
-                f"{binary} nmr.inp > nmr.out 2>&1 || "
+                # The NMR job reads back the OPTIMIZED geometry the main job writes.
+                # If the main job did not get that far, running it anyway buries the
+                # real error under a generic "CANNOT OPEN FILE job.xyz" cascade --
+                # which is exactly what happened: the useful error was the main
+                # job's, and the NMR failure was only a symptom of it.
+                "if [ -s job.xyz ]; then\n"
+                f"  {binary} nmr.inp > nmr.out 2>&1 || "
                 "echo 'WARNING: ORCA NMR job failed' >> nmr.out\n"
+                "else\n"
+                "  echo 'SKIPPED: no job.xyz -- the main job never produced an"
+                " optimized geometry, so the NMR job was not run.' > nmr.out\n"
+                "fi\n"
                 "cat job.out nmr.out 2>/dev/null\n"
                 "exit $rc\n")
 

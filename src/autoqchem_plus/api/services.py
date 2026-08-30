@@ -1526,12 +1526,18 @@ class Services:
                 p = getattr(result, attr, None)
                 if p:
                     paths.append(p)
-            for path in paths[:4]:
+            # Budget the excerpt ACROSS the logs. This used to take a full-size tail
+            # from each file, join them, then truncate the join -- so the last file
+            # won and the FIRST one was cut away. For ORCA that meant the NMR job's
+            # cascade failure survived and job.out, the main job carrying the real
+            # error, was discarded: the one thing needed to diagnose the run.
+            keep = [p for p in paths[:4]
+                    if os.path.isfile(p) and os.path.getsize(p) > 0]
+            budget = max(600, self.FAILURE_LOG_CHARS // max(1, len(keep)))
+            for path in keep:
                 try:
-                    if not os.path.isfile(path) or os.path.getsize(path) == 0:
-                        continue
                     with open(path, errors="ignore") as f:
-                        text = f.read()[-self.FAILURE_LOG_CHARS:]
+                        text = f.read()[-budget:]
                     if text.strip():
                         parts.append(f"--- {os.path.basename(path)} (tail) ---\n{text.strip()}")
                 except Exception:
@@ -1540,7 +1546,9 @@ class Services:
             pass
         entry = {"exit_code": getattr(result, "exit_code", None),
                  "detail": (getattr(result, "detail", "") or "")[:500],
-                 "log": "\n\n".join(parts)[-self.FAILURE_LOG_CHARS:]}
+                 # already budgeted per file above; do not re-truncate the join or
+                 # the earliest (most important) log is dropped again
+                 "log": "\n\n".join(parts)}
         if not (entry["log"] or entry["detail"] or entry["exit_code"] is not None):
             return
         self._failure_logs[calc_id] = entry
