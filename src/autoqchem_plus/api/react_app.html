@@ -2212,7 +2212,7 @@ function App(){
               <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>testProfile(p.id)}>${t==='testing'?'Testing…':'Test'}</button>
               ${!p.is_default?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>setDefaultProfile(p.id)}>Make default</button>`:''}
               <button className="del-mol" style=${{margin:0}} onClick=${()=>deleteProfile(p.id)}>Remove</button>
-            </div></div></div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
+            </div></div></div></div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
       </section>
     </div>`,
 
