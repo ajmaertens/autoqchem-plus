@@ -28,6 +28,8 @@ from .schemas import (
     MoleculeOut,
     PredictIn,
     PredictOut,
+    ProjectCampaignIn,
+    ProjectCsvIn,
     ProjectIn,
     TrainIn,
     ProjectMoleculeIn,
@@ -210,6 +212,42 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             return services.get_project(pid, user)
         except ProjectNotFound:
             raise HTTPException(status_code=404, detail=f"project {pid} not found")
+
+    @app.post("/projects/{pid}/molecules/csv")
+    def add_project_molecules_csv(pid: str, body: ProjectCsvIn,
+                                  user: str = Depends(require_user)):
+        """Bulk-load a project from a CSV / newline SMILES list."""
+        rows = parse_smiles_csv(body.csv)
+        if not rows:
+            raise HTTPException(status_code=400, detail="no SMILES rows found in the upload")
+        try:
+            return services.add_molecules_to_project(pid, user, rows)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail=f"project {pid} not found")
+        except Forbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+
+    @app.post("/projects/{pid}/campaign", status_code=202,
+              dependencies=[Depends(require_api_key)])
+    def run_project_campaign(pid: str, body: ProjectCampaignIn,
+                             user: str = Depends(require_user)):
+        """Featurize every molecule in a project. The campaign's name becomes the
+        dataset tag, so the finished run is browsable as a dataset."""
+        _require_compute(user)
+        try:
+            rows = services.project_campaign_rows(pid, user)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail=f"project {pid} not found")
+        if not rows:
+            raise HTTPException(status_code=400,
+                                detail="this project has no molecules to featurize")
+        try:
+            return services.submit_campaign(body.name or services.get_project(pid, user)["name"],
+                                            rows, body.engine, body.workflow,
+                                            conformer_source=body.conformer_source,
+                                            options=body.options, owner=user)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.delete("/projects/{pid}")
     def delete_project(pid: str, user: str = Depends(require_user)):

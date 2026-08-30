@@ -244,6 +244,17 @@
   .src-col .chip{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
   .chip.sm{font-size:10px;padding:1px 6px}
   .src-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px;align-items:center}
+  /* Projects: bulk CSV load + "featurize the whole project" */
+  .pj-run{margin-top:10px;border-top:1px solid var(--line-s);padding-top:9px;text-align:left}
+  .pj-lbl{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;
+    color:var(--mut);margin:0 0 4px}
+  .pj-run .pj-lbl+.pj-lbl,.pj-run .pj-btn+.pj-lbl{margin-top:11px}
+  .pj-csv{width:100%;font-family:var(--mono);font-size:11px;padding:6px 8px;resize:vertical;
+    border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--ink)}
+  .pj-btn{width:auto;margin:6px 0 0;padding:6px 12px;font-size:12px}
+  .pj-row{display:flex;gap:6px;align-items:center}
+  .pj-row select{margin:6px 0 0;padding:6px 8px;font-size:12px;flex:1}
+  .pj-hint{margin-top:7px;font-size:11px;color:var(--mut);line-height:1.45}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* admin-only per-row delete in the job queue */
@@ -1078,6 +1089,7 @@ function App(){
   const [smiles,setSmiles]=useState('CCO'); const [tags,setTags]=useState('');
   const [previewSmiles,setPreviewSmiles]=useState('CCO');   // debounced -> live 2D structure preview
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
+  const [pjCsv,setPjCsv]=useState({}); const [pjEngine,setPjEngine]=useState({}); const [pjBusy,setPjBusy]=useState({});
   const [confSource,setConfSource]=useState('rdkit'); const [nConf,setNConf]=useState(5);
   const [functional,setFunctional]=useState(DEFAULT_FUNCTIONAL.orca);
   const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
@@ -1404,6 +1416,32 @@ function App(){
       const cs=await api('/calculations?limit=1&inchikey='+encodeURIComponent(ik)).catch(()=>[]);
       if(cs&&cs.length)openDetail(cs[0].id); else go('molecule');
     }catch(e){toast('Could not open that molecule: '+e.message);}};
+  // Bulk-load a project from a CSV / SMILES list, then featurize the whole project.
+  // Project (curate) -> Campaign (compute) -> Tag (the finished dataset).
+  const loadProjectCsv=async(p)=>{
+    const csv=pjCsv[p.id];
+    if(!csv||!csv.trim())return toast('Paste a CSV or SMILES list first','warn');
+    setPjBusy(b=>({...b,[p.id]:'csv'}));
+    try{const r=await api(`/projects/${p.id}/molecules/csv`,{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({csv})});
+      setPjCsv(c=>({...c,[p.id]:''}));loadProjects();
+      toast(`Added ${r.added.length} molecule${r.added.length===1?'':'s'} to “${p.name}”`
+        +(r.skipped.length?` · ${r.skipped.length} skipped (invalid SMILES)`:''),'ok');}
+    catch(e){toast('Load failed: '+e.message);}
+    finally{setPjBusy(b=>{const n={...b};delete n[p.id];return n;});}};
+  const runProjectCampaign=async(p)=>{
+    if(!p.n_molecules)return toast('This project has no molecules yet','warn');
+    const eng=pjEngine[p.id]||engine||'orca';
+    if(!confirm(`Featurize all ${p.n_molecules} molecule${p.n_molecules===1?'':'s'} in “${p.name}” with ${eng}?\n\nThey will be tagged “${p.name}” and run on your cluster.`))return;
+    setPjBusy(b=>({...b,[p.id]:'run'}));
+    try{const r=await api(`/projects/${p.id}/campaign`,{method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({engine:eng,conformer_source:confSource})});
+      loadCampaigns();pollCalcs();
+      toast(`Campaign “${r.name}” submitted — ${p.n_molecules} molecules on ${eng}.`,'ok');
+      go('calculate');}
+    catch(e){toast(/cluster/i.test(e.message)?'Attach a cluster in Compute settings first.':'Campaign failed: '+e.message);}
+    finally{setPjBusy(b=>{const n={...b};delete n[p.id];return n;});}};
   const shareProject=async(pid)=>{const u=prompt('Share with username:');if(!u)return;
     try{await api(`/projects/${pid}/share`,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({username:u.trim()})});loadProjects();}catch(e){toast('Share failed: '+e.message);}};
@@ -2158,7 +2196,7 @@ function App(){
             <input type="checkbox" style=${{width:'auto'}} checked=${ppub} onChange=${e=>setPpub(e.target.checked)}/> public</label></div>
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
         </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
-      <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'236px',cursor:'default'}}>
+      <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'304px',cursor:'default'}}>
           <div style=${{fontWeight:700,fontSize:'15px'}}>${p.name}</div>
           <div className="mut" style=${{fontSize:'12.5px',marginTop:'3px'}}>${p.owner}${p.owner===user?' (you)':''} · ${p.n_molecules} mol${p.n_molecules===1?'':'s'}</div>
           <div style=${{marginTop:'8px',display:'flex',flexWrap:'wrap',gap:'5px'}}>
@@ -2176,6 +2214,22 @@ function App(){
               onClick=${()=>addToProject(p.id)}>${mol?html`+ add ${mol.formula||'molecule'}`:'+ molecule'}</button>
             ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
             ${(p.owner===user||isAdmin)&&html`<button className="del-mol" style=${{margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>delProject(p)}>delete</button>`}
+          </div>`}
+          ${(p.owner===user||(p.shared_with||[]).includes(user))&&html`<div className="pj-run">
+            <label className="pj-lbl">Load molecules from CSV / SMILES list</label>
+            <textarea className="pj-csv" rows="2" placeholder=${'smiles\nNCC(=O)O\nN[C@@H](C)C(=O)O'}
+              value=${pjCsv[p.id]||''} onInput=${e=>setPjCsv(c=>({...c,[p.id]:e.target.value}))}></textarea>
+            <button className="sec pj-btn" disabled=${pjBusy[p.id]==='csv'} onClick=${()=>loadProjectCsv(p)}>
+              ${pjBusy[p.id]==='csv'?'Loading…':'Add to project'}</button>
+            <label className="pj-lbl">Featurize the whole project</label>
+            <div className="pj-row">
+              <select value=${pjEngine[p.id]||engine||'orca'} onChange=${e=>setPjEngine(x=>({...x,[p.id]:e.target.value}))}>
+                ${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select>
+              <button className="pj-btn" disabled=${pjBusy[p.id]==='run'||!p.n_molecules}
+                title=${p.n_molecules?`Run a campaign tagged “${p.name}”`:'Add molecules first'}
+                onClick=${()=>runProjectCampaign(p)}>${pjBusy[p.id]==='run'?'Submitting…':'▶ Run campaign'}</button>
+            </div>
+            <div className="pj-hint">The run is tagged <b>${p.name}</b> — that tag is the finished dataset.</div>
           </div>`}
         </div>`):html`<div className="empty">No projects yet.</div>`}</div>
     </section>`,

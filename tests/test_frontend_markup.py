@@ -47,3 +47,34 @@ def test_no_stray_close_before_open():
         depth += len(re.findall(r"<div\b", line)) - len(re.findall(r"</div>", line))
         assert depth >= 0, f"stray </div> at react_app.html:{i}"
     assert depth == 0, f"react_app.html ends with {depth} unclosed <div>"
+
+
+def _inline_script(src: str) -> str:
+    """The app's inline <script> body (the last, largest one)."""
+    lines = src.split("\n")
+    start = max(i for i, l in enumerate(lines) if l.strip() == "<script>")
+    end = next(i for i, l in enumerate(lines) if i > start and l.strip() == "</script>")
+    return "\n".join(lines[start + 1:end])
+
+
+def test_frontend_script_parses():
+    """Parse the inline script with a real JS engine.
+
+    Tag balance cannot see an unterminated template literal: dropping the closing
+    backtick of an htm`` block is a SyntaxError that kills the ENTIRE script, so
+    the page renders blank with nothing in the DOM to inspect. That is a different
+    failure from an unbalanced tag and needs a real parser to catch.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available to parse the frontend script")
+    body = _inline_script(APP.read_text())
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
+        fh.write(body)
+        path = fh.name
+    proc = subprocess.run([node, "--check", path], capture_output=True, text=True)
+    assert proc.returncode == 0, f"react_app.html inline script does not parse:\n{proc.stderr}"
