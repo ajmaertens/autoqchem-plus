@@ -595,6 +595,48 @@ class Services:
         accidental add) has none -- that's the 'mistake' anyone may clean up."""
         return bool(self._calc_ids_for(inchikey))
 
+    def calculation_owner_molecule(self, calc_id: str) -> str:
+        """The inchikey a calculation belongs to. Raises KeyError if unknown."""
+        record = self._jobs.get(calc_id)
+        if record is None:
+            raise KeyError(calc_id)
+        return str(record.spec.metadata.get("inchikey", ""))
+
+    def can_delete_calculation(self, calc_id: str, user: Optional[str]) -> bool:
+        """Deleting one calculation is strictly less destructive than deleting the
+        molecule that owns it, so it borrows that same policy: admin anywhere, and
+        a contributor inside their own private staging area."""
+        try:
+            ik = self.calculation_owner_molecule(calc_id)
+        except KeyError:
+            return False
+        return self.can_delete_molecule(ik, user)
+
+    def delete_calculation(self, calc_id: str) -> None:
+        """Remove ONE calculation -- the job record, its descriptors, conformers and
+        energy -- keeping the molecule and its sibling calculations. This is how a
+        failed or corrupt run is cleaned up without discarding good results.
+        Raises KeyError if there is no such calculation."""
+        ik = self.calculation_owner_molecule(calc_id)      # raises KeyError
+        self._jobs.remove(calc_id)
+        self._descriptors.pop(calc_id, None)
+        self._conformers.pop(calc_id, None)
+        self._energy.pop(calc_id, None)
+        self._calc_has_desc.pop(calc_id, None)
+        self._failure_logs.pop(calc_id, None)
+        remaining = [c for c in self._calc_ids_by_ik.get(ik, []) if c != calc_id]
+        if remaining:
+            self._calc_ids_by_ik[ik] = remaining
+        else:
+            self._calc_ids_by_ik.pop(ik, None)
+        self._corpus_version += 1                     # invalidates _smarts_cache
+        if self.store is not None:
+            try:
+                self.store.delete_calculation(calc_id)
+                self.store.put_state("failure_logs", self._failure_logs)
+            except Exception:
+                pass                                   # store best-effort; memory is authoritative
+
     def delete_molecule(self, inchikey: str) -> None:
         """Remove a molecule and everything hanging off it (calcs, descriptors,
         conformers, energies), drop it from any project, and mirror the delete to

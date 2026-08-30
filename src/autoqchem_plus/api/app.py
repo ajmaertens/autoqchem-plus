@@ -367,6 +367,22 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         services.delete_molecule(inchikey)
         return {"deleted": inchikey}
 
+    @app.delete("/calculations/{calc_id}", dependencies=[Depends(require_api_key)])
+    def delete_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
+        # Removing one run -- a failure, or a row corrupted by an older bug -- must not
+        # cost the good results beside it, which is what DELETE /molecules would do.
+        # Same policy as deleting the parent molecule, applied to strictly less.
+        try:
+            services.get_calculation(calc_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+        if not services.can_delete_calculation(calc_id, user):
+            raise HTTPException(
+                status_code=403,
+                detail="this calculation is in the shared corpus — only an admin can delete it")
+        services.delete_calculation(calc_id)
+        return {"deleted": calc_id}
+
     # --- calculations: submit gated, status open ---
     @app.post("/calculations", response_model=CalculationOut, status_code=202,
               dependencies=[Depends(require_api_key)])

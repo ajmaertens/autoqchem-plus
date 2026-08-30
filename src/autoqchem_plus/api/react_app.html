@@ -233,6 +233,12 @@
     border:1px solid var(--line);border-radius:20px;background:var(--surface2);color:var(--acc-l);cursor:pointer}
   .retry-btn:hover:not(:disabled){border-color:var(--acc);color:var(--acc)}
   .retry-btn:disabled{opacity:.5;cursor:default}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+    clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  /* admin-only per-row delete in the job queue */
+  .del-calc{width:auto;margin:0;padding:1px 7px;font-size:12px;line-height:1.4;
+    border:1px solid transparent;border-radius:7px;background:none;color:var(--mut);cursor:pointer}
+  .del-calc:hover{background:var(--surface2);border-color:var(--err);color:var(--err)}
   .fail-callout{border:1px solid rgba(255,86,48,.35);background:rgba(255,86,48,.06);border-radius:11px;padding:12px 14px;margin:2px 0 16px}
   .fail-callout .fc-head{display:flex;align-items:center;gap:12px;margin-bottom:7px}
   .fc-badge{font-family:var(--font-display);font-size:14.5px;font-weight:600;color:var(--err)}
@@ -1110,6 +1116,16 @@ function App(){
     try{await api('/calculations/'+id+'/retry',{method:'POST'});pollCalcs();}
     catch(err){toast('Retry failed: '+err.message);}
     finally{setRetrying(r=>{const n={...r};delete n[id];return n;});}};
+  // Delete ONE run. A failed or corrupt row would otherwise only be removable by
+  // deleting the whole molecule, which takes its good results with it.
+  const delCalc=async(id,e)=>{if(e)e.stopPropagation();
+    if(!confirm(`Delete ${id} and its descriptors? The molecule and its other calculations are kept. This can't be undone.`))return;
+    try{await api('/calculations/'+id,{method:'DELETE'});
+      if(detail&&detail.id===id)setDetail(null);
+      pollCalcs();toast(`${id} deleted.`,'ok');}
+    catch(err){toast(/admin/i.test(err.message)
+      ?'This calculation is in the shared corpus — only an admin can delete it.'
+      :'Delete failed: '+err.message);}};
   const copyMethods=async(id)=>{try{const m=await api('/calculations/'+id+'/manifest.json');
     await navigator.clipboard.writeText(m.methods_paragraph||'');toast('Methods paragraph copied to clipboard.','ok');}
     catch(err){toast('Copy failed: '+err.message);}};
@@ -1425,7 +1441,7 @@ function App(){
           <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
             <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
       </div>
-      <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th></tr></thead>
+      <div className="calc-scroll"><table><thead><tr><th>Job</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Status</th><th>Progress</th><th>Result</th><th>Node</th>${isAdmin?html`<th><span className="sr-only">Delete</span></th>`:''}</tr></thead>
         <tbody>${fcalcs.length?fcalcs.map(c=>{
           const term=c.status==='done'||c.status==='uploaded'||c.status==='failed';
           const pr=c.progress;   // real {stage,pct,label} while running, else null
@@ -1450,8 +1466,10 @@ function App(){
                   <span style=${{color:'var(--err)'}} title=${tip}>${g.title||c.failure_kind||'failed'}</span>
                   ${g.retryable!==false?html`<button className="retry-btn" disabled=${!!retrying[c.id]} onClick=${e=>retryCalc(c.id,e)}>${retrying[c.id]?'…':'↻ Retry'}</button>`:''}</span>`;})()
               :html`<span className="mut">—</span>`}</td>
-            <td className="mono mut">${c.remote_job_id||'—'}</td></tr>`;})
-          :html`<tr><td colSpan="9" className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
+            <td className="mono mut">${c.remote_job_id||'—'}</td>
+            ${isAdmin?html`<td><button className="del-calc" title=${'Admin: delete '+c.id}
+              aria-label=${'Delete calculation '+c.id} onClick=${e=>delCalc(c.id,e)}>✕</button></td>`:''}</tr>`;})
+          :html`<tr><td colSpan=${isAdmin?"10":"9"} className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
       <div className="hint">${fcalcs.length} of ${calcs.length} shown${calcSummary.total>calcs.length?html` · most recent ${calcs.length} of ${calcSummary.total.toLocaleString()} total runs`:''} · click a row for its 3D structure + descriptors.</div>`
       :html`<div className="empty">No jobs yet — submit a molecule or a batch to fill the queue.</div>`}
   </section>`;
