@@ -33,10 +33,18 @@ def _scrf(solvent: Optional[str], solvation: Optional[str]) -> str:
     return f" scrf=({model},solvent={solvent})"
 
 
-# Canonical display spellings, so Gaussian ('wB97XD', 'def2SVP') and ORCA
-# ('wB97X-D3', 'def2-SVP') keywords render as one consistent level of theory.
-_DISPLAY_METHOD = {"WB97XD": "wB97-XD", "WB97X-D": "wB97-XD", "WB97X-D3": "wB97-XD",
-                   "WB97X-D3BJ": "wB97-XD", "WB97X-D4": "wB97-XD"}
+# Canonical display spellings, so the SAME functional written differently by two
+# programs renders as one level of theory (Gaussian 'def2SVP' vs ORCA 'def2-SVP').
+#
+# It does NOT flatten genuinely different functionals. omega-B97X-D (Chai &
+# Head-Gordon 2008, Gaussian's 'wB97XD') and omega-B97X-D3 (Lin/Li/Truhlar 2013,
+# ORCA's 'wB97X-D3') are different functionals with different dispersion
+# treatments; mapping both to "wB97-XD" made a Gaussian run and an ORCA run
+# produce BYTE-IDENTICAL level-of-theory strings, so the method filter pooled them
+# and their descriptors were exported together as if comparable.
+_DISPLAY_METHOD = {"WB97XD": "wB97-XD", "WB97X-D": "wB97-XD",
+                   "WB97X-D3": "wB97X-D3", "WB97X-D3BJ": "wB97X-D3BJ",
+                   "WB97X-D4": "wB97X-D4"}
 _DISPLAY_BASIS = {"DEF2SVP": "def2-SVP", "DEF2-SVP": "def2-SVP",
                   "DEF2TZVPP": "def2-TZVPP", "DEF2-TZVPP": "def2-TZVPP",
                   "DEF2TZVP": "def2-TZVP", "DEF2-TZVP": "def2-TZVP"}

@@ -176,9 +176,11 @@ def test_level_of_theory_notation():
     assert level_of_theory("wB97XD", "def2SVP", sp_basis="def2TZVPP",
                            solvent="dichloromethane", solvation="SMD", linked=True) \
         == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
+    # ...but omega-B97X-D3 is a DIFFERENT functional from omega-B97X-D and keeps
+    # its own identity, so an ORCA run cannot be mistaken for a Gaussian one
     assert level_of_theory("wB97X-D3", "def2-SVP", sp_basis="def2-TZVPP",
                            solvent="CH2Cl2", solvation="SMD", linked=True) \
-        == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
+        == "wB97X-D3/def2-TZVPP/SMD(DCM)//wB97X-D3/def2-SVP"
     assert level_of_theory("PBE1PBE", "6-31G(d)", sp_basis="6-311+G(d,p)", linked=True) \
         == "PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)"
     # single-level job (gas phase) -> no '//'
@@ -201,10 +203,13 @@ def test_dft_engine_defaults_are_the_house_level():
                            solvation=g.solvation, linked=True) \
         == "wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP"
     o = ORCAEngine(properties=True)
-    assert o.method == "wB97M-V"                    # ORCA's own spelling, hyphenated
-    assert level_of_theory(o.method, o.opt_basis, sp_basis=o.sp_basis, solvent=o.solvent,
-                           solvation=o.solvation, linked=True) \
-        == "wB97M-V/def2-TZVPP/SMD(DCM)//wB97M-V/def2-SVP"
+    assert o.method == "wB97X-D3"                   # ORCA's own spelling
+    orca_lot = level_of_theory(o.method, o.opt_basis, sp_basis=o.sp_basis,
+                               solvent=o.solvent, solvation=o.solvation, linked=True)
+    assert orca_lot == "wB97X-D3/def2-TZVPP/SMD(DCM)//wB97X-D3/def2-SVP"
+    gauss_lot = level_of_theory(g.method, g.basis, sp_basis=g.sp_basis, solvent=g.solvent,
+                                solvation=g.solvation, linked=True)
+    assert orca_lot != gauss_lot, "different functionals must not share one string"
 
 
 def test_gaussian_single_step_properties_jobspec(tmp_path):
@@ -269,14 +274,14 @@ def test_orca_properties_engine_splits_nmr(tmp_path):
     from autoqchem_plus.engines import ORCAEngine
     xyz = tmp_path / "m.xyz"
     xyz.write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
-    eng = ORCAEngine(properties=True)          # default level wB97M-V (range-separated meta-GGA)
+    eng = ORCAEngine(properties=True)          # default level wB97X-D3 (range-separated)
     assert eng.linked
     spec = eng.build_jobspec(str(xyz), str(tmp_path))
     assert spec.name == "orca_linked" and spec.command == ["bash", "orca_run.sh"]
-    # property job = opt/sp/tddft at wB97M-V, no NMR; NMR is its own PBE0 job.
+    # property job = opt/sp/tddft at wB97X-D3, no NMR; NMR is its own PBE0 job.
     # named job.inp so ORCA writes job.xyz for the later steps to read back.
     main = (tmp_path / "job.inp").read_text()
-    assert "wB97M-V" in main and "NMR" not in main
+    assert "wB97X-D3" in main and "NMR" not in main
     assert "xyzfile 0 1 job.xyz" in main            # SP/TD-DFT read the optimized geom
     assert (tmp_path / "nmr.inp").read_text().startswith("! PBE0")
     assert "job.inp" in (tmp_path / "orca_run.sh").read_text()
@@ -334,17 +339,17 @@ def test_orca_extra_keyword_injection(tmp_path):
     ORCAEngine(properties=True).build_jobspec(str(xyz), str(tmp_path), extra="TightOpt")
     opt_line = next(l for l in (tmp_path / "job.inp").read_text().splitlines()
                     if l.startswith("!") and "Opt" in l)
-    # the engine default (wB97M-V) is a DFT-NL functional -> NumFreq, not Freq
-    assert "TightOpt" in opt_line and "Opt NumFreq" in opt_line
-    # ... while a non-NL functional keeps the analytic Hessian
-    p_nl = tmp_path / "nonnl"
+    # the engine default (wB97X-D3) is not a DFT-NL functional -> analytic Freq
+    assert "TightOpt" in opt_line and "Opt Freq" in opt_line and "NumFreq" not in opt_line
+    # ... while an NL functional needs the numerical Hessian
+    p_nl = tmp_path / "nl"
     p_nl.mkdir()
     (p_nl / "m.xyz").write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
-    ORCAEngine(properties=True, method="wB97X-D3").build_jobspec(
+    ORCAEngine(properties=True, method="wB97M-V").build_jobspec(
         str(p_nl / "m.xyz"), str(p_nl), extra="TightOpt")
-    nonnl = next(l for l in (p_nl / "job.inp").read_text().splitlines()
-                 if l.startswith("!") and "Opt" in l)
-    assert "Opt Freq" in nonnl and "NumFreq" not in nonnl
+    nl = next(l for l in (p_nl / "job.inp").read_text().splitlines()
+              if l.startswith("!") and "Opt" in l)
+    assert "Opt NumFreq" in nl
 
     p2 = tmp_path / "sp"
     p2.mkdir()
@@ -465,3 +470,25 @@ def test_orca_drops_tddft_for_nl_functionals(tmp_path):
                             sp_basis="def2-TZVPP", charge=0, mult=1, nprocs=4, tddft=True)
     txt2 = ok.read_text()
     assert "%tddft nroots 10 end" in txt2 and txt2.count("$new_job") == 2
+
+
+def test_distinct_functionals_never_share_a_level_of_theory_string():
+    """omega-B97X-D and omega-B97X-D3 are DIFFERENT functionals.
+
+    Both used to map to "wB97-XD", so a Gaussian run (wB97XD) and an ORCA run
+    (wB97X-D3) produced byte-identical level-of-theory strings -- the method
+    filter pooled them and their descriptors were exported together as if
+    comparable. Two spellings of the SAME functional must still unify.
+    """
+    from autoqchem_plus.engines import level_of_theory
+    gauss = level_of_theory("wB97XD", "def2SVP", sp_basis="def2TZVPP",
+                            solvent="dichloromethane", solvation="SMD", linked=True)
+    orca = level_of_theory("wB97X-D3", "def2-SVP", sp_basis="def2-TZVPP",
+                           solvent="CH2Cl2", solvation="SMD", linked=True)
+    assert gauss != orca, "wB97X-D and wB97X-D3 are not the same functional"
+    assert "wB97X-D3" in orca and "wB97-XD" in gauss
+    # D3BJ and D4 are likewise their own functionals
+    assert level_of_theory("wB97X-D3BJ", "def2-SVP") != gauss
+    assert level_of_theory("wB97X-D4", "def2-SVP") != gauss
+    # but the SAME functional spelled two ways still unifies
+    assert level_of_theory("wB97XD", "def2SVP") == level_of_theory("wB97X-D", "def2-SVP")

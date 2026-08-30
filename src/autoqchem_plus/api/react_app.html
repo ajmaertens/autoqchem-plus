@@ -1055,7 +1055,7 @@ const TAG_VIEWS={dataset:1,analysis:1,predict:1};   // views whose selected tag 
 // Default DFT functional per engine, each in that program's OWN keyword spelling:
 // Gaussian takes "wB97XD", ORCA takes "wB97M-V". Switching engine re-seeds the
 // field, so a Gaussian keyword never reaches ORCA (or vice versa) by accident.
-const DEFAULT_FUNCTIONAL={gaussian:'wB97XD',orca:'wB97M-V'};
+const DEFAULT_FUNCTIONAL={gaussian:'wB97XD',orca:'wB97X-D3'};
 
 function hashFor(view,{id,tag}={}){
   let h='#/'+view+(id?'/'+encodeURIComponent(id):'');

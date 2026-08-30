@@ -97,7 +97,7 @@ def _features_from_env() -> "FrozenSet[str]":
 #: Default DFT functional per engine, in each program's OWN keyword spelling.
 #: Gaussian writes "wB97XD"; ORCA writes "wB97M-V" (hyphenated). Mixing the two
 #: spellings is what made an earlier batch die with a route-line syntax error.
-DEFAULT_FUNCTIONAL = {"gaussian": "wB97XD", "orca": "wB97M-V"}
+DEFAULT_FUNCTIONAL = {"gaussian": "wB97XD", "orca": "wB97X-D3"}
 
 
 @dataclass
