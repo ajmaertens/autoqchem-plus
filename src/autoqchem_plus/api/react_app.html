@@ -255,6 +255,9 @@
   .pj-row{display:flex;gap:6px;align-items:center}
   .pj-row select{margin:6px 0 0;padding:6px 8px;font-size:12px;flex:1}
   .pj-hint{margin-top:7px;font-size:11px;color:var(--mut);line-height:1.45}
+  /* engine strip: each chip names its OWN level of theory; no cross-method compare */
+  .e-lot{font-size:10px;color:var(--mut);max-width:190px;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* admin-only per-row delete in the job queue */
@@ -475,9 +478,7 @@
     background:var(--surface);cursor:pointer;transition:border-color .12s,box-shadow .12s}
   .echip:hover{border-color:var(--acc)}
   .echip.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset;background:var(--surface2)}
-  .echip .e-en{color:var(--acc-l);font-size:12px}
   .echip .e-rmsd{font-size:11px;color:var(--mut);font-family:var(--mono)}
-  .echip .e-rmsd.ref{color:var(--acc)}
   .e-note{font-size:11.5px;color:var(--mut);flex:1 1 200px;min-width:180px}
   .lot{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--acc-l);margin:2px 0 16px}
   .lot-k{font-family:var(--sans,inherit);font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
@@ -1627,13 +1628,18 @@ function App(){
     ${mi&&html`<div className="lot mono"><span className="lot-k">${mi.label}</span>${mi.text}${
       mi.conf?html`<span className="lot-conf">· ${mi.conf}</span>`:''}</div>`}
     ${molCalcs.length>1&&html`<div className="engines">
-      ${molCalcs.map(c=>html`<button key=${c.id} style=${{width:'auto'}} className=${'echip'+(detail.viewCalc===c.id?' on':'')} onClick=${()=>showEngine(c)}>
+      ${molCalcs.map(c=>{
+        const lt=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':null);
+        return html`<button key=${c.id} style=${{width:'auto'}} className=${'echip'+(detail.viewCalc===c.id?' on':'')} onClick=${()=>showEngine(c)}
+          title=${lt?`${c.engine} · ${lt}`:c.engine}>
         <span className="eng">${c.engine}</span>
-        <span className="mono e-en">${c.energy_h!=null?c.energy_h.toFixed(4)+' Eh':'—'}</span>
-        ${c.rmsd_vs_dft!=null?html`<span className="e-rmsd">RMSD ${c.rmsd_vs_dft.toFixed(3)} Å</span>`
-          :c.engine==='gaussian'?html`<span className="e-rmsd ref">DFT reference</span>`:''}
-      </button>`)}
-      <span className="e-note">energies are per-method scales; RMSD is geometry agreement vs DFT · click to view a geometry</span>
+        ${lt?html`<span className="e-lot mono">${lt}</span>`:''}
+        ${c.rmsd_vs_dft!=null?html`<span className="e-rmsd"
+          title="Heavy-atom RMSD of this GEOMETRY against the DFT geometry from an explicit benchmark. A geometry comparison only — energies are not compared.">RMSD ${c.rmsd_vs_dft.toFixed(3)} Å vs DFT geom</span>`:''}
+      </button>`;})}
+      <span className="e-note">Each result is a <b>separate</b> level of theory — total energies are on different
+        absolute scales and are <b>not</b> comparable between them, so they are not shown side by side.
+        Open a result to see its own energy and descriptors.</span>
     </div>`}
     <div className="detail-work">
       <div className="dw-structure">

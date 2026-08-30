@@ -1365,6 +1365,7 @@ class Services:
         import os
 
         from ..engines import generate_conformers, smiles_to_xyz
+        from ..execute import FailureKind as _FK
         from ..execute import JobStatus as _JS
         from ..featurize.aggregate import boltzmann_aggregate_descriptors
 
@@ -1456,6 +1457,16 @@ class Services:
                 have = [e for e in energies if e is not None]
                 self._energy[calc_id] = min(have) if have else None
                 record.detail = f"Boltzmann-averaged over {len(ensemble)} conformers"
+                # A QM job that finished without a single energy did not really run.
+                # The geometric descriptors (SASA, buried volume) come from the RDKit
+                # conformer, not the QM output, so they are present either way -- which
+                # is how a whole ORCA campaign was recorded DONE with no energies and
+                # no QM descriptors at all. Refuse to call that a success.
+                if not have and getattr(engine_obj, "kind", "dft") == "dft":
+                    status = _JS.FAILED
+                    failure_kind = _FK.MISSING_OUTPUT
+                    record.detail = ("the run produced no energy — the engine likely never "
+                                     "executed (is it on the PATH / loaded by a module?)")
 
             if self.store is not None:            # durable record of the finished calc
                 try:

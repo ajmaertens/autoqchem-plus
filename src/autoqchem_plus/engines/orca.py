@@ -108,10 +108,20 @@ def write_orca_run_script(path: str, binary: str) -> None:
     The property input is named ``job.inp`` so ORCA writes the optimized geometry to
     ``job.xyz`` -- the file the linked SP/TD-DFT steps and the NMR job read back."""
     with open(path, "w") as f:
+        # The script's exit status MUST be ORCA's, not `cat`'s. As written before,
+        # `cat` ran last and always succeeded, so a run that never executed at all
+        # -- a missing binary, the usual case on a module-based cluster where the
+        # engine is not on the bare PATH -- exited 0 and was recorded as DONE, with
+        # no energy and only geometry-derived descriptors. The NMR job is a bonus
+        # descriptor set, so its failure is noted but does not fail the calculation.
         f.write("#!/bin/bash\n"
-                f"{binary} job.inp > job.out 2>&1\n"
-                f"{binary} nmr.inp > nmr.out 2>&1\n"
-                "cat job.out nmr.out\n")
+                "set -o pipefail\n"
+                "rc=0\n"
+                f"{binary} job.inp > job.out 2>&1 || rc=$?\n"
+                f"{binary} nmr.inp > nmr.out 2>&1 || "
+                "echo 'WARNING: ORCA NMR job failed' >> nmr.out\n"
+                "cat job.out nmr.out 2>/dev/null\n"
+                "exit $rc\n")
 
 
 def orca_geom_block(atoms, charge: int = 0, mult: int = 1) -> list:

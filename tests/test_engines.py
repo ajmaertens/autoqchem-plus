@@ -376,3 +376,27 @@ def test_no_gaussian_route_line_uses_a_hyphenated_def2_basis(tmp_path):
 
     # ORCA keeps the hyphenated spelling -- that IS its keyword
     assert build_route("B3LYP", "6-31G*").startswith("#p B3LYP/6-31G*")
+
+
+def test_orca_run_script_propagates_the_engine_exit_status(tmp_path):
+    """The script's status must be ORCA's, not `cat`'s.
+
+    As written before, `cat job.out nmr.out` ran last and always succeeded, so a
+    run where the binary never executed -- the usual case on a module-based
+    cluster, where the engine is not on the bare PATH -- exited 0 and was recorded
+    as a completed calculation with no energy and no QM descriptors at all.
+    """
+    import subprocess
+
+    from autoqchem_plus.engines.orca import write_orca_run_script
+    script = tmp_path / "orca_run.sh"
+    write_orca_run_script(str(script), "definitely_not_a_real_orca_binary")
+    proc = subprocess.run(["bash", str(script)], cwd=tmp_path,
+                          capture_output=True, text=True)
+    assert proc.returncode != 0, "a missing ORCA binary must not exit 0"
+
+    # and a run that works reports success, still emitting both logs
+    ok = tmp_path / "ok.sh"
+    write_orca_run_script(str(ok), "true")
+    assert subprocess.run(["bash", str(ok)], cwd=tmp_path,
+                          capture_output=True, text=True).returncode == 0
