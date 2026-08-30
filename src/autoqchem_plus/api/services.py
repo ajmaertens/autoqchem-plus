@@ -1885,6 +1885,93 @@ class Services:
                 columns = columns + subcols
         return columns, rows
 
+    #: cap on core internal coordinates, so a large core cannot explode the matrix
+    CORE_GEOM_CAP = int(os.environ.get("AQP_CORE_GEOM_CAP", "60"))
+
+    @staticmethod
+    def _core_internal_coordinates(query) -> "List[tuple]":
+        """The core's own bond distances, angles and dihedrals, as index tuples.
+
+        Derived from the CORE's bond graph, not from any one molecule, so the same
+        internal coordinates are defined for every molecule that matches -- which is
+        what makes the resulting columns comparable across a dataset.
+        """
+        nbrs = {a.GetIdx(): [n.GetIdx() for n in a.GetNeighbors()]
+                for a in query.GetAtoms()}
+        coords: "List[tuple]" = []
+        bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in query.GetBonds()]
+        for i, j in bonds:
+            coords.append(("distance", (i, j)))
+        for j, ns in nbrs.items():                      # angles i-j-k about each atom
+            for a in range(len(ns)):
+                for b in range(a + 1, len(ns)):
+                    coords.append(("angle", (ns[a], j, ns[b])))
+        for j, k in bonds:                              # dihedrals i-j-k-l about each bond
+            for i in nbrs[j]:
+                if i == k:
+                    continue
+                for l in nbrs[k]:
+                    if l in (j, i):
+                        continue
+                    coords.append(("dihedral", (i, j, k, l)))
+        return coords
+
+    def _core_geometry_values(self, query, match, symbols, xyz_coords) -> dict:
+        """Values of the core's internal coordinates for one molecule's geometry."""
+        from ..featurize.geometry import bond_angle, bond_distance, dihedral
+
+        fn = {"distance": bond_distance, "angle": bond_angle, "dihedral": dihedral}
+        units = {"distance": "A", "angle": "deg", "dihedral": "deg"}
+        out = {}
+        n = len(xyz_coords)
+        for kind, idxs in self._core_internal_coordinates(query)[:self.CORE_GEOM_CAP]:
+            real = [match[i] for i in idxs]
+            if any(r >= n for r in real):
+                continue
+            try:
+                val = fn[kind](xyz_coords, *real)
+            except Exception:
+                continue
+            if val is None:
+                continue
+            name = "core" + "_".join(str(i) for i in idxs) + "_" + kind
+            out[name] = (round(float(val), 4), units[kind])
+        return out
+
+    @staticmethod
+    def _linear_stats(values) -> "tuple":
+        import numpy as np
+        return round(float(np.mean(values)), 4), round(float(np.std(values)), 4)
+
+    @staticmethod
+    def _angular_stats(values_deg) -> "tuple":
+        """Circular mean and standard deviation, in degrees.
+
+        Dihedrals wrap at +/-180, so the arithmetic mean is wrong: +179 and -179 are
+        2 degrees apart but average to 0 with a std of 179. Averaging unit vectors
+        instead gives the right centre and a spread that reflects the real scatter.
+        """
+        import numpy as np
+
+        rad = np.radians(np.asarray(values_deg, dtype=float))
+        c, s = float(np.mean(np.cos(rad))), float(np.mean(np.sin(rad)))
+        mean = float(np.degrees(np.arctan2(s, c)))
+        r = min(1.0, (c * c + s * s) ** 0.5)
+        std = float(np.degrees((-2.0 * np.log(r)) ** 0.5)) if r > 1e-12 else 180.0
+        return round(mean, 4), round(min(std, 180.0), 4)
+
+    def _core_geometry_for(self, cid: Optional[str]):
+        """(symbols, coords) of a calc's first conformer, or None."""
+        from ..featurize.geometry import xyz_to_symbols_coords
+
+        confs = self._conformers_for(cid)
+        if not confs or not confs[0].get("xyz"):
+            return None
+        try:
+            return xyz_to_symbols_coords(confs[0]["xyz"])
+        except Exception:
+            return None
+
     def substructure_feature_columns(self, molecules: list):
         """Per-molecule MCS-core atomic features aligned to shared core positions:
         returns ({inchikey: {col: value}}, smarts). Column names are
@@ -1919,6 +2006,13 @@ class Services:
                 el = rdmol.GetAtomWithIdx(ai).GetSymbol()
                 for name, val in by_atom.get(ai, {}).items():
                     cols[f"core{pos}_{el}_{name}"] = val
+            # the core's own geometry: bond distances, angles and dihedrals, defined
+            # by the CORE graph so the columns line up across molecules
+            geom = self._core_geometry_for(m.get("calc_id"))
+            if geom is not None:
+                for name, (val, _units) in self._core_geometry_values(
+                        query, match, geom[0], geom[1]).items():
+                    cols[name] = val
             if cols:
                 out[m["inchikey"]] = cols
         return out, smarts
@@ -2043,6 +2137,8 @@ class Services:
         n_pos = query.GetNumAtoms()
         per_pos = [defaultdict(list) for _ in range(n_pos)]   # position -> name -> [values]
         elem_ct = [defaultdict(int) for _ in range(n_pos)]
+        geom_acc: dict = defaultdict(list)     # core internal coordinate -> values
+        geom_units: dict = {}
         matched = 0
         for m, smi in pairs:
             rdmol = Chem.MolFromSmiles(smi)
@@ -2062,6 +2158,12 @@ class Services:
                 elem_ct[pos][rdmol.GetAtomWithIdx(atom_idx).GetSymbol()] += 1
                 for name, val in by_atom.get(atom_idx, {}).items():
                     per_pos[pos][name].append(val)
+            geom = self._core_geometry_for(cid)
+            if geom is not None:
+                for name, (val, units) in self._core_geometry_values(
+                        query, match, geom[0], geom[1]).items():
+                    geom_acc[name].append(val)
+                    geom_units[name] = units
 
         positions = []
         for pos in range(n_pos):
@@ -2070,8 +2172,18 @@ class Services:
                             "std": round(float(np.std(v)), 5), "n": len(v)}
                      for name, v in per_pos[pos].items() if v}
             positions.append({"position": pos, "element": element, "features": feats})
+
+        geometry = []
+        for name, v in sorted(geom_acc.items()):
+            if not v:
+                continue
+            kind = name.rsplit("_", 1)[-1]
+            mean, std = self._angular_stats(v) if kind == "dihedral" else self._linear_stats(v)
+            geometry.append({"name": name, "kind": kind, "units": geom_units.get(name, ""),
+                             "mean": mean, "std": std, "n": len(v)})
         out = {"smarts": smarts, "source": source, "n_atoms": n_pos,
-               "n_molecules": len(pairs), "n_matched": matched, "positions": positions}
+               "n_molecules": len(pairs), "n_matched": matched, "positions": positions,
+               "geometry": geometry}
         if sampled:
             out["sampled"] = sampled
         if len(self._mcs_cache) > 64:                    # simple bound; drop and refill
@@ -2168,6 +2280,38 @@ class Services:
             self._mcs_cache.clear()
         self._mcs_cache[ckey] = out
         return out
+
+    def substructure_depiction(self, smarts: str) -> Optional[dict]:
+        """2D depiction of a core SMARTS with per-atom draw coordinates.
+
+        The atom order of ``MolFromSmarts`` is the core-POSITION order used by
+        substructure_features, so clicking atom i in the picture selects core
+        position i in the table."""
+        try:
+            from rdkit import Chem
+            from rdkit.Chem import rdDepictor
+            from rdkit.Chem.Draw import rdMolDraw2D
+
+            query = Chem.MolFromSmarts(smarts)
+            if query is None:
+                raise ValueError(f"invalid SMARTS: {smarts}")
+            rdDepictor.Compute2DCoords(query)
+            w, h = 300, 230
+            drawer = rdMolDraw2D.MolDraw2DSVG(w, h)
+            drawer.drawOptions().clearBackground = False
+            drawer.DrawMolecule(query)
+            drawer.FinishDrawing()
+            atoms = []
+            for i in range(query.GetNumAtoms()):
+                pt = drawer.GetDrawCoords(i)
+                atoms.append({"idx": i, "element": query.GetAtomWithIdx(i).GetSymbol(),
+                              "x": round(pt.x, 2), "y": round(pt.y, 2)})
+            return {"svg": drawer.GetDrawingText(), "width": w, "height": h,
+                    "atoms": atoms, "smarts": smarts}
+        except ValueError:
+            raise
+        except Exception:
+            return None
 
     def substructure_svg(self, smarts: str) -> str:
         """Render a SMARTS query as an SVG (for the common-substructure panel).
