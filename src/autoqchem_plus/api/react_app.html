@@ -262,7 +262,13 @@
   .feat-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:280px;overflow:auto;padding:2px}
   .feat-chips span{font-family:var(--mono);font-size:11px;color:var(--mut);background:var(--surface2);
     border:1px solid var(--line-s);border-radius:6px;padding:3px 8px;white-space:nowrap}
-  .grid2{display:grid;grid-template-columns:400px 1fr;gap:22px;align-items:start}
+  .grid2{display:grid;grid-template-columns:400px minmax(0,1fr);gap:22px;align-items:start}
+  /* both columns start at the same y, and neither may exceed the content width:
+     a wide table inside scrolls itself instead of stretching the grid track */
+  .grid2>*{margin-top:0;min-width:0}
+  /* `.card + .card` spaces STACKED cards, but grid siblings sit side by side, so it
+     pushed the right-hand column 22px below the left. Needs (0,3,0) to win. */
+  .grid2>.card+.card{margin-top:0}
   .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-bottom:22px}
   @media(max-width:1080px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
   /* ---- narrow screens: the 280px sidebar becomes a scrolling nav rail on top.
@@ -405,14 +411,18 @@
   .am-dot.on{fill:rgba(242,184,75,.4);stroke:var(--gold);stroke-width:1.5}
   tr.clk-atom{cursor:pointer} tr.clk-atom:hover td{background:var(--surface2)}
   tr.row-active td{background:var(--gold-soft) !important}
-  .row{display:flex;gap:12px}.row>*{flex:1}
+  .row{display:flex;gap:12px;align-items:flex-end}.row>*{flex:1;min-width:0}
+  .row>div>label{display:block;min-height:16px}   /* keep controls on one baseline */
   button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
     font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
-  /* Only PRIMARY buttons get the accent hover. Buttons that carry their own surface
-     (cards, pickers, chips, icon buttons) were being filled accent-blue on hover --
-     unreadable in light mode -- because a bare `.cls{}` rule loses to `button:hover`.
-     Add new surface-carrying button classes here. */
-  button:not(.conf-item):not(.molcard):not(.tp-field):not(.tp-opt):not(.pill):not(.dm-combo):not(.linkbtn):not(.modal-x):not(.t-x):not(.retry-btn):not(.fchip):not(.themebtn):not(.del-mol):not(.echip):hover{background:var(--acc-d)}
+  button:hover{background:var(--acc-d)}
+  /* A button that carries its OWN surface must restate it on hover, or the primary
+     `button:hover` above fills it accent-blue behind dark text. `.cls:hover` (0,2,0)
+     beats `button:hover` (0,1,1); a `:not()` chain does NOT work here -- each :not()
+     adds a class of specificity, so it silently overrode `button.sec:hover` too. */
+  .tp-field:hover{background:transparent}
+  .linkbtn:hover,.modal-x:hover,.toast .t-x:hover{background:none}
+  .retry-btn:hover,.echip:hover{background:var(--surface2)}
   button.sec{background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none}
   button.sec:hover{background:var(--hover);border-color:var(--mut)}
   .struct{margin-top:16px;background:#fff;border-radius:12px;height:190px;display:flex;align-items:center;justify-content:center;overflow:hidden}
@@ -513,6 +523,8 @@
   .core-pic img{width:100%;background:#fff;border-radius:11px;padding:6px}
   .core-tbl{flex:1;min-width:320px;max-height:420px;overflow:auto}
   .core-f{display:inline-block;margin-right:12px;white-space:nowrap;font-size:12px}
+  /* the upload control is a <label>, so match the inputs' height on the same row */
+  .upload-btn{display:inline-flex;align-items:center;padding:0 14px;height:48px;border-radius:var(--rs)}
   .dl-off{opacity:.45;cursor:not-allowed}
   .molcard{font:inherit;color:inherit;text-align:left;margin:0;display:block;width:164px;border:1px solid var(--line);border-radius:12px;padding:11px;background:var(--surface2);cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
   /* .molcard is a <button>, so it inherits `button:hover{background:var(--acc-d)}` --
@@ -1630,14 +1642,19 @@ function App(){
   </div>`;
   // batch/campaign management, folded into the Calculate page (was its own tab)
   const campaignForm=html`        <p className="mut" style=${{margin:'0 0 14px',fontSize:'13px'}}>Upload a CSV (or paste) of SMILES to featurize every molecule with one engine. Header <span className="mono">smiles[,name,tags]</span> optional; one SMILES per line otherwise. Scales to thousands — the cluster runs them and this page tracks progress live.</p>
-        <div className="row">
-          <div style=${{flex:'1 1 220px'}}><label>Campaign name</label>
-            <input placeholder="e.g. amide library v1" value=${campName} onInput=${e=>setCampName(e.target.value)}/></div>
-          <div style=${{flex:'0 0 170px'}}><label>Engine</label>
+        <div><label>Campaign name</label>
+          <input placeholder="e.g. amide library v1" value=${campName} onInput=${e=>setCampName(e.target.value)}/></div>
+        <div className="row" style=${{marginTop:'12px'}}>
+          <div><label>Engine</label>
             <select value=${campEngine} onChange=${e=>{setCampEngine(e.target.value);setPreflight(null);}}>
               ${engines.map(en=>html`<option key=${en} value=${en}>${engDisplay(en)}</option>`)}</select></div>
-          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
-            <label className="sec" style=${{width:'auto',margin:0,padding:'10px 14px',cursor:'pointer'}}>⬆ CSV file
+          <div><label>Conformers</label>
+            <select value=${confSource} onChange=${e=>{setConfSource(e.target.value);setPreflight(null);}}>
+              <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
+          <div style=${{flex:'0 0 92px'}}><label>Max. # confs</label>
+            <input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>
+          <div style=${{flex:'0 0 auto'}}><label>${'\u00a0'}</label>
+            <label className="sec upload-btn" style=${{width:'auto',margin:0,cursor:'pointer'}}>⬆ CSV file
               <input type="file" accept=".csv,.smi,.txt" style=${{display:'none'}} onChange=${onCsvFile}/></label></div>
         </div>
         <div style=${{marginTop:'12px'}}><label>SMILES (CSV or one per line)</label>
@@ -1801,9 +1818,9 @@ function App(){
           ${mol&&(isAdmin||!molHasData(mol))&&html`<button className="del-mol" onClick=${delMol} title=${isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}>🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`}
           <div className="row" style=${{marginTop:'6px'}}>
             <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
-            <div><label>Conformer source</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
+            <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
               <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
-            <div style=${{flex:'0 0 130px'}}><label>Maximum conformers per molecule</label><input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>
+            <div style=${{flex:'0 0 118px'}}><label>Max. # confs</label><input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>
           </div>
           ${+nConf>1?html`<div className="hint" style=${{marginTop:'4px'}}>Runs the engine on ${nConf} conformers and Boltzmann-averages the descriptors.</div>`:''}
           ${isDFT(engine)?html`<div>
@@ -2042,7 +2059,9 @@ function App(){
             <span className="chip" style=${p.is_public?{background:'var(--acc-soft)',color:'var(--acc-l)'}:{}}>${p.is_public?'public':'private'}</span>
             ${(p.shared_with||[]).length?html`<span className="chip">shared ×${p.shared_with.length}</span>`:''}</div>
           ${user&&html`<div style=${{marginTop:'10px',display:'flex',gap:'7px'}}>
-            <button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>addToProject(p.id)}>+ molecule</button>
+            <button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}}
+              disabled=${!mol} title=${mol?`Add ${mol.canonical_smiles||mol.inchikey} — the molecule currently open`:'Open a molecule from the Dataset first'}
+              onClick=${()=>addToProject(p.id)}>${mol?html`+ add ${mol.formula||'molecule'}`:'+ molecule'}</button>
             ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
           </div>`}
         </div>`):html`<div className="empty">No projects yet.</div>`}</div>
@@ -2147,7 +2166,9 @@ function App(){
         ${profiles.length?profiles.map(p=>{const t=cpTest[p.id];return html`<div key=${p.id} className="molcard" style=${{width:'auto',marginBottom:'10px',cursor:'default'}}>
           <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:'10px'}}>
             <div><b>${p.label}</b> ${p.is_default?html`<span className="chip">default</span>`:''} <span className="mut mono" style=${{fontSize:'12px'}}>${p.username}@${p.host} · ${p.scheduler.toUpperCase()}</span>
-              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>${p.verified_at?html`<span className="energy">✓ verified</span>`:'not verified yet'}${t&&t!=='testing'&&t.ok?` · ${t.hostname} · engines: ${(t.engines||[]).join(', ')||'none found'}`:''}${t&&t!=='testing'&&!t.ok?html` · <span style=${{color:'#c0392b'}}>${t.error}</span>`:''}</div></div>
+              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>${p.verified_at?html`<span className="energy">✓ verified</span>`:'not verified yet'}${t&&t!=='testing'&&t.ok?html` · ${t.hostname}${(t.engines||[]).length
+                ?html` · engines on PATH: ${(t.engines||[]).join(', ')}`
+                :html` · <span title="Clusters that expose software through environment modules show nothing on the bare login PATH. Jobs load the modules they need, so this does not mean the engines are missing.">no engines on the login PATH — normal for module-based clusters</span>`}`:''}</div>
             <div style=${{display:'flex',gap:'6px',flexWrap:'wrap'}}>
               <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>testProfile(p.id)}>${t==='testing'?'Testing…':'Test'}</button>
               ${!p.is_default?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>setDefaultProfile(p.id)}>Make default</button>`:''}
