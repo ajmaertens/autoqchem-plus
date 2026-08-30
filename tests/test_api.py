@@ -2092,3 +2092,31 @@ def test_dft_run_with_no_energy_is_not_recorded_as_done():
     assert c["status"] == "failed", f"a DFT run with no energy must not be 'done' (got {c})"
     assert c["failure_kind"] == "missing_output"
     assert c["energy_h"] is None
+
+
+def test_failure_excerpt_keeps_every_log_not_just_the_last(tmp_path):
+    """The excerpt is budgeted ACROSS the logs.
+
+    It used to take a full-size tail from each file, join them, then truncate the
+    JOIN -- so the last file won and the first was cut away. For ORCA that meant
+    the NMR job's cascade failure survived while job.out, carrying the main job's
+    real error, was discarded: the one log needed to diagnose the run.
+    """
+    services = Services()
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "job.out").write_text("A" * 8000 + "\nMAIN_JOB_REAL_ERROR\n")
+    (out / "nmr.out").write_text("B" * 8000 + "\nNMR_CASCADE_SYMPTOM\n")
+
+    class R:
+        output_dir = str(out)
+        stderr_path = None
+        stdout_path = None
+        exit_code = 1
+        detail = "nonzero exit"
+
+    services._capture_failure("calc-x", R())
+    log = services._failure_logs["calc-x"]["log"]
+    assert "MAIN_JOB_REAL_ERROR" in log, "the main job's error must survive"
+    assert "NMR_CASCADE_SYMPTOM" in log
+    assert "job.out" in log and "nmr.out" in log
