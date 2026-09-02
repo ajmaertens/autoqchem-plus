@@ -492,3 +492,36 @@ def test_distinct_functionals_never_share_a_level_of_theory_string():
     assert level_of_theory("wB97X-D4", "def2-SVP") != gauss
     # but the SAME functional spelled two ways still unifies
     assert level_of_theory("wB97XD", "def2SVP") == level_of_theory("wB97X-D", "def2-SVP")
+
+
+def test_dft_walltime_default_is_12h_and_reaches_the_scheduler(tmp_path):
+    """2 h killed the largest molecules mid-TD-DFT.
+
+    Trp/Arg/Tyr in a 20-amino-acid Gaussian campaign all died with their logs cut
+    off while excitation roots were still converging -- a scheduler kill, not a
+    Gaussian error. The walltime has to reach the submit script to matter.
+    """
+    from autoqchem_plus.engines import GaussianEngine, ORCAEngine
+    from autoqchem_plus.engines.base import DFT_WALLTIME
+
+    assert DFT_WALLTIME == "12:00:00"
+    assert GaussianEngine().walltime == "12:00:00"
+    assert ORCAEngine().walltime == "12:00:00"
+
+    xyz = tmp_path / "m.xyz"
+    xyz.write_text("2\n\nO 0 0 0\nH 0 0 0.97\n")
+    for eng, sub in ((GaussianEngine(properties=True), "g"), (ORCAEngine(properties=True), "o")):
+        d = tmp_path / sub
+        d.mkdir()
+        (d / "m.xyz").write_text(xyz.read_text())
+        spec = eng.build_jobspec(str(d / "m.xyz"), str(d))
+        assert spec.resources["walltime"] == "12:00:00", eng.name
+
+    # and the SGE submit script actually carries the spec's walltime as h_rt,
+    # rather than the executor's own much shorter default
+    import inspect
+
+    from autoqchem_plus.execute.remote import SGEExecutor
+    src = inspect.getsource(SGEExecutor)
+    assert 'walltime = spec.resources.get("walltime"' in src
+    assert "h_rt={walltime}" in src
