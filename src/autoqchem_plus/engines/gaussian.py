@@ -16,6 +16,8 @@ from .base import Engine, EngineOutput
 from .inputs import read_xyz
 
 # "SCF Done:  E(RPBE1PBE) =  -76.3255743200     A.U. after ..."
+from .base import DFT_WALLTIME
+
 SCF_DONE_RE = re.compile(r"SCF Done:\s+E\(\S+\)\s*=\s*(-?\d+\.\d+)")
 
 
@@ -187,7 +189,7 @@ class GaussianEngine(Engine):
                  pop: Optional[str] = None, properties: bool = False,
                  linked: bool = False, sp_basis: str = "def2TZVPP",
                  solvent: Optional[str] = "dichloromethane", solvation: Optional[str] = "SMD",
-                 tddft: bool = True, slot_mem: str = "6G", walltime: str = "02:00:00"):
+                 tddft: bool = True, slot_mem: str = "6G", walltime: str = DFT_WALLTIME):
         self.binary = binary
         self.method = method
         self.basis = basis

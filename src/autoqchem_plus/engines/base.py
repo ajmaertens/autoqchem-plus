@@ -28,6 +28,12 @@ from ..execute import (
 )
 
 
+#: Walltime requested for a DFT job. The default was 2 h, which killed the
+#: largest molecules mid-TD-DFT (Trp/Arg/Tyr in a 20-amino-acid campaign).
+#: Override per deployment with AQP_DFT_WALLTIME (scheduler HH:MM:SS).
+DFT_WALLTIME = os.environ.get("AQP_DFT_WALLTIME", "12:00:00")
+
+
 @dataclass
 class EngineOutput:
     """Normalized engine result, independent of which engine produced it."""

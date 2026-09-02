@@ -14,6 +14,8 @@ from ..execute import JobResult, JobSpec
 from .base import Engine, EngineOutput
 from .inputs import read_xyz
 
+from .base import DFT_WALLTIME
+
 FINAL_SP_RE = re.compile(
     r"FINAL\s+SINGLE\s+POINT\s+ENERGY\s+(-?\d+\.\d+(?:[Ee][+-]?\d+)?)", re.IGNORECASE
 )
@@ -208,7 +210,7 @@ class ORCAEngine(Engine):
                  solvent: Optional[str] = "CH2Cl2", solvation: Optional[str] = "SMD",
                  nprocs: int = 4, tddft: bool = True, linked: bool = False,
                  properties: bool = False, sp_properties: bool = False,
-                 slot_mem: str = "6G", walltime: str = "02:00:00"):
+                 slot_mem: str = "6G", walltime: str = DFT_WALLTIME):
         self.binary = binary
         self.method = method
         self.opt_basis = opt_basis
