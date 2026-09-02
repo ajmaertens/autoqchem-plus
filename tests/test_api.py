@@ -2150,3 +2150,83 @@ def test_single_conformer_has_full_boltzmann_population():
     _seed("calc-two", [{"energy_h": -21.0, "xyz": "x"}, {"energy_h": -20.999, "xyz": "y"}])
     w = [r["boltzmann_weight"] for r in services.conformers_with_populations("calc-two")]
     assert all(x is not None for x in w) and abs(sum(w) - 1.0) < 1e-3
+
+
+def test_status_is_not_running_until_work_reaches_the_cluster():
+    """"running" must mean a cluster job, not "a worker picked this up".
+
+    A campaign starts CAMPAIGN_CONCURRENCY workers at once, and _run_calc used to
+    set RUNNING on its first line -- before the workdir, the level of theory, or
+    RDKit conformer generation. A 20-molecule campaign therefore reported 8 jobs
+    running the instant it launched, while the cluster queue was still empty.
+    """
+    import sys
+    import time
+
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
+
+    seen = []
+
+    class SlowEngine(Engine):
+        name = "xtb"
+        kind = "xtb"
+
+        def build_jobspec(self, input_xyz, workdir, **o):
+            # by the time a jobspec is built we ARE dispatching to the executor
+            seen.append("dispatch")
+            return JobSpec(name="stub", workdir=workdir, metadata={"engine": "xtb"},
+                           command=[sys.executable, "-c", "print('TOTAL ENERGY  -5.07 Eh')"])
+
+        def parse(self, result, workdir):
+            from autoqchem_plus.engines.xtb import parse_energy
+            import os
+            t = (open(result.stdout_path).read()
+                 if result.stdout_path and os.path.isfile(result.stdout_path) else "")
+            return EngineOutput(engine="xtb", energy_h=parse_energy(t))
+
+    services = Services(known_engines=("xtb",), executor=LocalExecutor(),
+                        engines={"xtb": SlowEngine()})
+    client = TestClient(create_app(services))
+    client.post("/molecules", json={"canonical_smiles": "CCO"})
+    ik = client.get("/molecules").json()[0]["inchikey"]
+    cid = client.post("/calculations", json={"inchikey": ik, "engine": "xtb"}).json()["id"]
+
+    # the row must never be 'running' before the engine was asked for a jobspec
+    for _ in range(200):
+        c = client.get(f"/calculations/{cid}").json()
+        if c["status"] == "running":
+            assert seen, "'running' was set before anything was dispatched"
+        if c["status"] in ("done", "failed"):
+            break
+        time.sleep(0.02)
+    assert c["status"] == "done" and c["energy_h"] is not None
+
+
+def test_campaign_concurrency_is_configurable():
+    """The cap on simultaneous cluster jobs was hardcoded at 8.
+
+    Read in a SUBPROCESS: the value is bound at import time, and reloading the
+    services module in-process swaps the class objects other tests already hold.
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    APP_ROOT = Path(__file__).resolve().parents[1]
+    code = ("import sys; sys.path.insert(0, 'src');"
+            "from autoqchem_plus.api.services import Services;"
+            "print(Services.CAMPAIGN_CONCURRENCY)")
+    def concurrency(env_value):
+        env = dict(os.environ)
+        env.pop("AQP_CAMPAIGN_CONCURRENCY", None)
+        if env_value is not None:
+            env["AQP_CAMPAIGN_CONCURRENCY"] = env_value
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                             text=True, env=env, cwd=str(APP_ROOT))
+        assert out.returncode == 0, out.stderr
+        return int(out.stdout.strip())
+
+    assert concurrency(None) == 8            # default unchanged
+    assert concurrency("24") == 24           # and the env var is honoured

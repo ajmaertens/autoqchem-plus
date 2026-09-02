@@ -1100,8 +1100,11 @@ class Services:
     # --- campaigns: batch featurization of many molecules -------------------------
     #: a submitted/running calc older than this (minutes) is flagged as stalled
     STALL_MINUTES = 180
-    #: max concurrent calcs a campaign worker drives (bounds cluster + thread load)
-    CAMPAIGN_CONCURRENCY = 8
+    #: Max concurrent calcs a campaign worker drives (bounds cluster + thread load).
+    #: Each worker drives ONE molecule and runs its conformers sequentially, so this
+    #: is also the ceiling on simultaneous cluster jobs. Raise it via
+    #: AQP_CAMPAIGN_CONCURRENCY if your scheduler will take more.
+    CAMPAIGN_CONCURRENCY = int(os.environ.get("AQP_CAMPAIGN_CONCURRENCY", "8"))
 
     @staticmethod
     def _lot_preview(engine: str, opts: dict) -> str:
@@ -1376,8 +1379,14 @@ class Services:
             record.spec.metadata["progress"] = {"stage": stage, "pct": round(float(pct), 3),
                                                  "label": label}
         try:
+            # NB: the row is NOT marked RUNNING here. Everything up to the first
+            # _run_geometry is local work (workdir, level of theory, RDKit conformer
+            # generation), so claiming "running" made a campaign report 8 running
+            # jobs the instant it launched while the cluster queue was still empty.
+            # RUNNING is set where a job is actually dispatched; until then the live
+            # `progress` field carries the real stage ("Preparing", "Generating N
+            # conformers"), which is what the progress bar reads.
             _prog("prep", 0.02, "Preparing")
-            record.status = _JS.RUNNING
             workdir = os.path.join(self.run_root, calc_id)
             os.makedirs(workdir, exist_ok=True)
             engine_obj = self._engines[engine]
@@ -1414,6 +1423,7 @@ class Services:
 
             if n_conf <= 1:
                 _prog("geometry", 0.2, "Optimizing geometry")
+                record.status = _JS.RUNNING          # now it really is on the cluster
                 xyz = os.path.join(workdir, "mol.xyz")
                 smiles_to_xyz(smiles, xyz, calc_id)
                 out, out_dir, result = self._run_geometry(engine_obj, workdir, xyz, bkw, record, executor)
@@ -1492,9 +1502,23 @@ class Services:
             record.spec.metadata.pop("progress", None)   # terminal -> the bar reads from status
             record.status = status                # terminal now; energy already set
         except Exception as exc:                       # never let a worker thread die silently
+            import traceback
             record.spec.metadata.pop("progress", None)
             record.status = _JS.FAILED
             record.detail = f"{type(exc).__name__}: {exc}"
+            # Without this the row was 'failed' with NO failure_kind and NO
+            # diagnostics at all -- the one failure mode the user cannot act on.
+            record.failure_kind = _FK.MISSING_OUTPUT
+            self._failure_logs[calc_id] = {
+                "exit_code": None,
+                "detail": f"the app's worker raised before the engine finished: {record.detail}"[:500],
+                "log": traceback.format_exc()[-self.FAILURE_LOG_CHARS:],
+            }
+            if self.store is not None:
+                try:
+                    self.store.put_state("failure_logs", self._failure_logs)
+                except Exception:
+                    pass
 
     #: how much of an engine log to keep for a failed job
     FAILURE_LOG_CHARS = int(os.environ.get("AQP_FAILURE_LOG_CHARS", "4000"))
