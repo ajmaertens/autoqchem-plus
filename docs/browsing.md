@@ -72,3 +72,18 @@ Options:
 
 The export covers the current selection, including any search, substructure or method
 filter. One export is limited to 5,000 molecules; narrow the selection if you hit that.
+
+## Export the structures
+
+**Download structures** gives the same selection's 3D geometries as a zip:
+
+- `structures/<InChIKey>.xyz` — one multi-frame XYZ per molecule (Å). Choose **all
+  conformers** or the **lowest-energy conformer only**. Each frame's comment line reads
+  `<InChIKey> <calc id> conf=<i> E=<energy> Eh | <level of theory>`.
+- `manifest.csv` — every molecule in the selection, the run its structures came from, and
+  why a molecule has no file (`failed`, `no result`, `no geometry`).
+- `README.txt` — the version, the date and the selection.
+
+Each molecule's structures come from the same run as its row in the descriptor CSV, so
+the two exports line up. Molecules from the legacy corpus carry the one geometry that was
+stored for them.
