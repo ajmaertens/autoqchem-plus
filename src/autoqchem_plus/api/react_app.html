@@ -2666,12 +2666,11 @@ function App(){
       <div className="side-foot">${(()=>{const ac=((profiles.find(p=>p.is_default)||{}).label)||clusterName;
         return ac?html`<span className="on"><i></i>${ac} · ready</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>No default cluster</span>`;})()}
         <div style=${{marginTop:'6px'}}><a href="/guide">Documentation</a></div>
+        <div style=${{marginTop:'4px'}}><a href="/docs" target="_blank" rel="noopener" title="FastAPI's reference page -- opens beside the app">API docs ↗</a></div>
         ${appVer?html`<div className="ver" title=${[`Auto-QChem+ ${appVer.version}`,appVer.commit&&`build ${appVer.commit}${appVer.dirty?' (uncommitted changes)':''}`,
             appVer.built_at&&`deployed ${new Date(appVer.built_at).toLocaleString()}`].filter(Boolean).join('\n')}>
           <a href="/guide#changelog">v${appVer.version}</a>${appVer.commit?html` · <span className="mono">${appVer.commit}${appVer.dirty?'*':''}</span>`:''}
-          ${appVer.built_at?html`<div className="mut">${new Date(appVer.built_at).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})}</div>`:''}</div>`:''}
-        <!-- the API reference is FastAPI's own page, with no way back: open it beside the app -->
-        <div style=${{marginTop:'4px'}}><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></div></div>
+          ${appVer.built_at?html`<div className="mut">${new Date(appVer.built_at).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})}</div>`:''}</div>`:''}</div>
     </aside>
     <div>
       <div className="topbar">
