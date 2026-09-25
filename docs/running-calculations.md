@@ -41,7 +41,13 @@ On **Calculate**:
   everything and shows what will run before anything is submitted.
 
 The job queue shows live status per job — queued, running, done or failed — with the level
-of theory each one used.
+of theory each one used. The queue is yours alone: you see your own jobs and campaigns,
+nobody else's, and nobody sees yours. Finished results on public molecules join the shared
+corpus and are browsable by everyone on the Dataset page, without who ran them.
+
+Molecules you add to a **private project** are staged privately to you — including after
+you run the project as a campaign — and stay out of the shared corpus until you publish
+them through Moderation.
 
 ## 4. When something fails
 

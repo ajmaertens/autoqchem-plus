@@ -169,6 +169,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                     "this deployment has no shared compute — log in and attach your own "
                     "cluster in Compute settings to run jobs"))
 
+    def _require_visible_calc(calc_id: str, user: Optional[str]) -> None:
+        """404 a calculation the caller may not see: someone else's unfinished job,
+        or any run on a molecule staged out of their sight."""
+        if not services.calc_visible(calc_id, user):
+            raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
+
     @app.get("/health", response_model=Health)
     def health():
         return Health(version=__version__, engines=list(services.known_engines),
@@ -238,6 +244,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             rows = services.project_campaign_rows(pid, user)
         except ProjectNotFound:
             raise HTTPException(status_code=404, detail=f"project {pid} not found")
+        except Forbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
         if not rows:
             raise HTTPException(status_code=400,
                                 detail="this project has no molecules to featurize")
@@ -245,7 +253,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             return services.submit_campaign(body.name or services.get_project(pid, user)["name"],
                                             rows, body.engine, body.workflow,
                                             conformer_source=body.conformer_source,
-                                            options=body.options, owner=user)
+                                            options=body.options, owner=user,
+                                            stage_private=services.project_is_private(pid))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -379,13 +388,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     # --- molecules: read open ---
     @app.get("/molecules", response_model=List[MoleculeOut])
-    def list_molecules():
-        return services.list_molecules()
+    def list_molecules(user: Optional[str] = Depends(current_user)):
+        return services.list_molecules(viewer=services.viewer_for(user))
 
     @app.get("/molecules/{inchikey}", response_model=MoleculeOut)
-    def get_molecule(inchikey: str):
+    def get_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):
         try:
-            return services.get_molecule(inchikey)
+            return services.get_visible_molecule(inchikey, services.viewer_for(user))
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
 
@@ -467,33 +476,41 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         )
 
     @app.get("/calculations", response_model=List[CalculationOut])
-    def list_calculations(limit: int = 200, inchikey: Optional[str] = None):
+    def list_calculations(limit: int = 200, inchikey: Optional[str] = None,
+                          user: Optional[str] = Depends(current_user)):
         # Always bounded: the corpus holds tens of thousands of legacy calcs, so an
         # unbounded dump is a multi-MB, multi-second response that the job queue must
         # never fetch (use /calculations/summary for totals). limit<=0 used to mean
         # "no limit" and returned the whole corpus.
+        # The queue is the caller's own jobs (everyone's for an admin); see
+        # services.list_calculations for the per-molecule rule.
         return services.list_calculations(limit=max(1, min(int(limit), MAX_CALC_PAGE)),
-                                          inchikey=inchikey)
+                                          inchikey=inchikey, user=user)
 
     @app.get("/calculations/summary")
-    def calculations_summary():
-        """Total count + per-status breakdown, without serializing every row."""
-        return services.calculations_summary()
+    def calculations_summary(scope: str = "mine", user: Optional[str] = Depends(current_user)):
+        """Total count + per-status breakdown, without serializing every row.
+        scope=mine -> the caller's job queue; scope=corpus -> completed public runs."""
+        return services.calculations_summary(user=user, scope=scope)
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
-    def get_calculation(calc_id: str):
+    def get_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
         try:
-            return services.calculation_row(calc_id)
+            return services.calculation_row(calc_id, user=user)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
 
     @app.get("/calculations/{calc_id}/diagnostics")
-    def calc_diagnostics(calc_id: str):
+    def calc_diagnostics(calc_id: str, user: Optional[str] = Depends(current_user)):
         """What the engine actually said when a job failed.
 
         The failure glossary tells the user to read the raw log; without this there
-        was nothing to read -- the executor fetched it and the app dropped it."""
+        was nothing to read -- the executor fetched it and the app dropped it.
+        Owner/admin only: a raw log carries cluster paths and usernames."""
         try:
+            rec = services.get_calculation(calc_id)
+            if not services.owns_calc(rec, user):
+                raise KeyError(calc_id)
             return services.failure_diagnostics(calc_id)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
@@ -509,6 +526,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def retry_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
         _require_compute(user)
         try:
+            if not services.owns_calc(services.get_calculation(calc_id), user):
+                raise KeyError(calc_id)               # someone else's job: not yours to see
             return services.retry_calculation(calc_id, user=user)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
@@ -540,14 +559,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                                            options=body.options)
 
     @app.get("/campaigns")
-    def list_campaigns():
-        return services.list_campaigns()          # summaries (counts only) -> scales to 1000s
+    def list_campaigns(user: Optional[str] = Depends(current_user)):
+        # the caller's own campaigns (all for an admin); summaries -> scales to 1000s
+        return services.list_campaigns_for(user)
 
     @app.delete("/campaigns/{camp_id}", dependencies=[Depends(require_api_key)])
     def delete_campaign(camp_id: str, user: Optional[str] = Depends(current_user)):
         """Remove a campaign AND the calculations it submitted. The molecules stay in
         the corpus -- they may belong to other campaigns and datasets too."""
         try:
+            if not services.can_see_campaign(camp_id, user):
+                raise KeyError(camp_id)
             camp = services.campaign_summary(camp_id)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"campaign {camp_id} not found")
@@ -558,10 +580,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return services.delete_campaign(camp_id)
 
     @app.get("/campaigns/live")
-    def campaign_live():
+    def campaign_live(user: Optional[str] = Depends(current_user)):
         """Live view of a standalone cluster campaign (the dataset-build driver):
         current job-level activity (AQP_CAMPAIGN_LIVE) + per-workflow molecule
-        completion (AQP_CAMPAIGN_RESULTS). Lets a long batch show up in the web UI."""
+        completion (AQP_CAMPAIGN_RESULTS). Lets a long batch show up in the web UI.
+        The driver is the operator's and its rows carry SMILES, so on a per-user
+        deployment it is admin only (an open shared-compute box shows everyone)."""
+        if not (services.is_admin(user) or services.anonymous_compute):
+            return {"active": False, "live": None, "workflows": {}}
         import json as _json
         import os as _os
         from collections import Counter
@@ -614,8 +640,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"active": bool(live or workflows), "live": live, "workflows": workflows}
 
     @app.get("/campaigns/{cid}")
-    def get_campaign(cid: str):
+    def get_campaign(cid: str, user: Optional[str] = Depends(current_user)):
         try:
+            if not services.can_see_campaign(cid, user):
+                raise KeyError(cid)
             return services.campaign_summary(cid)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
@@ -624,6 +652,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def retry_campaign(cid: str, user: Optional[str] = Depends(current_user)):
         _require_compute(user)
         try:
+            if not services.can_see_campaign(cid, user):
+                raise KeyError(cid)
             return services.retry_campaign(cid)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
@@ -814,8 +844,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
     @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
-    def molecule_svg(inchikey: str):
+    def molecule_svg(inchikey: str, user: Optional[str] = Depends(current_user)):
         try:
+            mol = services.get_visible_molecule(inchikey, services.viewer_for(user))
             svg = services.molecule_svg(inchikey)
         except MoleculeNotFound:
             raise HTTPException(status_code=404, detail=f"molecule {inchikey} not found")
@@ -824,7 +855,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         # transient failure) must NOT be cached immutably, or a browser keeps showing
         # it after the render is fixed -> re-fetch it next load instead.
         placeholder = "structure unavailable" in svg
-        cache = "no-store" if placeholder else "public, max-age=31536000, immutable"
+        cache = ("no-store" if placeholder else
+                 # a staged molecule's picture must not sit in a shared cache
+                 "public, max-age=31536000, immutable" if mol.get("visibility", "public") == "public"
+                 else "private, max-age=3600")
         return Response(content=svg, media_type="image/svg+xml",
                         headers={"Cache-Control": cache})
 
@@ -858,7 +892,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # which also returns level_of_theory / conformer_source); no duplicate here.
 
     @app.get("/calculations/{calc_id}/descriptors", include_in_schema=True)
-    def get_descriptors(calc_id: str):
+    def get_descriptors(calc_id: str, user: Optional[str] = Depends(current_user)):
+        _require_visible_calc(calc_id, user)
         try:
             rows = services.get_descriptors(calc_id)
         except KeyError:
@@ -870,8 +905,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         }
 
     @app.get("/calculations/{calc_id}/depiction")
-    def calc_depiction(calc_id: str):
+    def calc_depiction(calc_id: str, user: Optional[str] = Depends(current_user)):
         """2D depiction + per-atom coords for the clickable-atom overlay."""
+        _require_visible_calc(calc_id, user)
         try:
             dep = services.calc_depiction(calc_id)
         except KeyError:
@@ -879,7 +915,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return dep or {"svg": None, "atoms": []}
 
     @app.get("/calculations/{calc_id}/conformers")
-    def get_conformers(calc_id: str):
+    def get_conformers(calc_id: str, user: Optional[str] = Depends(current_user)):
+        _require_visible_calc(calc_id, user)
         try:
             confs = services.conformers_with_populations(calc_id)
         except KeyError:
@@ -887,7 +924,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"calculation": calc_id, "conformers": confs}
 
     @app.post("/calculations/{calc_id}/geometry")
-    def measure_geometry(calc_id: str, req: GeometryMeasureIn):
+    def measure_geometry(calc_id: str, req: GeometryMeasureIn, user: Optional[str] = Depends(current_user)):
+        _require_visible_calc(calc_id, user)
         try:
             results = services.measure_geometry(
                 calc_id, [m.model_dump() for m in req.measurements], conformer=req.conformer)
@@ -898,7 +936,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"calculation": calc_id, "measurements": results}
 
     @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
-    def get_descriptors_csv(calc_id: str):
+    def get_descriptors_csv(calc_id: str, user: Optional[str] = Depends(current_user)):
+        _require_visible_calc(calc_id, user)
         try:
             csv_text = services.descriptors_csv(calc_id)
         except KeyError:
@@ -907,7 +946,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
 
     @app.get("/calculations/{calc_id}/manifest.json", include_in_schema=False)
-    def get_calc_manifest(calc_id: str):
+    def get_calc_manifest(calc_id: str, user: Optional[str] = Depends(current_user)):
+        _require_visible_calc(calc_id, user)
         try:
             manifest = services.calculation_manifest(calc_id)
         except KeyError:
@@ -917,9 +957,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_manifest.json"'})
 
     @app.get("/calculations/{calc_id}/conformers.xyz", include_in_schema=False)
-    def get_calc_xyz(calc_id: str):
+    def get_calc_xyz(calc_id: str, user: Optional[str] = Depends(current_user)):
         """Conformer geometries as a multi-frame XYZ -- the format QM tooling reads
         directly, and what the Molecule page offers instead of SDF."""
+        _require_visible_calc(calc_id, user)
         try:
             confs = services.conformers_with_populations(calc_id)
         except KeyError:
@@ -932,7 +973,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_conformers.xyz"'})
 
     @app.get("/calculations/{calc_id}/conformers.sdf", include_in_schema=False)
-    def get_calc_sdf(calc_id: str):
+    def get_calc_sdf(calc_id: str, user: Optional[str] = Depends(current_user)):
+        _require_visible_calc(calc_id, user)
         try:
             sdf = services.conformers_sdf(calc_id)
         except KeyError:

@@ -598,6 +598,19 @@ let authToken=localStorage.getItem('aqp_token')||null;
 const api=(p,o={})=>{const h={...(o.headers||{})};if(authToken)h.Authorization='Bearer '+authToken;
   return fetch(p,{...o,headers:h}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});};
 const badge=s=>html`<span className=${'badge b-'+s}><span className="dot"></span>${s}</span>`;
+// A molecule's 2D picture. A staged (private) molecule's picture is served only to
+// its contributor, and an <img> can't send the bearer token -- so a plain, cacheable
+// <img> first, and on a 404 for a signed-in viewer one authenticated re-fetch.
+const _molImgCache=new Map();
+function MolImg({ik,alt='',style,lazy=true}){
+  const [src,setSrc]=useState(()=>_molImgCache.get(ik)||`/molecules/${ik}/svg`);
+  useEffect(()=>{setSrc(_molImgCache.get(ik)||`/molecules/${ik}/svg`);},[ik]);
+  const onError=()=>{ if(!authToken||src.startsWith('blob:'))return;
+    fetch(`/molecules/${ik}/svg`,{headers:{Authorization:'Bearer '+authToken}})
+      .then(r=>r.ok?r.blob():null).then(b=>{if(!b)return;const u=URL.createObjectURL(b);_molImgCache.set(ik,u);setSrc(u);})
+      .catch(()=>{}); };
+  return html`<img loading=${lazy?'lazy':'eager'} alt=${alt} src=${src} style=${style} onError=${onError}/>`;
+}
 
 // ---- line icons (Minimals-style) ----
 const I={
@@ -877,7 +890,7 @@ function SeriesMap({data}){
           <table className="seriesmap"><thead><tr><th className="sm-corner">molecule</th>
             ${positions.map(p=>html`<th key=${p.position}>core${p.position}<div className="mut">${p.element}</div></th>`)}</tr></thead>
             <tbody>${mols.map((m,i)=>html`<tr key=${m.inchikey} className=${'sm-row'+(refIk===m.inchikey?' sm-ref':'')+(focus===m.inchikey?' sm-focus':'')} onClick=${()=>setFocus(m.inchikey)}>
-              <td className="sm-mol"><div className="sm-thumb"><img loading="lazy" alt="" src=${`/molecules/${m.inchikey}/svg`}/></div><span className="mono">${short(m.inchikey)}</span></td>
+              <td className="sm-mol"><div className="sm-thumb"><${MolImg} ik=${m.inchikey}/></div><span className="mono">${short(m.inchikey)}</span></td>
               ${positions.map((p,pi)=>{const v=M[i][pi];const d=(v!=null&&base[pi]!=null)?v-base[pi]:null;
                 return html`<td key=${pi} className="sm-cell" style=${{background:color(v,pi)}}
                   onMouseMove=${e=>show(e,p,v,d)} onMouseLeave=${hide}>${v==null?'':v.toFixed(3)}</td>`;})}
@@ -1096,7 +1109,8 @@ function App(){
   const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
   const [mlipModel,setMlipModel]=useState('uma-s');
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
-  const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // totals without shipping 50k rows
+  const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // the viewer's own queue totals
+  const [corpusSummary,setCorpusSummary]=useState({total:0,done:0,counts:{}}); // completed public runs (dashboard)
   const RECENT_CALCS=200;   // the job queue shows the most-recent N; totals come from the summary
   const [calcFilter,setCalcFilter]=useState('all'); const [calcQ,setCalcQ]=useState('');
   const [detail,setDetail]=useState(null); const [confIx,setConfIx]=useState(0);
@@ -1156,6 +1170,7 @@ function App(){
   useEffect(()=>{ if(isAdmin)loadModeration(); else setModQueue([]); },[isAdmin]);
   const pollCalcs=useCallback(()=>{api('/calculations?limit='+RECENT_CALCS).then(setCalcs).catch(()=>{});
     api('/calculations/summary').then(setCalcSummary).catch(()=>{});},[]);
+  useEffect(()=>{ api('/calculations/summary?scope=corpus').then(setCorpusSummary).catch(()=>{}); },[]);
   const retryCalc=async(id,e)=>{if(e)e.stopPropagation();setRetrying(r=>({...r,[id]:true}));
     try{await api('/calculations/'+id+'/retry',{method:'POST'});pollCalcs();}
     catch(err){toast('Retry failed: '+err.message);}
@@ -1197,7 +1212,8 @@ function App(){
   const cs=calcSummary.counts||{};
   const inFlight=(cs.created||0)+(cs.submitted||0)+(cs.running||0);
   const watching=!!(LIVE_VIEWS[view]&&(inFlight>0||campLive||campBusy));
-  useEffect(()=>{ pollCalcs(); },[pollCalcs]);          // one load so the counts are right
+  // The queue and campaigns are the viewer's own, so they change with who is signed in.
+  useEffect(()=>{ pollCalcs(); loadCampaigns(); loadCampLive(); },[pollCalcs,user]);
   const wasWatching=useRef(false);
   useEffect(()=>{ if(!watching){
       // Settle on the terminal state. `watching` is derived from the summary the
@@ -1529,7 +1545,7 @@ function App(){
   const fcalcs=calcs.filter(c=>(calcFilter==='all'||c.status===calcFilter)
     &&(!cq||(c.id+' '+c.engine+' '+(c.inchikey||'')+' '+(c.remote_job_id||'')).toLowerCase().includes(cq)));
   const calcCard=html`<section className="card">
-    <div className="jobs-head"><h2>Job queue</h2>${calcSummary.total?html`<span className="ct">${calcSummary.total.toLocaleString()}</span>`:''}
+    <div className="jobs-head"><h2>${isAdmin?'Job queue · all users':'Your jobs'}</h2>${calcSummary.total?html`<span className="ct">${calcSummary.total.toLocaleString()}</span>`:''}
       ${calcs.length?html`<input className="calc-search" style=${{marginLeft:'auto'}} placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
     ${calcs.length?html`
       <div className="fchips">
@@ -1575,7 +1591,8 @@ function App(){
               aria-label=${'Delete calculation '+c.id} onClick=${e=>delCalc(c.id,e)}>✕</button></td>`:''}</tr>`;})
           :html`<tr><td colSpan=${isAdmin?"11":"10"} className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
       <div className="hint">${fcalcs.length} of ${calcs.length} shown${calcSummary.total>calcs.length?html` · most recent ${calcs.length} of ${calcSummary.total.toLocaleString()} total runs`:''} · click a row for its 3D structure + descriptors.</div>`
-      :html`<div className="empty">No jobs yet — submit a molecule or a batch to fill the queue.</div>`}
+      :html`<div className="empty">${user?'No jobs yet — submit a molecule or a batch to fill the queue.'
+        :'Your jobs appear here once you sign in. Everyone’s finished results are in the Dataset.'}</div>`}
   </section>`;
 
   const ENG_ORDER={gaussian:0,orca:1,xtb:2,mlip:3,crest:4};
@@ -1924,15 +1941,14 @@ function App(){
           <div className="s-val"><${CountUp} value=${molTotal}/></div>
           <div className="s-foot">in the shared corpus</div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Calculations</span></div>
-          <div className="s-val"><${CountUp} value=${calcSummary.total}/></div>
-          <div className="s-foot">total runs</div>
-          <${StatusBar} counts=${calcSummary.counts||{}} total=${calcSummary.total}/></div>
+          <div className="s-val"><${CountUp} value=${corpusSummary.total}/></div>
+          <div className="s-foot">completed runs in the shared corpus</div></div>
         <div className="card stat"><div className="s-top"><span className="s-label">Datasets</span></div>
           <div className="s-val"><${CountUp} value=${tagList.length}/></div>
           <div className="s-foot">tagged collections${tagList.length?html` · <a className="link" style=${{cursor:'pointer'}} onClick=${()=>go('dataset')}>browse</a>`:''}</div></div>
       </div>
       ${calcs.length?html`<section className="card">
-        <div className="card-h"><h2>Recent calculations</h2><span className="ct">${calcSummary.total.toLocaleString()}</span>
+        <div className="card-h"><h2>${isAdmin?'Recent calculations · all users':'Your recent calculations'}</h2><span className="ct">${calcSummary.total.toLocaleString()}</span>
           <a className="link" style=${{marginLeft:'auto',cursor:'pointer'}} onClick=${()=>go('calculate')}>Open calculator →</a></div>
         <div className="calc-scroll" style=${{maxHeight:'360px'}}><table><thead><tr><th>ID</th><th>Engine</th><th>Status</th><th>Energy (Eh)</th></tr></thead>
           <tbody>${calcs.slice(0,15).map(c=>html`<tr key=${c.id} className="clk" tabIndex="0" role="button"
@@ -1941,7 +1957,7 @@ function App(){
             <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
             <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td></tr>`)}</tbody></table></div>
         <div className="hint">Showing the ${Math.min(15,calcs.length)} most recent · click a row for its 3D structure + descriptors.</div></section>`
-        :html`<section className="card"><div className="empty">No calculations yet — <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>add a molecule and submit one</a>.</div></section>`}
+        :user?html`<section className="card"><div className="empty">No calculations yet — <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>add a molecule and submit one</a>.</div></section>`:''}
     </div>`,
 
     calculate:html`<div>
@@ -1957,7 +1973,7 @@ function App(){
           <label>Dataset tags (comma-separated)</label><input value=${tags} placeholder="e.g. alcohols, demo" onInput=${e=>setTags(e.target.value)}/>
           <button onClick=${addMol}>Add / draw molecule</button>
           <div className="struct">${previewSmiles?html`<img src=${`/render/svg?smiles=${encodeURIComponent(previewSmiles)}`} alt="structure preview"/>`
-            :mol?html`<img alt=${`Structure of ${mol.canonical_smiles||mol.inchikey}`} src=${`/molecules/${mol.inchikey}/svg`}/>`
+            :mol?html`<${MolImg} lazy=${false} ik=${mol.inchikey} alt=${`Structure of ${mol.canonical_smiles||mol.inchikey}`}/>`
             :html`<span className="mut">structure preview</span>`}</div>
           ${mol&&html`<div className="ident"><code>${mol.inchikey}</code> · ${mol.formula||''} · <span className="mono">${mol.canonical_smiles}</span></div>`}
           ${mol&&(isAdmin||!molHasData(mol))&&(()=>{
@@ -2020,7 +2036,7 @@ function App(){
         title=${m.canonical_smiles||m.inchikey}
         aria-label=${`Open ${m.canonical_smiles||m.inchikey}${m.formula?', '+m.formula:''}`}
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
-        <div className="thumb"><img loading="lazy" alt=${`Structure of ${m.canonical_smiles||m.inchikey}`} src=${`/molecules/${m.inchikey}/svg`}/></div>
+        <div className="thumb"><${MolImg} ik=${m.inchikey} alt=${`Structure of ${m.canonical_smiles||m.inchikey}`}/></div>
         <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
         <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${m.visibility==='private'?html`<span className="chip" style=${{background:'#fbeae7',color:'#c0392b'}}>staged</span>`:''}${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
       </button>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the Calculate tab.'}</div>`}</div>
@@ -2148,7 +2164,7 @@ function App(){
                   <div style=${{display:'flex',flexWrap:'wrap',gap:'10px'}}>${Object.entries(analytics.clusters.medoids).map(([lab,idx])=>{const ik=analytics.molecules&&analytics.molecules[idx];
                     return html`<div key=${lab} className="molcard" style=${{width:'112px',cursor:ik?'pointer':'default'}}
                       onClick=${()=>{if(ik){const m=dataset.find(d=>d.inchikey===ik);if(m){drawMol(m);if(m.calc_id)openDetail(m.calc_id);}}}}>
-                      <div className="thumb" style=${{height:'70px'}}>${ik?html`<img loading="lazy" alt="" src=${`/molecules/${ik}/svg`}/>`:''}</div>
+                      <div className="thumb" style=${{height:'70px'}}>${ik?html`<${MolImg} ik=${ik}/>`:''}</div>
                       <div className="mono" style=${{fontSize:'11px',marginTop:'5px'}}>cluster ${lab}</div></div>`;})}</div></div>`:''}
               </div>
             </div>
@@ -2216,13 +2232,13 @@ function App(){
           ${(p.molecules||[]).length?html`<div style=${{marginTop:'9px',display:'flex',flexWrap:'wrap',gap:'4px'}}>
             ${(p.molecules||[]).slice(0,8).map(ik=>html`<button key=${ik} type="button" className="pm-thumb"
               title=${'Open '+ik} aria-label=${'Open molecule '+ik} onClick=${()=>openProjectMol(ik)}>
-              <img loading="lazy" alt="" src=${`/molecules/${ik}/svg`}/></button>`)}
+              <${MolImg} ik=${ik}/></button>`)}
             ${p.molecules.length>8?html`<span className="mut" style=${{fontSize:'11.5px',alignSelf:'center'}}>+${p.molecules.length-8}</span>`:''}
           </div>`:html`<div className="mut" style=${{marginTop:'9px',fontSize:'11.5px'}}>Empty — open a molecule in the Dataset, then add it here.</div>`}
           ${user&&html`<div style=${{marginTop:'10px',display:'flex',gap:'7px',flexWrap:'wrap'}}>
-            <button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}}
+            ${(p.owner===user||(p.shared_with||[]).includes(user))&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}}
               disabled=${!mol} title=${mol?`Add ${mol.canonical_smiles||mol.inchikey} — the molecule currently open`:'Open a molecule from the Dataset first'}
-              onClick=${()=>addToProject(p.id)}>${mol?html`+ add ${mol.formula||'molecule'}`:'+ molecule'}</button>
+              onClick=${()=>addToProject(p.id)}>${mol?html`+ add ${mol.formula||'molecule'}`:'+ molecule'}</button>`}
             ${p.owner===user&&html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>shareProject(p.id)}>share</button>`}
             ${(p.owner===user||isAdmin)&&html`<button className="del-mol" style=${{margin:0,padding:'6px 11px',fontSize:'12px'}} onClick=${()=>delProject(p)}>delete</button>`}
           </div>`}
@@ -2240,7 +2256,8 @@ function App(){
                 title=${p.n_molecules?`Run a campaign tagged “${p.name}”`:'Add molecules first'}
                 onClick=${()=>runProjectCampaign(p)}>${pjBusy[p.id]==='run'?'Submitting…':'▶ Run campaign'}</button>
             </div>
-            <div className="pj-hint">The run is tagged <b>${p.name}</b> — that tag is the finished dataset.</div>
+            <div className="pj-hint">The run is tagged <b>${p.name}</b> — that tag is the finished dataset.${p.is_public?''
+              :' This project is private: its molecules stay visible only to you until you publish them through Moderation.'}</div>
           </div>`}
         </div>`):html`<div className="empty">No projects yet.</div>`}</div>
     </section>`,
@@ -2364,7 +2381,7 @@ function App(){
             <div><b>${s.submitter}</b> <span className="mut" style=${{fontSize:'12px'}}>requests to publish ${s.n} molecule${s.n===1?'':'s'} as</span> <span className="chip">${s.proposed_tag}</span> <b style=${{color:s.status==='approved'?'var(--acc-l)':s.status==='rejected'?'#c0392b':'var(--ink)'}}>${s.status}</b></div>
             ${s.note?html`<div className="mut" style=${{fontSize:'12px',marginTop:'3px'}}>“${s.note}”</div>`:''}
             ${s.reviewed_by?html`<div className="mut" style=${{fontSize:'11.5px',marginTop:'3px'}}>reviewed by ${s.reviewed_by}${s.decision_note?' — '+s.decision_note:''}</div>`:''}
-            <div style=${{display:'flex',flexWrap:'wrap',gap:'6px',marginTop:'8px'}}>${(s.inchikeys||[]).slice(0,12).map(ik=>html`<div key=${ik} style=${{width:'62px',height:'46px',background:'#fff',borderRadius:'6px',overflow:'hidden'}}><img loading="lazy" alt="" src=${`/molecules/${ik}/svg`} style=${{width:'100%',height:'100%',objectFit:'contain'}}/></div>`)}${s.n>12?html`<span className="mut" style=${{fontSize:'12px',alignSelf:'center'}}>+${s.n-12}</span>`:''}</div>
+            <div style=${{display:'flex',flexWrap:'wrap',gap:'6px',marginTop:'8px'}}>${(s.inchikeys||[]).slice(0,12).map(ik=>html`<div key=${ik} style=${{width:'62px',height:'46px',background:'#fff',borderRadius:'6px',overflow:'hidden'}}><${MolImg} ik=${ik} style=${{width:'100%',height:'100%',objectFit:'contain'}}/></div>`)}${s.n>12?html`<span className="mut" style=${{fontSize:'12px',alignSelf:'center'}}>+${s.n-12}</span>`:''}</div>
           </div>
           ${s.status==='pending'?html`<div style=${{display:'flex',flexDirection:'column',gap:'6px',minWidth:'170px'}}>
             <input value=${tag} onInput=${e=>setModTag({...modTag,[s.id]:e.target.value})} placeholder="tag on publish" style=${{padding:'7px 10px'}}/>

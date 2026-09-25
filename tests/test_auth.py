@@ -202,8 +202,11 @@ def test_run_a_campaign_from_a_project():
     r = c.post(f"/projects/{proj['id']}/campaign", json={"engine": "xtb"}, headers=alice)
     assert r.status_code == 202
     assert r.json()["name"] == "AJM_test"           # defaulted from the project
-    # and the molecules are now browsable under that tag
-    assert c.get("/dataset/molecules?tag=AJM_test").json()["total"] == 2
+    # the molecules are browsable under that tag -- by alice: the project is
+    # private, so they stay staged out of the shared corpus until published
+    assert c.get("/dataset/molecules?tag=AJM_test&scope=mine",
+                 headers=alice).json()["total"] == 2
+    assert c.get("/dataset/molecules?tag=AJM_test").json()["total"] == 0
 
     empty = c.post("/projects", json={"name": "empty"}, headers=alice).json()
     assert c.post(f"/projects/{empty['id']}/campaign", json={"engine": "xtb"},

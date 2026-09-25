@@ -94,6 +94,8 @@ class Calculation(Base):
     # queue / detail can show them without reconstructing from the method row.
     level_of_theory = Column(String)
     conformer_source = Column(String)
+    # who ran it -- the job queue is per-user, so ownership must survive a restart
+    submitted_by = Column(String)
     created_at = Column(DateTime, default=datetime.utcnow)
     molecule = relationship("Molecule", back_populates="calculations")
     method = relationship("Method")
