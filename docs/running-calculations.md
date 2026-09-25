@@ -9,6 +9,11 @@ account and yours do not run on anyone else's.
 **Create account** in the top bar. An account gives you projects, the ability to stage your
 own molecules, and compute settings.
 
+Creating an account means accepting the [acceptable-use & data-sharing agreement](terms.md):
+research use, your cluster under your responsibility, private data kept private until you
+publish it, and datasets you generate shared once the work is published. Accounts created
+before the agreement existed are asked to accept it once, before their next run.
+
 ## 2. Connect your cluster
 
 Go to **Compute** and add a cluster. Supported schedulers:

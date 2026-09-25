@@ -29,7 +29,8 @@ PAGES = [("index.md", "Overview"),
          ("browsing.md", "Browsing & exporting"),
          ("running-calculations.md", "Running calculations"),
          ("api.md", "REST API"),
-         ("descriptor_coverage.md", "Descriptor coverage")]
+         ("descriptor_coverage.md", "Descriptor coverage"),
+         ("terms.md", "Acceptable use & data sharing")]
 
 
 def sources() -> "list[tuple[str, str, str]]":

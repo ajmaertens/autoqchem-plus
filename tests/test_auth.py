@@ -37,10 +37,10 @@ def test_userstore_register_login():
 
 def test_register_login_me():
     c = _client()
-    r = c.post("/auth/register", json={"username": "bob", "password": "pw"})
+    r = c.post("/auth/register", json={"accept_terms": True, "username": "bob", "password": "pw"})
     assert r.status_code == 200
     token = r.json()["token"]
-    assert c.post("/auth/register", json={"username": "bob", "password": "x"}).status_code == 400
+    assert c.post("/auth/register", json={"accept_terms": True, "username": "bob", "password": "x"}).status_code == 400
     assert c.post("/auth/login", json={"username": "bob", "password": "bad"}).status_code == 401
     me = c.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200 and me.json()["username"] == "bob"
@@ -50,7 +50,7 @@ def test_register_login_me():
 # --- projects: ownership, sharing, public, access control ---
 
 def _auth(c, name):
-    tok = c.post("/auth/register", json={"username": name, "password": "pw"}).json()["token"]
+    tok = c.post("/auth/register", json={"accept_terms": True, "username": name, "password": "pw"}).json()["token"]
     return {"Authorization": f"Bearer {tok}"}
 
 

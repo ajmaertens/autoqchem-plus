@@ -135,7 +135,7 @@ def test_submit_without_compute_409_not_a_phantom_job():
 def test_submit_without_compute_409_for_logged_in_user_too():
     services = _browse_only_services()
     client = TestClient(create_app(services))
-    token = client.post("/auth/register", json={"username": "ada", "password": "pw"}).json()["token"]
+    token = client.post("/auth/register", json={"accept_terms": True, "username": "ada", "password": "pw"}).json()["token"]
     h = {"Authorization": f"Bearer {token}"}
     client.post("/molecules", json=MOL, headers=h)
     r = client.post("/calculations", json={"inchikey": MOL["inchikey"], "engine": "xtb"}, headers=h)
@@ -927,7 +927,7 @@ def test_admin_can_delete_data_molecule(monkeypatch):
     services = Services()
     ik = _mol_with_data(services)
     client = TestClient(create_app(services))
-    tok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    tok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
     hdr = {"Authorization": f"Bearer {tok}"}
     assert client.get("/auth/me", headers=hdr).json()["is_admin"] is True
     # Admin clears the PERMISSION gate (a non-admin gets 403 here). The completed
@@ -1173,7 +1173,7 @@ def test_compute_profiles_api(monkeypatch):
     from autoqchem_plus.execute.remote import SSHRemote
     monkeypatch.setattr(SSHRemote, "run", lambda self, script: (0, "login1\nENGINE:gaussian\n", ""))
     client = TestClient(create_app(Services()))
-    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    tok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
 
     assert any(p["name"] == "hoffman2" for p in client.get("/compute/presets").json())
@@ -1199,7 +1199,7 @@ def test_submit_without_compute_profile_409(monkeypatch):
     services = Services()                              # no app-wide executor -> public-like
     ik = services.add_molecule({"canonical_smiles": "CCO"})["inchikey"]
     client = TestClient(create_app(services))
-    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    tok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
 
     r = client.post("/calculations", json={"inchikey": ik, "engine": "xtb"}, headers=h)
@@ -1248,7 +1248,7 @@ def test_dataset_scope_api():
     services = Services()
     services.add_molecule({"canonical_smiles": "CCO"})                       # public
     client = TestClient(create_app(services))
-    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    tok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
     client.post("/molecules", json={"canonical_smiles": "CCN"}, headers=h)   # alice -> private
     assert client.get("/dataset/molecules").json()["total"] == 1            # public hides it
@@ -1304,7 +1304,7 @@ def test_submission_request_and_withdraw():
 def test_submissions_api():
     services = Services()
     client = TestClient(create_app(services))
-    tok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    tok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
     client.post("/molecules", json={"canonical_smiles": "CCO"}, headers=h)       # staged private
 
@@ -1357,8 +1357,8 @@ def test_admin_moderation_queue_api(monkeypatch):
     ik = services.add_molecule({"canonical_smiles": "CCO"}, contributor="alice")["inchikey"]
     services.create_submission("alice", {"kind": "molecules", "ref": [ik], "proposed_tag": "t"})
     client = TestClient(create_app(services))
-    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
-    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    atok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
 
     assert client.get("/admin/submissions", headers={"Authorization": f"Bearer {atok}"}).status_code == 403
     q = client.get("/admin/submissions", headers={"Authorization": f"Bearer {btok}"}).json()
@@ -1373,7 +1373,7 @@ def test_delete_gate_private_vs_public(monkeypatch):
     """A private molecule is deletable only by its owner; public no-data by anyone."""
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
-    services.register_user("boss", "pw")                                  # admin flag set on register
+    services.register_user("boss", "pw", accept_terms=True)                                  # admin flag set on register
     priv = services.add_molecule({"canonical_smiles": "CCCCN"}, contributor="alice")["inchikey"]
     pub = services.add_molecule({"canonical_smiles": "CCO"})["inchikey"]   # public, no data
     assert services.can_delete_molecule(priv, "alice") is True             # own staging
@@ -1789,7 +1789,7 @@ def test_signed_in_user_can_write_when_an_api_key_is_configured():
     # the machine path still works
     assert client.post("/molecules", json=MOL, headers={"X-API-Key": "secret"}).status_code == 201
     # and so does a signed-in user, with no key
-    token = client.post("/auth/register", json={"username": "ada", "password": "pw"}).json()["token"]
+    token = client.post("/auth/register", json={"accept_terms": True, "username": "ada", "password": "pw"}).json()["token"]
     r = client.post("/molecules", json={"canonical_smiles": "CCC"},
                     headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 201, r.text
@@ -1893,7 +1893,7 @@ def test_delete_calculation_gate_matches_the_parent_molecule(monkeypatch):
     is admin-only, so a signed-in stranger cannot prune the shared corpus."""
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
-    services.register_user("boss", "pw")
+    services.register_user("boss", "pw", accept_terms=True)
     ik = _mol_with_data(services)                      # public, has a calc
     assert services.can_delete_calculation("calc-seeded-1", "bob") is False
     assert services.can_delete_calculation("calc-seeded-1", "boss") is True
@@ -1904,7 +1904,7 @@ def test_delete_calculation_endpoint(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     client = TestClient(create_app(services))
-    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
     ik = _mol_with_data(services)
     hdr = {"Authorization": f"Bearer {btok}"}
 
@@ -1920,7 +1920,7 @@ def test_delete_calculation_refuses_a_signed_in_stranger(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     client = TestClient(create_app(services))
-    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    atok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     _mol_with_data(services)
     r = client.delete("/calculations/calc-seeded-1",
                       headers={"Authorization": f"Bearer {atok}"})
@@ -1934,7 +1934,7 @@ def test_molecule_delete_refuses_while_completed_calcs_exist(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     client = TestClient(create_app(services))
-    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
     hdr = {"Authorization": f"Bearer {btok}"}
     ik = _mol_with_data(services)                       # one DONE calc
 
@@ -1954,7 +1954,7 @@ def test_molecule_delete_still_allowed_with_only_failed_calcs(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     client = TestClient(create_app(services))
-    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
     from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
     services.add_molecule({"inchikey": "FAILONLYXXXXXX-XXXXXXXXXX-N", "canonical_smiles": "CCO"})
     services._register_job("calc-f1", JobRecord(
@@ -1973,7 +1973,7 @@ def test_tag_list_is_scoped_to_what_the_viewer_can_browse():
     choosing it returned an empty dataset, which reads as data loss."""
     services = Services()
     client = TestClient(create_app(services))
-    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    atok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     hdr = {"Authorization": f"Bearer {atok}"}
     # a signed-in add is STAGED PRIVATE (moderation.md)
     client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["ajm_test"]}, headers=hdr)
@@ -1990,7 +1990,7 @@ def test_calc_row_carries_its_provenance():
     """The job queue's Source column: who submitted it, or which campaign."""
     services = Services()
     client = TestClient(create_app(services))
-    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    atok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["demo"]})
     ik = client.get("/molecules").json()[0]["inchikey"]
     services.submit_calculation(ik, "xtb", "single_point", user="alice")
@@ -2016,8 +2016,8 @@ def test_delete_tag_retires_the_label_not_the_data(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     client = TestClient(create_app(services))
-    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
-    atok = client.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
+    atok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     services.add_molecule({"inchikey": "TAGGEDXXXXXXXX-XXXXXXXXXX-N",
                            "canonical_smiles": "CCO", "tags": ["keep_me", "retire_me"]})
     ik = "TAGGEDXXXXXXXX-XXXXXXXXXX-N"
@@ -2037,7 +2037,7 @@ def test_delete_campaign_removes_its_jobs_but_keeps_the_molecules(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     client = TestClient(create_app(services))
-    btok = client.post("/auth/register", json={"username": "boss", "password": "pw"}).json()["token"]
+    btok = client.post("/auth/register", json={"accept_terms": True, "username": "boss", "password": "pw"}).json()["token"]
     services.submit_campaign("old_batch", [{"smiles": "CCO"}, {"smiles": "CCCO"}], "xtb")
     before = {m["inchikey"] for m in client.get("/molecules").json()}
     assert len(client.get("/calculations").json()) == 2

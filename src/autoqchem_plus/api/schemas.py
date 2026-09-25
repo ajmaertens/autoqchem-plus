@@ -98,6 +98,12 @@ class Credentials(BaseModel):
     password: str
 
 
+class RegisterIn(Credentials):
+    """Creating an account includes accepting the usage agreement (GET /terms)."""
+    accept_terms: bool = Field(default=False,
+                               description="accept the current acceptable-use & data-sharing agreement")
+
+
 class TokenOut(BaseModel):
     token: str
     username: str

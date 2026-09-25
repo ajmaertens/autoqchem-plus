@@ -32,6 +32,9 @@ class _User:
     salt: str
     pw_hash: str
     is_admin: bool = False
+    # the usage agreement this user accepted, and when (ISO, UTC)
+    terms_version: Optional[str] = None
+    terms_accepted_at: Optional[str] = None
 
 
 @dataclass
@@ -52,6 +55,20 @@ class UserStore:
     def is_admin(self, username: Optional[str]) -> bool:
         user = self._users.get(username) if username else None
         return bool(user and user.is_admin)
+
+    def accept_terms(self, username: str, version: str) -> None:
+        from datetime import datetime, timezone
+        if username in self._users:
+            self._users[username].terms_version = version
+            self._users[username].terms_accepted_at = datetime.now(timezone.utc).isoformat()
+
+    def terms_version(self, username: Optional[str]) -> Optional[str]:
+        user = self._users.get(username) if username else None
+        return user.terms_version if user else None
+
+    def terms_accepted_at(self, username: Optional[str]) -> Optional[str]:
+        user = self._users.get(username) if username else None
+        return user.terms_accepted_at if user else None
 
     def set_admin(self, username: str, is_admin: bool = True) -> None:
         if username in self._users:
@@ -76,11 +93,15 @@ class UserStore:
 
     def dump(self) -> dict:
         """Serialize users + sessions for durable persistence."""
-        return {"users": {u: {"salt": v.salt, "pw_hash": v.pw_hash, "is_admin": v.is_admin}
+        return {"users": {u: {"salt": v.salt, "pw_hash": v.pw_hash, "is_admin": v.is_admin,
+                              "terms_version": v.terms_version,
+                              "terms_accepted_at": v.terms_accepted_at}
                           for u, v in self._users.items()},
                 "tokens": dict(self._tokens)}
 
     def load(self, data: dict) -> None:
         for u, d in (data.get("users") or {}).items():
-            self._users[u] = _User(u, d["salt"], d["pw_hash"], is_admin=d.get("is_admin", False))
+            self._users[u] = _User(u, d["salt"], d["pw_hash"], is_admin=d.get("is_admin", False),
+                                   terms_version=d.get("terms_version"),
+                                   terms_accepted_at=d.get("terms_accepted_at"))
         self._tokens.update(data.get("tokens") or {})

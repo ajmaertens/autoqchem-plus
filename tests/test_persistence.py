@@ -167,7 +167,7 @@ def test_services_persist_and_hydrate_round_trip(tmp_path):
                       "atom_label": None, "value": -6.1, "units": "eV"}],
         conformers=[{"energy_h": -155.0, "xyz": "3\n\nC 0 0 0\nC 0 0 1.5\nO 0 0 3.0\n"}],
         energy_h=-155.0)
-    s1.register_user("alice", "pw123456")
+    s1.register_user("alice", "pw123456", accept_terms=True)
     s1.create_project("alice", "proj A", is_public=True)
 
     # a fresh Services on the same DB must rebuild the whole working set

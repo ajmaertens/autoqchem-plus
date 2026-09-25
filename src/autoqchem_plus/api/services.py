@@ -100,6 +100,11 @@ def _features_from_env() -> "FrozenSet[str]":
 #: spellings is what made an earlier batch die with a route-line syntax error.
 DEFAULT_FUNCTIONAL = {"gaussian": "wB97XD", "orca": "wB97X-D3"}
 
+#: The acceptable-use & data-sharing agreement (docs/terms.md). Bump it when the text
+#: changes: everyone is asked to accept the new version before their next run,
+#: cluster connection or submission. tests keep it in step with the document.
+TERMS_VERSION = "2026-09-25"
+
 #: What the method pickers offer, per engine, in each program's own keyword
 #: spelling. A pick-list, not a whitelist: "Custom…" in the UI sends any keyword
 #: that passes _METHOD_TOKEN. Solvents are (value, label) -- Gaussian and ORCA name
@@ -3039,11 +3044,34 @@ class Services:
         return buf.getvalue()
 
     # --- users / auth ---
-    def register_user(self, username: str, password: str) -> str:
+    def register_user(self, username: str, password: str, accept_terms: bool = False) -> str:
+        """Create an account. Accepting the current usage agreement is part of
+        creating one -- ValueError otherwise."""
+        if not accept_terms:
+            raise ValueError("accept the acceptable-use & data-sharing agreement to create an account")
         is_admin = username.strip() in self._admin_users
         token = self._users.register(username, password, is_admin=is_admin)   # -> token
+        self._users.accept_terms(username.strip(), TERMS_VERSION)
         self._persist_users()
         return token
+
+    def needs_terms(self, username: Optional[str]) -> bool:
+        """A signed-in user who hasn't accepted the CURRENT agreement (an account from
+        before it existed, or from before its last revision)."""
+        return username is not None and self._users.exists(username) \
+            and self._users.terms_version(username) != TERMS_VERSION
+
+    def accept_terms(self, username: str, version: str) -> None:
+        if version != TERMS_VERSION:
+            raise ValueError(f"the current agreement is version {TERMS_VERSION}; reload and accept that")
+        self._users.accept_terms(username, version)
+        self._persist_users()
+
+    def terms_status(self, username: Optional[str]) -> dict:
+        return {"terms_version": TERMS_VERSION,
+                "accepted_terms_version": self._users.terms_version(username),
+                "terms_accepted_at": self._users.terms_accepted_at(username),
+                "needs_terms": self.needs_terms(username)}
 
     def _apply_admin_users(self) -> None:
         """AQP_ADMIN_USERS is the source of truth for who is an admin. It used to be
