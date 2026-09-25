@@ -21,6 +21,7 @@ from .schemas import (
     CalculationOut,
     CampaignIn,
     Credentials,
+    RegisterIn,
     DatasetMolecule,
     GeometryMeasureIn,
     Health,
@@ -38,6 +39,7 @@ from .schemas import (
     TokenOut,
 )
 from .services import (
+    TERMS_VERSION,
     Forbidden,
     MissingFeatures,
     ModelNotFound,
@@ -129,6 +131,17 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="authentication required")
         return user
 
+    def require_terms(user: Optional[str] = Depends(current_user)) -> Optional[str]:
+        """Running work, connecting a cluster and submitting for publication are what
+        the usage agreement covers: a signed-in user must have accepted the current
+        version first. (Anonymous callers only reach these on an open deployment.)"""
+        if services.needs_terms(user):
+            raise HTTPException(
+                status_code=403,
+                detail=(f"accept the current usage agreement (version {TERMS_VERSION}) "
+                        "to run calculations, connect a cluster or submit data"))
+        return user
+
     def require_admin(user: str = Depends(require_user)) -> str:
         if not services.is_admin(user):
             raise HTTPException(status_code=403, detail="admin only")
@@ -184,9 +197,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     # --- auth ---
     @app.post("/auth/register", response_model=TokenOut)
-    def register(creds: Credentials):
+    def register(creds: RegisterIn):
         try:
-            token = services.register_user(creds.username, creds.password)
+            token = services.register_user(creds.username, creds.password,
+                                           accept_terms=creds.accept_terms)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return TokenOut(token=token, username=creds.username)
@@ -201,7 +215,23 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/auth/me")
     def me(user: str = Depends(require_user)):
-        return {"username": user, "is_admin": services.is_admin(user)}
+        return {"username": user, "is_admin": services.is_admin(user),
+                **services.terms_status(user)}
+
+    @app.get("/terms")
+    def terms():
+        """The current acceptable-use & data-sharing agreement: its version and where
+        to read it."""
+        return {"version": TERMS_VERSION, "url": "/guide#terms"}
+
+    @app.post("/auth/accept-terms")
+    def accept_terms(body: dict = Body(...), user: str = Depends(require_user)):
+        """Accept the current agreement (existing accounts, or after a revision)."""
+        try:
+            services.accept_terms(user, str(body.get("version") or ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        return services.terms_status(user)
 
     # --- projects / folders ---
     @app.post("/projects", response_model=ProjectOut, status_code=201)
@@ -234,7 +264,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=403, detail=str(exc))
 
     @app.post("/projects/{pid}/campaign", status_code=202,
-              dependencies=[Depends(require_api_key)])
+              dependencies=[Depends(require_api_key), Depends(require_terms)])
     def run_project_campaign(pid: str, body: ProjectCampaignIn,
                              user: str = Depends(require_user)):
         """Featurize every molecule in a project. The campaign's name becomes the
@@ -301,7 +331,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def list_compute_profiles(user: str = Depends(require_user)):
         return services.list_compute_profiles(user)
 
-    @app.post("/compute/profiles", status_code=201)
+    @app.post("/compute/profiles", status_code=201, dependencies=[Depends(require_terms)])
     def create_compute_profile(body: dict = Body(...), user: str = Depends(require_user)):
         try:
             return services.create_compute_profile(user, body)
@@ -346,7 +376,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def list_submissions(user: str = Depends(require_user)):
         return services.list_submissions(user)
 
-    @app.post("/submissions", status_code=201)
+    @app.post("/submissions", status_code=201, dependencies=[Depends(require_terms)])
     def create_submission(body: dict = Body(...), user: str = Depends(require_user)):
         try:
             return services.create_submission(user, body)
@@ -457,7 +487,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     # --- calculations: submit gated, status open ---
     @app.post("/calculations", response_model=CalculationOut, status_code=202,
-              dependencies=[Depends(require_api_key)])
+              dependencies=[Depends(require_api_key), Depends(require_terms)])
     def submit_calculation(calc: CalculationIn, user: Optional[str] = Depends(current_user)):
         _require_compute(user)
         try:
@@ -541,7 +571,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         from ..execute import failure_glossary
         return failure_glossary()
 
-    @app.post("/calculations/{calc_id}/retry", dependencies=[Depends(require_api_key)])
+    @app.post("/calculations/{calc_id}/retry", dependencies=[Depends(require_api_key), Depends(require_terms)])
     def retry_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
         _require_compute(user)
         try:
@@ -554,7 +584,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
 
     # --- campaigns: batch featurization of many molecules (CSV upload) ---
-    @app.post("/campaigns", status_code=202, dependencies=[Depends(require_api_key)])
+    @app.post("/campaigns", status_code=202, dependencies=[Depends(require_api_key), Depends(require_terms)])
     def create_campaign(body: CampaignIn, user: Optional[str] = Depends(current_user)):
         _require_compute(user)          # a batch with no cluster is the same silent no-op
         rows = parse_smiles_csv(body.csv)
@@ -670,7 +700,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
 
-    @app.post("/campaigns/{cid}/retry", dependencies=[Depends(require_api_key)])
+    @app.post("/campaigns/{cid}/retry", dependencies=[Depends(require_api_key), Depends(require_terms)])
     def retry_campaign(cid: str, user: Optional[str] = Depends(current_user)):
         _require_compute(user)
         try:

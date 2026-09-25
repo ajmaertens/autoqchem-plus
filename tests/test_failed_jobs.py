@@ -8,7 +8,7 @@ from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
 
 
 def _auth(c, name):
-    tok = c.post("/auth/register", json={"username": name, "password": "pw"}).json()["token"]
+    tok = c.post("/auth/register", json={"accept_terms": True, "username": name, "password": "pw"}).json()["token"]
     return {"Authorization": f"Bearer {tok}"}
 
 

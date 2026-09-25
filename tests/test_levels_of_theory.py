@@ -93,7 +93,7 @@ def test_runs_at_one_method_still_aggregate_together():
 def test_the_panel_uses_the_grids_scope():
     s = Services()
     c = TestClient(create_app(s))
-    tok = c.post("/auth/register", json={"username": "alice", "password": "pw"}).json()["token"]
+    tok = c.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     alice = {"Authorization": f"Bearer {tok}"}
     ik = c.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["set"]},
                 headers=alice).json()["inchikey"]                  # staged private

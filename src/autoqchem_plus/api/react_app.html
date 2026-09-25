@@ -124,6 +124,8 @@
   .modal form button[type=submit]{width:100%;margin-top:18px}
   .form-err{margin-top:12px;padding:9px 11px;border-radius:9px;font-size:12.5px;
     background:rgba(229,103,76,.12);border-left:3px solid var(--err);color:var(--ink)}
+  .agree{display:flex;gap:9px;align-items:flex-start;font-weight:400;font-size:12.5px;line-height:1.45;color:var(--mut);margin:14px 0 4px;cursor:pointer}
+  .agree input{width:auto;margin:2px 0 0;flex:0 0 auto}.agree a{color:var(--acc-l)}
   .modal-alt{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--mut)}
   .linkbtn{width:auto;margin:0;padding:0;background:none;border:0;color:var(--acc-l);font:inherit;
     font-weight:600;cursor:pointer;text-decoration:underline}
@@ -630,7 +632,10 @@ const {useState,useEffect,useRef,useCallback}=React;
 const html=htm.bind(React.createElement);
 let authToken=localStorage.getItem('aqp_token')||null;
 const api=(p,o={})=>{const h={...(o.headers||{})};if(authToken)h.Authorization='Bearer '+authToken;
-  return fetch(p,{...o,headers:h}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;});};
+  return fetch(p,{...o,headers:h}).then(async r=>{const j=await r.json().catch(()=>({}));
+    // a refusal for want of the current usage agreement: let the app ask for it
+    if(r.status===403&&/usage agreement/.test(j.detail||''))window.dispatchEvent(new Event('aqp-needs-terms'));
+    if(!r.ok)throw new Error(j.detail||r.status);return j;});};
 const badge=s=>html`<span className=${'badge b-'+s}><span className="dot"></span>${s}</span>`;
 // A molecule's 2D picture. A staged (private) molecule's picture is served only to
 // its contributor, and an <img> can't send the bearer token -- so a plain, cacheable
@@ -1068,7 +1073,27 @@ function Toasts({items,dismiss}){
 // to submit, no error surface, no label association, and on a phone it was most of the
 // header. Now a real modal with a form, inline errors, Escape/backdrop close and a
 // focus trap.
-function AuthDialog({mode,setMode,onClose,onSubmit,busy,err,uname,setUname,pw,setPw}){
+// For an account that hasn't accepted the CURRENT agreement (made before it existed,
+// or before its last revision). Browsing stays open; "Not now" just closes it.
+function TermsDialog({version,busy,onAccept,onClose}){
+  const [agree,setAgree]=useState(false);
+  return html`<div className="modal-back" onMouseDown=${e=>{if(e.target===e.currentTarget)onClose();}}>
+    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="terms-title"
+      onKeyDown=${e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
+      <div className="modal-h"><h2 id="terms-title">Usage agreement</h2>
+        <button className="modal-x" onClick=${onClose} aria-label="Close dialog">×</button></div>
+      <p className="mut" style=${{margin:'0 0 10px',fontSize:'13px'}}>Before you run calculations, connect a cluster or
+        submit data, please accept the Acceptable Use & Data Sharing Agreement (version <span className="mono">${version}</span>).
+        In short: research use only; your cluster, your responsibility; private data stays private until you publish it;
+        and datasets you generate here are strongly encouraged to be shared once the work is published.</p>
+      <p style=${{margin:'0 0 6px',fontSize:'13px'}}><a href="/guide#terms" target="_blank" rel="noopener">Read the full agreement ↗</a></p>
+      <label className="agree"><input type="checkbox" checked=${agree} onChange=${e=>setAgree(e.target.checked)}/>
+        <span>I have read and agree to the agreement.</span></label>
+      <button disabled=${busy||!agree} onClick=${onAccept}>${busy?'Saving…':'Accept'}</button>
+      <div className="modal-alt">Browsing, analysis and export don't need it — <button className="linkbtn" onClick=${onClose}>not now</button>.</div>
+    </div></div>`;
+}
+function AuthDialog({mode,setMode,onClose,onSubmit,busy,err,uname,setUname,pw,setPw,agree,setAgree}){
   const ref=useRef(); const firstRef=useRef(); const restore=useRef(null);
   useEffect(()=>{restore.current=document.activeElement;
     setTimeout(()=>{if(firstRef.current)firstRef.current.focus();},0);
@@ -1099,8 +1124,12 @@ function AuthDialog({mode,setMode,onClose,onSubmit,busy,err,uname,setUname,pw,se
         <label htmlFor="auth-pw">Password</label>
         <input id="auth-pw" type="password" value=${pw} autoComplete=${isReg?'new-password':'current-password'}
           onInput=${e=>setPw(e.target.value)}/>
+        ${isReg?html`<label className="agree">
+          <input type="checkbox" checked=${agree} onChange=${e=>setAgree(e.target.checked)}/>
+          <span>I have read and agree to the <a href="/guide#terms" target="_blank" rel="noopener">Acceptable Use & Data Sharing Agreement</a>,
+            including sharing datasets I generate once the work is published.</span></label>`:''}
         ${err?html`<div className="form-err" role="alert">${err}</div>`:''}
-        <button type="submit" disabled=${busy||!uname.trim()||!pw}>
+        <button type="submit" disabled=${busy||!uname.trim()||!pw||(isReg&&!agree)}>
           ${busy?'Working…':(isReg?'Create account':'Sign in')}</button>
       </form>
       <div className="modal-alt">
@@ -1189,6 +1218,9 @@ function parseHash(){
 // ---------- app ----------
 function App(){
   const [authOpen,setAuthOpen]=useState(null);   // null | 'login' | 'register'
+  const [agree,setAgree]=useState(false);
+  // the usage agreement: {version} while an existing account must (re)accept it
+  const [termsAsk,setTermsAsk]=useState(null); const [termsBusy,setTermsBusy]=useState(false);
   const [authErr,setAuthErr]=useState(''); const [authBusy,setAuthBusy]=useState(false);
   const [features,setFeatures]=useState(null);   // null = /health not answered yet
   const [exportMax,setExportMax]=useState(0);    // server's per-export molecule cap
@@ -1270,7 +1302,8 @@ function App(){
       setClusterName(h.executor||null);
       setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);}).catch(()=>setFeatures([]));
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
-    if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
+    if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);
+      if(m.needs_terms)setTermsAsk({version:m.terms_version});}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
   useEffect(()=>{ if(isAdmin)loadModeration(); else setModQueue([]); },[isAdmin]);
   const pollCalcs=useCallback(()=>{api('/calculations?limit='+RECENT_CALCS).then(setCalcs).catch(()=>{});
@@ -1564,15 +1597,25 @@ function App(){
     return '/export/descriptors.csv?'+p.toString();};
 
   const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();loadProfiles();loadSubmissions();
-    api('/auth/me').then(m=>setIsAdmin(!!m.is_admin)).catch(()=>setIsAdmin(false));};
+    api('/auth/me').then(m=>{setIsAdmin(!!m.is_admin);if(m.needs_terms)setTermsAsk({version:m.terms_version});})
+      .catch(()=>setIsAdmin(false));};
+  // a gated action refused for want of the agreement (api() broadcasts it)
+  useEffect(()=>{ const on=()=>api('/terms').then(t=>setTermsAsk({version:t.version})).catch(()=>{});
+    window.addEventListener('aqp-needs-terms',on); return()=>window.removeEventListener('aqp-needs-terms',on); },[]);
+  const acceptTerms=async()=>{ if(!termsAsk)return; setTermsBusy(true);
+    try{ await api('/auth/accept-terms',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({version:termsAsk.version})});
+      setTermsAsk(null); toast('Thanks — you can run calculations now.','ok'); }
+    catch(e){ toast('Could not save: '+e.message); }
+    finally{ setTermsBusy(false); } };
   const authAction=async(kind)=>{setAuthErr('');setAuthBusy(true);
     try{const r=await api('/auth/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({username:uname.trim(),password:pw})});
-      setToken(r.token,r.username);setUname('');setPw('');setAuthOpen(null);
+      body:JSON.stringify({username:uname.trim(),password:pw,...(kind==='register'?{accept_terms:agree}:{})})});
+      setToken(r.token,r.username);setUname('');setPw('');setAgree(false);setAuthOpen(null);
       toast(kind==='register'?`Welcome, ${r.username}.`:`Signed in as ${r.username}.`,'ok');}
     catch(e){setAuthErr(e.message||String(e));}      // inline, next to the field it concerns
     finally{setAuthBusy(false);}};
-  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setUser(null);setIsAdmin(false);setProfiles([]);setSubmissions([]);setDsScope('shared');loadProjects();};
+  const logout=()=>{authToken=null;localStorage.removeItem('aqp_token');setTermsAsk(null);setUser(null);setIsAdmin(false);setProfiles([]);setSubmissions([]);setDsScope('shared');loadProjects();};
   const loadProjects=()=>api('/projects').then(setProjects).catch(()=>setProjects([]));
   const loadPresets=()=>api('/compute/presets').then(setPresets).catch(()=>{});
   const loadProfiles=()=>{if(!authToken){setProfiles([]);return;}api('/compute/profiles').then(setProfiles).catch(()=>setProfiles([]));};
@@ -2603,7 +2646,9 @@ function App(){
     <${Toasts} items=${toasts} dismiss=${dismissToast}/>
     ${authOpen?html`<${AuthDialog} mode=${authOpen} setMode=${m=>{setAuthErr('');setAuthOpen(m);}}
       onClose=${()=>setAuthOpen(null)} onSubmit=${authAction} busy=${authBusy} err=${authErr}
-      uname=${uname} setUname=${setUname} pw=${pw} setPw=${setPw}/>`:''}
+      uname=${uname} setUname=${setUname} pw=${pw} setPw=${setPw} agree=${agree} setAgree=${setAgree}/>`:''}
+    ${termsAsk&&user&&!authOpen?html`<${TermsDialog} version=${termsAsk.version} busy=${termsBusy}
+      onAccept=${acceptTerms} onClose=${()=>setTermsAsk(null)}/>`:''}
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className="sidebar">
       <div className="brand"><div className="mark" aria-hidden="true">A</div><div className="name">Auto-QChem+<small>Molecular featurization</small></div></div>
