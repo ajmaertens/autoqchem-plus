@@ -145,6 +145,47 @@ METHOD_CATALOG = {
 _METHOD_TOKEN = re.compile(r"^[A-Za-z0-9()+,*\-_/ .=]{1,64}$")
 _GEOMETRY_MODES = ("optimize", "input")
 
+#: Kept from a run folder: what a chemist needs to read, reproduce or re-parse a run.
+#: Binary checkpoints / wavefunctions (.chk .gbw .densities, often 100s of MB) and
+#: scratch are not.
+OUTPUT_SUFFIXES = (".log", ".out", ".inp", ".gjf", ".com", ".xyz", ".txt", ".sh", ".err")
+OUTPUT_FILE_MAX = int(os.environ.get("AQP_OUTPUT_FILE_MAX_MB", "200")) * 1024 * 1024
+
+
+def _outputs_store_from_env():
+    """S3 in production (AQP_OUTPUTS_BUCKET), a local folder otherwise
+    (AQP_OUTPUTS_DIR), or nothing -- a run then keeps no outputs, as before."""
+    bucket = os.environ.get("AQP_OUTPUTS_BUCKET", "").strip()
+    if bucket:
+        try:
+            from ..persistence.blobs import S3BlobStore
+            return S3BlobStore(bucket, prefix=os.environ.get("AQP_OUTPUTS_PREFIX", "outputs"))
+        except Exception:
+            return None
+    folder = os.environ.get("AQP_OUTPUTS_DIR", "").strip()
+    if folder:
+        from ..persistence.blobs import FilesystemBlobStore
+        return FilesystemBlobStore(folder)
+    return None
+
+
+def scrub_output_text(text: str, *, user: Optional[str] = None, host: Optional[str] = None,
+                      paths: "tuple" = ()) -> str:
+    """Remove who ran a job and where: the cluster username (as a path segment or
+    user@), the login host and the run's scratch paths. Public runs' logs are
+    downloadable by anyone; the chemistry stays, the account details don't."""
+    for p in sorted({p.rstrip("/") for p in paths if p and len(p) > 3}, key=len, reverse=True):
+        text = text.replace(p, "<scratch>")
+    if host:
+        text = text.replace(host, "<cluster>")
+    if user and len(user) >= 2:
+        u = re.escape(user)
+        text = re.sub(rf"(?<=/){u}(?=/|\b)", "<user>", text)
+        text = re.sub(rf"\b{u}@", "<user>@", text)
+        text = re.sub(rf"(?<=[=:\s]){u}(?=\s|$)", "<user>", text, flags=re.M)
+    return text
+
+
 #: method-filter value meaning "this field was never recorded" -- a real filter,
 #: not "any". Dropping a null field from the filter used to widen it to every
 #: method, so a combo listed with 1 molecule opened as several.
@@ -170,6 +211,9 @@ class Services:
     engines: Optional[Dict[str, object]] = None      # engine name -> Engine instance
     run_root: Optional[str] = None                   # local dir for job workdirs
     store: Optional[object] = None                   # optional SqlStore for durability
+    #: where each finished run's engine outputs are archived (a BlobStore). None ->
+    #: from the environment: AQP_OUTPUTS_BUCKET (S3), else AQP_OUTPUTS_DIR, else off
+    outputs: Optional[object] = None
 
     def has_feature(self, name: str) -> bool:
         """Whether an optional feature area is enabled on this deployment."""
@@ -213,6 +257,8 @@ class Services:
         # read off its column names cost ~16s on the 52k corpus.
         self._feature_cols_cap = int(os.environ.get("AQP_FEATURE_COLS_CAP", "400"))
         self._engines = self.engines or {}
+        if self.outputs is None:
+            self.outputs = _outputs_store_from_env()
         self.run_root = self.run_root or tempfile.mkdtemp(prefix="aqp_runs_")
         self._counter = 0
 
@@ -309,6 +355,9 @@ class Services:
                 meta["conformer_source"] = calc["conformer_source"]
             if calc.get("submitted_by"):
                 meta["submitted_by"] = calc["submitted_by"]
+            if calc.get("outputs_blob"):
+                meta["outputs_blob"] = calc["outputs_blob"]
+                meta["outputs_bytes"] = calc.get("outputs_bytes")
             spec = JobSpec(name=cid, command=[calc.get("engine", "")], metadata=meta)
             rec = JobRecord(spec=spec, status=status,
                             executor=calc.get("executor") or "store",
@@ -1753,6 +1802,7 @@ class Services:
                     record.detail = ("the run produced no energy — the engine likely never "
                                      "executed (is it on the PATH / loaded by a module?)")
 
+            self._archive_outputs(calc_id, workdir, executor or self.executor)
             if self.store is not None:            # durable record of the finished calc
                 try:
                     # Persist the REAL outcome. This hardcoded "done", so a failed job
@@ -1769,7 +1819,9 @@ class Services:
                         conformers=self._conformers[calc_id],
                         level_of_theory=record.spec.metadata.get("level_of_theory"),
                         conformer_source=record.spec.metadata.get("conformer_source"),
-                        submitted_by=self.calc_owner(record))
+                        submitted_by=self.calc_owner(record),
+                        outputs_blob=record.spec.metadata.get("outputs_blob"),
+                        outputs_bytes=record.spec.metadata.get("outputs_bytes"))
                 except Exception as exc:
                     record.detail = f"persist warning: {exc}"
             record.failure_kind = failure_kind
@@ -1800,6 +1852,66 @@ class Services:
     FAILURE_LOG_CHARS = int(os.environ.get("AQP_FAILURE_LOG_CHARS", "4000"))
     #: how many failures to retain diagnostics for
     FAILURE_LOG_KEEP = int(os.environ.get("AQP_FAILURE_LOG_KEEP", "200"))
+
+    def _archive_outputs(self, calc_id: str, workdir: str, executor=None) -> None:
+        """Pack the run folder's logs, inputs and final geometries into one .tar.gz in
+        the outputs store and remember its key on the calc. Text is scrubbed of the
+        cluster account (see scrub_output_text). Best effort: a storage hiccup must
+        never fail a calculation that succeeded."""
+        import io
+        import tarfile
+        rec = self._jobs.get(calc_id)
+        if self.outputs is None or rec is None or not os.path.isdir(workdir):
+            return
+        remote = getattr(executor, "remote", None)
+        user = getattr(remote, "user", None)
+        host = getattr(remote, "host", None)
+        if host and "@" in host:
+            user, host = user or host.split("@", 1)[0], host.split("@", 1)[1]
+        paths = tuple(p for p in (getattr(executor, "scratch_base", None),
+                                  *getattr(executor, "_rundirs", {}).values()) if p)
+        buf = io.BytesIO()
+        n = 0
+        try:
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                for root, _dirs, files in os.walk(workdir):
+                    for fn in sorted(files):
+                        full = os.path.join(root, fn)
+                        if not fn.lower().endswith(OUTPUT_SUFFIXES) or fn.startswith("."):
+                            continue
+                        try:
+                            if os.path.getsize(full) > OUTPUT_FILE_MAX:
+                                continue
+                            with open(full, "rb") as f:
+                                data = f.read()
+                        except OSError:
+                            continue
+                        try:
+                            data = scrub_output_text(data.decode("utf-8"), user=user, host=host,
+                                                     paths=paths).encode("utf-8")
+                        except UnicodeDecodeError:
+                            pass
+                        rel = os.path.relpath(full, workdir)
+                        info = tarfile.TarInfo(f"{calc_id}/{rel}")
+                        info.size, info.mtime, info.mode = len(data), int(os.path.getmtime(full)), 0o644
+                        tar.addfile(info, io.BytesIO(data))
+                        n += 1
+            if not n:
+                return
+            blob = buf.getvalue()
+            key = self.outputs.put(blob)
+            rec.spec.metadata["outputs_blob"] = key
+            rec.spec.metadata["outputs_bytes"] = len(blob)
+        except Exception as exc:
+            rec.detail = ((rec.detail or "") + f" · outputs not archived: {exc}").strip(" ·")
+
+    def calc_outputs(self, calc_id: str) -> Optional[bytes]:
+        """The run's archived outputs (.tar.gz bytes), or None if none were kept."""
+        rec = self._jobs.get(calc_id)
+        key = rec.spec.metadata.get("outputs_blob") if rec is not None else None
+        if not key or self.outputs is None:
+            return None
+        return self.outputs.get(key)
 
     def _capture_failure(self, calc_id: str, result) -> None:
         """Keep why a job failed.
@@ -2234,6 +2346,7 @@ class Services:
             "campaign_id": m.get("campaign_id"),
             "campaign": (self._campaigns.get(m.get("campaign_id"), {}) or {}).get("name"),
             "tags": list((self._molecules.get(m.get("inchikey"), {}) or {}).get("tags") or []),
+            "outputs_bytes": m.get("outputs_bytes") if m.get("outputs_blob") else None,
         }
 
     # --- who may see a calculation -----------------------------------------------
@@ -2545,6 +2658,80 @@ class Services:
             return None
         return "\n".join([str(n), comment, *atoms]) + "\n"
 
+    def _export_calcs(self, molecules: list, level_of_theory: Optional[str] = None,
+                      conformer_source: Optional[str] = None) -> "Dict[str, str]":
+        """inchikey -> the one run a file export uses for it: the newest completed run
+        at one method -- the same run as the molecule's descriptor-CSV row."""
+        chosen = {}
+        for m in molecules:
+            cids = self.feature_calc_ids(m["inchikey"], level_of_theory, conformer_source)
+            if not cids:
+                # a completed run whose descriptors never landed still has files
+                cids = [c for c in self._calc_ids_for_method(m["inchikey"], level_of_theory,
+                                                             conformer_source)
+                        if self._jobs.get(c) is not None and self._is_success(self._jobs.get(c))]
+            if cids:
+                chosen[m["inchikey"]] = cids[-1]       # newest (ids are in run order)
+        return chosen
+
+    def outputs_plan(self, molecules: list, level_of_theory: Optional[str] = None,
+                     conformer_source: Optional[str] = None) -> "List[dict]":
+        """Per selected molecule: the run a batch outputs export would use, and
+        whether (and how big) its outputs are stored."""
+        chosen = self._export_calcs(molecules, level_of_theory, conformer_source)
+        plan = []
+        for m in molecules:
+            cid = chosen.get(m["inchikey"])
+            md = self._jobs.get(cid).spec.metadata if cid and self._jobs.get(cid) else {}
+            plan.append({"molecule": m["inchikey"], "smiles": m.get("canonical_smiles") or "",
+                         "calc_id": cid or "", "level_of_theory": md.get("level_of_theory") or "",
+                         "outputs_bytes": md.get("outputs_bytes") if md.get("outputs_blob") else None})
+        return plan
+
+    def export_outputs(self, plan: "List[dict]", selection: str = "") -> "tuple":
+        """A zip of the planned runs' archived outputs -- outputs/<InChIKey>/<calc>.tar.gz
+        (stored, not recompressed) plus manifest.csv and a README. Returns (spooled
+        file at 0, stats)."""
+        import csv
+        import io
+        import tempfile
+        import zipfile
+        from datetime import datetime, timezone
+
+        from .. import __version__
+        buf = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
+        manifest = io.StringIO()
+        mw = csv.writer(manifest)
+        mw.writerow(["molecule", "smiles", "calc_id", "level_of_theory", "status", "bytes", "file"])
+        n = 0
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+            for row in plan:
+                data = self.calc_outputs(row["calc_id"]) if row["calc_id"] else None
+                if not data:
+                    why = ("no completed run" if not row["calc_id"]
+                           else "not stored (run predates output archiving)")
+                    mw.writerow([row["molecule"], row["smiles"], row["calc_id"],
+                                 row["level_of_theory"], why, "", ""])
+                    continue
+                name = f"outputs/{row['molecule']}/{row['calc_id']}.tar.gz"
+                zf.writestr(name, data)
+                n += 1
+                mw.writerow([row["molecule"], row["smiles"], row["calc_id"],
+                             row["level_of_theory"], "ok", len(data), name])
+            zf.writestr("manifest.csv", manifest.getvalue())
+            zf.writestr("README.txt", (
+                "Auto-QChem+ engine outputs\n"
+                f"version {__version__}, exported {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n"
+                f"selection: {selection or '(whole corpus)'}\n\n"
+                "outputs/<InChIKey>/<calc id>.tar.gz  one archive per run: every conformer's engine\n"
+                "  log / output, input file and final geometry. Binary checkpoints and wavefunction\n"
+                "  files are not kept. Cluster usernames, hosts and scratch paths are replaced by\n"
+                "  <user>, <cluster> and <scratch>.\n"
+                "manifest.csv  every molecule in the selection, and why a molecule has no archive.\n\n"
+                "Each molecule's archive is the run behind its descriptor-CSV row and its XYZ file.\n"))
+        buf.seek(0)
+        return buf, {"n_files": n}
+
     def export_structures(self, molecules: list, level_of_theory: Optional[str] = None,
                           conformer_source: Optional[str] = None,
                           conformers: str = "all", selection: str = "") -> "tuple":
@@ -2562,16 +2749,7 @@ class Services:
 
         from .. import __version__
         lowest = conformers == "lowest"
-        chosen = {}                                    # inchikey -> calc id
-        for m in molecules:
-            cids = self.feature_calc_ids(m["inchikey"], level_of_theory, conformer_source)
-            if not cids:
-                # a completed run whose descriptors never landed still has a geometry
-                cids = [c for c in self._calc_ids_for_method(m["inchikey"], level_of_theory,
-                                                             conformer_source)
-                        if self._jobs.get(c) is not None and self._is_success(self._jobs.get(c))]
-            if cids:
-                chosen[m["inchikey"]] = cids[-1]       # newest (ids are in run order)
+        chosen = self._export_calcs(molecules, level_of_theory, conformer_source)
         geoms: dict = {}
         ids = list(chosen.values())
         for i in range(0, len(ids), 500):             # bound each batch

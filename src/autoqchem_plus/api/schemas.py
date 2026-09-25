@@ -95,6 +95,7 @@ class CalculationOut(BaseModel):
     campaign: Optional[str] = None           # that campaign's name
     tags: List[str] = []                     # the molecule's dataset tags
     can_delete: bool = False                 # may the caller delete this run?
+    outputs_bytes: Optional[int] = None      # size of the archived engine outputs, if kept
 
 
 class Credentials(BaseModel):
