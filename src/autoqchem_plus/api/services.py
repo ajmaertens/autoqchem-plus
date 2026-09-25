@@ -140,6 +140,19 @@ METHOD_CATALOG = {
 _METHOD_TOKEN = re.compile(r"^[A-Za-z0-9()+,*\-_/ .=]{1,64}$")
 _GEOMETRY_MODES = ("optimize", "input")
 
+#: method-filter value meaning "this field was never recorded" -- a real filter,
+#: not "any". Dropping a null field from the filter used to widen it to every
+#: method, so a combo listed with 1 molecule opened as several.
+METHOD_NONE = "__none__"
+
+
+def _field_matches(value, want) -> bool:
+    if not want:
+        return True
+    if want == METHOD_NONE:
+        return not value
+    return value == want
+
 
 @dataclass
 class Services:
@@ -786,7 +799,7 @@ class Services:
             if (level_of_theory or conformer_source) and not self._calc_matches_method(
                     ik, level_of_theory, conformer_source):
                 continue
-            rows.append(self._dataset_row(ik, m))
+            rows.append(self._dataset_row(ik, m, level_of_theory, conformer_source))
         return rows
 
     def _calc_ids_for_method(self, inchikey: str, level_of_theory: Optional[str] = None,
@@ -807,13 +820,63 @@ class Services:
             rec = self._jobs.get(cid)
             if rec is None:
                 continue
-            md = rec.spec.metadata
-            if level_of_theory and md.get("level_of_theory") != level_of_theory:
-                continue
-            if conformer_source and md.get("conformer_source") != conformer_source:
-                continue
-            keep.append(cid)
+            if self._rec_matches_method(rec, level_of_theory, conformer_source):
+                keep.append(cid)
         return keep
+
+    @staticmethod
+    def _rec_matches_method(rec, level_of_theory: Optional[str],
+                            conformer_source: Optional[str]) -> bool:
+        md = rec.spec.metadata
+        return (_field_matches(md.get("level_of_theory"), level_of_theory)
+                and _field_matches(md.get("conformer_source"), conformer_source))
+
+    @staticmethod
+    def _method_key(rec) -> "tuple":
+        md = rec.spec.metadata
+        return (md.get("level_of_theory"), md.get("conformer_source"))
+
+    def _has_desc(self, cid: str) -> bool:
+        """Light has-descriptors check: the lazy corpus' flag, or rows already resident."""
+        return bool(self._calc_has_desc.get(cid) or self._descriptors.get(cid))
+
+    def representative_calc(self, inchikey: str, level_of_theory: Optional[str] = None,
+                            conformer_source: Optional[str] = None) -> Optional[str]:
+        """The one calculation that stands for a molecule in the browser, the
+        detail page and the feature matrix: the NEWEST successful run with
+        descriptors (at the requested method, when one is), else the newest with
+        descriptors, else the newest. It used to be the oldest descriptor-bearing
+        calc regardless of method, so a re-run at a new level of theory never showed."""
+        ids = self._calc_ids_for_method(inchikey, level_of_theory, conformer_source)
+        if not ids:
+            return None
+        newest_first = list(reversed(ids))
+
+        def ok(cid):
+            rec = self._jobs.get(cid)
+            return rec is not None and getattr(rec.status, "value", rec.status) in self.SUCCESS_STATUSES
+        for pred in (lambda c: ok(c) and self._has_desc(c),
+                     lambda c: self._has_desc(c)):
+            hit = next((c for c in newest_first if pred(c)), None)
+            if hit:
+                return hit
+        return newest_first[0]
+
+    def feature_calc_ids(self, inchikey: str, level_of_theory: Optional[str] = None,
+                         conformer_source: Optional[str] = None) -> "List[str]":
+        """The calcs whose descriptors make up a molecule's feature row. Only ever
+        ONE method: the requested one, or the representative calc's. Averaging
+        across a molecule's calcs used to blend levels of theory -- and Boltzmann
+        weighting across methods let whichever had the lowest absolute energy take
+        ~100% of the weight, so one level silently replaced the other."""
+        if not (level_of_theory or conformer_source):
+            rep = self.representative_calc(inchikey)
+            rec = self._jobs.get(rep) if rep else None
+            if rec is None:
+                return []
+            level_of_theory, conformer_source = (v or METHOD_NONE for v in self._method_key(rec))
+        return [c for c in self._calc_ids_for_method(inchikey, level_of_theory, conformer_source)
+                if self._has_desc(c)]
 
     def _calc_matches_method(self, inchikey: str, level_of_theory: Optional[str],
                              conformer_source: Optional[str]) -> bool:
@@ -821,14 +884,8 @@ class Services:
         tag to one method is what turns a 'mixed' selection into a consistent one."""
         for cid in self._calc_ids_for(inchikey):
             rec = self._jobs.get(cid)
-            if rec is None:
-                continue
-            md = rec.spec.metadata
-            if level_of_theory and md.get("level_of_theory") != level_of_theory:
-                continue
-            if conformer_source and md.get("conformer_source") != conformer_source:
-                continue
-            return True
+            if rec is not None and self._rec_matches_method(rec, level_of_theory, conformer_source):
+                return True
         return False
 
     def _smarts_matches(self, substructure: str) -> "frozenset":
@@ -851,17 +908,21 @@ class Services:
         self._smarts_cache[key] = (self._corpus_version, found)
         return found
 
-    def _dataset_row(self, ik: str, m: dict) -> dict:
-        """One enriched dataset-browser row (calc count + representative calc).
-        Uses only the light has-descriptors map -- never loads heavy descriptor
-        rows -- so browse stays cheap under the lazy corpus."""
+    def _dataset_row(self, ik: str, m: dict, level_of_theory: Optional[str] = None,
+                     conformer_source: Optional[str] = None) -> dict:
+        """One enriched dataset-browser row (calc count + representative calc, at
+        the filtered method when there is one). Uses only the light has-descriptors
+        map -- never loads heavy descriptor rows -- so browse stays cheap under the
+        lazy corpus."""
         calc_ids = self._calc_ids_for(ik)
-        calc_id = next((c for c in calc_ids if self._calc_has_desc.get(c)),   # prefer one w/ descriptors
-                       calc_ids[0] if calc_ids else None)
+        calc_id = self.representative_calc(ik, level_of_theory, conformer_source)
+        rec = self._jobs.get(calc_id) if calc_id else None
+        lot, conf = self._method_key(rec) if rec is not None else (None, None)
         return {
             "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
             "formula": m.get("formula"), "tags": (m.get("tags") or []),
             "n_calcs": len(calc_ids), "calc_id": calc_id,
+            "level_of_theory": lot, "conformer_source": conf,
             "has_descriptors": any(self._calc_has_desc.get(c) for c in calc_ids),
             "visibility": m.get("visibility", "public"),
             "contributor": m.get("contributor"),
@@ -2322,7 +2383,10 @@ class Services:
         for m in group:
             ik = m["inchikey"]
             feat_dicts, energies = [], []
-            for cid in self._calc_ids_for_method(ik, *method):
+            cids = self.feature_calc_ids(ik, *method)
+            rec = self._jobs.get(cids[0]) if cids else None
+            used = self._method_key(rec) if rec is not None else (None, None)
+            for cid in cids:
                 rows = self._descriptors_for(cid)
                 descs = [Descriptor(r["name"], r["scope"], r["value"],
                                     atom_index=r.get("atom_index"), atom_label=r.get("atom_label"))
@@ -2332,7 +2396,7 @@ class Services:
                     energies.append(self._energy.get(cid))
             feats = self._apply_preset(self._aggregate_features(feat_dicts, energies, aggregation),
                                        preset)
-            per_mol.append((ik, feats))
+            per_mol.append((ik, feats, used))
             cols |= set(feats)
 
     def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
@@ -2358,15 +2422,18 @@ class Services:
             group = ordered[i:i + chunk]
             method = (level_of_theory, conformer_source)
             self.prefetch_descriptors([c for m in group
-                                       for c in self._calc_ids_for_method(m["inchikey"], *method)])
+                                       for c in self.feature_calc_ids(m["inchikey"], *method)])
             self._export_chunk(group, aggregation, preset, per_mol, cols, method)
 
         columns = sorted(cols)
         # SMILES next to the InChIKey: the key identifies a molecule, the SMILES is
         # what a chemist reads and what downstream cheminformatics tools ingest.
         smiles_of = {m["inchikey"]: m.get("canonical_smiles") for m in molecules}
+        # every row says which method its numbers came from -- a mixed selection is
+        # visible in the file itself, not only in the app's consistency panel
         rows = [{"molecule": ik, "smiles": smiles_of.get(ik) or "",
-                 **{c: feats.get(c) for c in columns}} for ik, feats in per_mol]
+                 "level_of_theory": lot or "", "conformer_source": conf or "",
+                 **{c: feats.get(c) for c in columns}} for ik, feats, (lot, conf) in per_mol]
         if include_substructure:
             sub, _ = self.substructure_feature_columns(molecules)
             if sub:
@@ -2562,22 +2629,35 @@ class Services:
         A dataset is only sound for cross-molecule feature analysis when every
         molecule was computed at the SAME level of theory + conformer protocol."""
         from collections import Counter
-        molecules, _ = self._cap_selection(molecules, 4000)   # bound the scan
+        n_total = len(molecules)
+        molecules, cap = self._cap_selection(molecules, 4000)   # bound the scan
+        # Count MOLECULES per method, the unit the browser shows when a combo is
+        # clicked. This counted calculations, so "1" could open as 2 molecules.
         combos: Counter = Counter()
+        calcs_per: Counter = Counter()
         n_calcs = 0
         for m in molecules:
+            seen = set()
             for cid in self._calc_ids_for_method(m["inchikey"], level_of_theory, conformer_source):
                 rec = self._jobs.get(cid)
                 if rec is None:
                     continue
-                md = rec.spec.metadata
-                combos[(md.get("level_of_theory"), md.get("conformer_source"))] += 1
+                key = self._method_key(rec)
+                calcs_per[key] += 1
                 n_calcs += 1
-        items = [{"level_of_theory": lot, "conformer_source": conf, "n": n}
+                if key not in seen:
+                    seen.add(key)
+                    combos[key] += 1
+        # null fields go out as the filter marker, so a click filters to exactly them
+        items = [{"level_of_theory": lot, "conformer_source": conf, "n": n,
+                  "n_molecules": n, "n_calcs": calcs_per[(lot, conf)],
+                  "filter": {"level_of_theory": lot or METHOD_NONE,
+                             "conformer_source": conf or METHOD_NONE}}
                  for (lot, conf), n in sorted(combos.items(), key=lambda kv: -kv[1])]
         lots = sorted({lot for lot, _ in combos if lot})
         confs = sorted({conf for _, conf in combos if conf})
-        return {"n_molecules": len(molecules), "n_calcs": n_calcs, "combos": items,
+        return {"n_molecules": len(molecules), "n_total": n_total, "sampled": cap is not None,
+                "n_calcs": n_calcs, "combos": items,
                 "levels_of_theory": lots, "conformer_sources": confs,
                 "recorded": bool(lots or confs),
                 "complete": bool(lots) and len(lots) == 1 and len(confs) <= 1}
@@ -2642,8 +2722,7 @@ class Services:
                 continue
             matched += 1
             by_atom: dict = defaultdict(dict)
-            cids = self._calc_ids_for_method(m["inchikey"], level_of_theory, conformer_source)
-            cid = next((c for c in cids if self._descriptors_for(c)), m.get("calc_id"))
+            cid = self.representative_calc(m["inchikey"], level_of_theory, conformer_source)
             for r in self._descriptors_for(cid):
                 if r["scope"] == "atomic" and r.get("atom_index") is not None and r.get("value") is not None:
                     by_atom[r["atom_index"]][r["name"]] = r["value"]
@@ -2880,7 +2959,8 @@ class Services:
         import io
 
         buf = io.StringIO()
-        head = ["molecule"] + (["smiles"] if any("smiles" in r for r in rows) else [])
+        head = ["molecule"] + [k for k in ("smiles", "level_of_theory", "conformer_source")
+                               if any(k in r for r in rows)]
         writer = csv.DictWriter(buf, fieldnames=head + columns)
         writer.writeheader()
         for r in rows:

@@ -28,7 +28,9 @@ The **Dataset consistency** panel tells you which situation you are in:
   them is not meaningful.
 
 When a dataset is mixed, the panel lists each level-of-theory + conformer-protocol
-combination with a molecule count. **Click one** to narrow the dataset to it. The badge
+combination with the number of molecules that have it (a molecule computed two ways
+counts under both). **Click one** to narrow the dataset to exactly those molecules —
+"(not recorded)" narrows to runs whose method was never recorded. The badge
 flips to *complete*, and the browser, the common core and the export all follow.
 
 > Mixed datasets usually have one dominant method. `Boronic_Acids`, for example, is 1,669
@@ -53,7 +55,13 @@ are not comparable.
 
 - `molecule` — InChIKey
 - `smiles` — canonical SMILES
+- `level_of_theory`, `conformer_source` — the method that row's numbers came from
 - one column per descriptor
+
+Each row comes from **one** method. If a molecule was computed more than once at
+different levels of theory, those runs are never averaged together: with a method
+selected, the row uses that method; without one, it uses the molecule's newest successful
+run, and the `level_of_theory` column says which.
 
 Options:
 
