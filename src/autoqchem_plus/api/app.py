@@ -62,6 +62,8 @@ MAX_CALC_PAGE = int(os.environ.get("AQP_MAX_CALC_PAGE", "500"))
 #: and 16.6 MB; the largest real tag is 4,129 molecules, so this refuses the
 #: corpus-wide dump without breaking any dataset-scoped export.
 MAX_EXPORT_MOLECULES = int(os.environ.get("AQP_MAX_EXPORT_MOLECULES", "5000"))
+#: Bytes in one batch engine-outputs download (the archives stream through the app).
+MAX_OUTPUTS_EXPORT_BYTES = int(float(os.environ.get("AQP_MAX_OUTPUTS_EXPORT_GB", "2")) * 1e9)
 
 
 def _require_api_key_factory(services: Services):
@@ -951,6 +953,73 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return StreamingResponse(chunks(), media_type="application/zip", headers={
             "Content-Disposition": f'attachment; filename="{stem}.zip"',
             "X-AQP-Molecules-Without-Result": str(len(stats["without"]))})
+
+    @app.get("/export/outputs.zip")
+    def export_outputs(tag: Optional[str] = None, substructure: Optional[str] = None,
+                       smiles: Optional[str] = None, q: Optional[str] = None,
+                       level_of_theory: Optional[str] = None,
+                       conformer_source: Optional[str] = None, scope: str = "public",
+                       dry_run: bool = False, user: Optional[str] = Depends(current_user)):
+        """The selection's archived engine outputs (logs, inputs, final geometries), one
+        .tar.gz per molecule's run, as a zip. ``dry_run=true`` returns how much would be
+        downloaded, so the UI can say so before starting."""
+        viewer = user if scope == "mine" else None
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q,
+                                             viewer=viewer, level_of_theory=level_of_theory,
+                                             conformer_source=conformer_source)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if len(mols) > MAX_EXPORT_MOLECULES:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"this selection has {len(mols):,} molecules; one export is limited to "
+                        f"{MAX_EXPORT_MOLECULES:,}. Narrow it with a tag or substructure filter."))
+        plan = services.outputs_plan(mols, level_of_theory=level_of_theory,
+                                     conformer_source=conformer_source)
+        stored = [p for p in plan if p["outputs_bytes"]]
+        total = sum(p["outputs_bytes"] for p in stored)
+        summary = {"n_molecules": len(plan), "n_stored": len(stored), "bytes": total,
+                   "limit_bytes": MAX_OUTPUTS_EXPORT_BYTES}
+        if dry_run:
+            return summary
+        if not stored:
+            raise HTTPException(status_code=404,
+                                detail="no engine outputs are stored for this selection yet")
+        if total > MAX_OUTPUTS_EXPORT_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"this selection's outputs are {total / 1e9:.1f} GB; one download is "
+                        f"limited to {MAX_OUTPUTS_EXPORT_BYTES / 1e9:.1f} GB. Narrow the selection."))
+        sel = ", ".join(f"{k}={v}" for k, v in (("tag", tag), ("substructure", substructure),
+                                                ("q", q), ("level_of_theory", level_of_theory),
+                                                ("conformer_source", conformer_source)) if v)
+        buf, _stats = services.export_outputs(plan, selection=sel)
+
+        def chunks():
+            try:
+                while True:
+                    block = buf.read(1 << 20)
+                    if not block:
+                        break
+                    yield block
+            finally:
+                buf.close()
+        stem = "".join(ch if ch.isalnum() or ch in "-_." else "_"
+                       for ch in f"{tag or 'selection'}_outputs")
+        return StreamingResponse(chunks(), media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{stem}.zip"',
+            "X-AQP-Molecules-Without-Outputs": str(len(plan) - len(stored))})
+
+    @app.get("/calculations/{calc_id}/outputs.tar.gz", include_in_schema=False)
+    def get_calc_outputs(calc_id: str, user: Optional[str] = Depends(current_user)):
+        """One run's archived engine outputs."""
+        _require_visible_calc(calc_id, user)
+        data = services.calc_outputs(calc_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="no engine outputs are stored for this run")
+        return Response(content=data, media_type="application/gzip",
+                        headers={"Content-Disposition": f'attachment; filename="{calc_id}_outputs.tar.gz"'})
 
     @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
     def molecule_svg(inchikey: str, user: Optional[str] = Depends(current_user)):

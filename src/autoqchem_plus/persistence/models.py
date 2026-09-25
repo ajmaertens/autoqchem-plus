@@ -96,6 +96,10 @@ class Calculation(Base):
     conformer_source = Column(String)
     # who ran it -- the job queue is per-user, so ownership must survive a restart
     submitted_by = Column(String)
+    # the run's engine outputs (logs, inputs, final geometries) as one .tar.gz in the
+    # blob store (S3 in production): its content hash, and its size in bytes
+    outputs_blob = Column(String)
+    outputs_bytes = Column(Integer)
     created_at = Column(DateTime, default=datetime.utcnow)
     molecule = relationship("Molecule", back_populates="calculations")
     method = relationship("Method")
