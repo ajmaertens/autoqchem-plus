@@ -21,9 +21,21 @@ Go to **Compute** and add a cluster. Supported schedulers:
 
 You provide your **username on that cluster** and, optionally, a scratch directory.
 
-Auto-QChem+ then generates an SSH keypair and shows you the **public** key. Add it to
-`~/.ssh/authorized_keys` on your cluster. The private key is encrypted at rest and never
-leaves the server.
+Auto-QChem+ then generates an SSH keypair and shows you the **public** key. Log in to your
+cluster as you normally do and add it to `~/.ssh/authorized_keys`. The Compute page gives
+you these commands with your key already filled in, behind a **Copy commands** button:
+
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+cat >> ~/.ssh/authorized_keys << 'EOF'
+[paste key]
+EOF
+chmod 600 ~/.ssh/authorized_keys
+```
+
+`>>` appends, so any keys already there are kept. The permissions matter: SSH silently
+ignores an `authorized_keys` file that other users can write. Then press **Test**. The
+private key is encrypted at rest and never leaves the server.
 
 > Use a **shared** scratch path, not `/tmp`. On most clusters `/tmp` is local to each node,
 > so a compute node cannot see files staged there by the login node. The presets fill in a

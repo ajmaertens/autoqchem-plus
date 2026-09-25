@@ -2003,7 +2003,14 @@ class Services:
                 rdDetermineBonds.DetermineBonds(mol, charge=0)   # perceive; does not reorder atoms
             except Exception:
                 pass
-            rdDepictor.Compute2DCoords(mol)
+            # CoordGen, not the default depictor: this draws EVERY explicit H (their
+            # indices are clickable descriptor rows), and the default layout piles the
+            # hydrogens of neighbouring methyls onto each other (t-Bu, pinacol, ...).
+            try:
+                from rdkit.Chem import rdCoordGen
+                rdCoordGen.AddCoords(mol)
+            except Exception:
+                rdDepictor.Compute2DCoords(mol)
             w, h = 320, 240
             drawer = rdMolDraw2D.MolDraw2DSVG(w, h)
             drawer.drawOptions().clearBackground = False

@@ -98,7 +98,9 @@
     .g-line{stroke-dashoffset:0 !important}}   /* keep draw-in lines visible when motion is off */
 
   /* ---- app shell ---- */
-  .app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
+  /* minmax(0,1fr): a bare 1fr column grows to its widest child, which pushed the
+     whole page into horizontal scroll when the top bar or a table ran wide */
+  .app{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:100vh}
   .sidebar{background:var(--bg);border-right:1px dashed var(--line);padding:22px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}
   .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}
   .brand .mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--purple));
@@ -181,6 +183,10 @@
   .pill-btn{width:auto;margin:0;border:0;font-family:inherit;line-height:inherit;cursor:pointer}
   .authbtn{width:auto;margin:0;padding:8px 14px}
   .pill-btn:hover{background:var(--hover)}
+  .topbar .pill,.topbar .authbtn{white-space:nowrap;flex:0 0 auto}
+  /* the signed-in bar (cluster pill + name + logout + avatar) overflowed the page
+     sideways below ~1100px; give up the redundant bits first */
+  @media(max-width:1180px){ .topbar .who-l,.topbar .avatar{display:none} .search{width:auto;flex:1 1 180px;min-width:120px} }
   .avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--acc-l),var(--acc));
     display:flex;align-items:center;justify-content:center;color:#04130d;font-weight:800;font-size:15px}
 
@@ -254,6 +260,17 @@
   .pj-btn{width:auto;margin:6px 0 0;padding:6px 12px;font-size:12px}
   .pj-row{display:flex;gap:6px;align-items:center}
   .fail-tag{margin-left:6px;padding:1px 6px;border-radius:4px;font-size:10.5px;color:var(--err);border:1px solid color-mix(in srgb,var(--err) 45%,transparent)}
+  /* the viewer is a structure view, not a Mol* session: no viewport toolbar */
+  #molstar-box .msp-viewport-controls{display:none!important}
+  #molstar-box.mol3d-off{display:flex;align-items:center;padding:24px;color:var(--mut);font-size:13px;line-height:1.5}
+  #molstar-box.mol3d-off b{color:var(--ink)}
+  .grid.is-busy{opacity:.45;pointer-events:none;transition:opacity .15s}
+  .keysetup{font-size:12.5px;color:var(--mut)}.keysetup ol{margin:8px 0 6px;padding-left:20px}.keysetup li{margin:6px 0}
+  .ks-block{position:relative;margin-top:6px}
+  .ks-block pre{margin:0;background:var(--surface2);border:1px solid var(--line);border-radius:7px;padding:10px 12px;
+    font-family:var(--mono);font-size:11.5px;color:var(--ink);white-space:pre-wrap;word-break:break-all;user-select:all}
+  .ks-copy{position:absolute;top:6px;right:6px;width:auto;margin:0;padding:4px 10px;font-size:11.5px}
+  .ks-wrap{margin-top:10px;font-size:12.5px}.ks-wrap summary{cursor:pointer;color:var(--mut)}
   .pj-method{margin-top:9px;font-size:12.5px}.pj-method summary{cursor:pointer;color:var(--mut)}
   .pj-method label{font-size:11px}
   .pick{display:flex;flex-direction:column;gap:6px}.pick .pick-in{margin:0}
@@ -346,7 +363,11 @@
   .stats>.card+.card{margin-top:0}   /* grid handles spacing; keep stat cards equal height */
   .stats{align-items:stretch}
   .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
-  .card-h h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600;letter-spacing:-.004em}
+  .card-h h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600;letter-spacing:-.004em;
+    min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* user-chosen names (projects, campaigns = dataset tags) can be any length */
+  .pj-name{font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pj-hint b{overflow-wrap:anywhere}
   .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
   .card-h .link{margin-left:auto;font-size:12.5px;font-weight:600}
 
@@ -374,8 +395,11 @@
   label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:14px 0 6px}
   input,select{width:100%;padding:12px 13px;background:transparent;border:1px solid var(--line);border-radius:var(--rs);
     color:var(--ink);font:inherit;transition:border-color .15s}
-  input::placeholder{color:var(--dim)}
-  input:focus,select:focus{outline:none;border-color:var(--acc)}
+  /* textareas had no rule at all, so they rendered as the browser's white box in dark mode */
+  textarea{width:100%;padding:10px 12px;background:transparent;border:1px solid var(--line);border-radius:var(--rs);
+    color:var(--ink);font:inherit;transition:border-color .15s;resize:vertical}
+  input::placeholder,textarea::placeholder{color:var(--dim)}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc)}
   select{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23919EAB' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6l4 4 4-4'/></svg>");background-repeat:no-repeat;background-position:right 12px center}
   /* searchable tag picker */
   .tagpick{position:relative}
@@ -390,7 +414,8 @@
   .tp-list{overflow:auto;flex:1;min-height:0}
   .tp-count{flex:0 0 auto;border-top:1px solid var(--line-s);margin-top:6px;padding-top:6px;
     color:var(--mut);font-size:11px;font-family:var(--mono)}
-  .tp-opt{padding:8px 11px;border-radius:8px;font-size:13.5px;cursor:pointer}
+  .tp-opt{padding:8px 11px;border-radius:8px;font-size:13.5px;cursor:pointer;overflow-wrap:anywhere}
+  .tp-field>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tp-opt:hover,.tp-opt.active{background:var(--surface2)}   /* .active = arrow-key cursor */
   .tp-opt.on{background:var(--acc-soft);color:var(--acc-l);font-weight:600}
   .tp-field{font-family:inherit;text-align:left;margin:0}    /* it is a <button> now */
@@ -502,6 +527,9 @@
   .d-done{background:var(--acc)}.d-run{background:#6aa9d8}.d-queue{background:var(--mut)}
   .d-fail{background:#d98a8a}.d-stall{background:#d9c07a}
   .attn{border:1px solid #d98a8a55;background:#d98a8a11;border-radius:10px;padding:12px;margin-top:12px}
+  /* nothing to act on: an all-clear, not an alarm */
+  .attn.clear{border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 8%,transparent)}
+  .attn.clear b{color:var(--ok)}
   .attn-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12.5px}
   .attn-row:last-child{border-bottom:none}
   .camp-card{cursor:pointer;transition:border-color .15s,transform .15s}.camp-card:hover{border-color:var(--acc-d);transform:translateY(-2px)}
@@ -636,19 +664,35 @@ const I={
 
 // ---------- Mol* viewer ----------
 function MolstarView({conformers,index}){
-  const ref=useRef(); const viewerRef=useRef(null);
+  const ref=useRef(); const viewerRef=useRef(null); const alive=useRef(true);
+  const [failed,setFailed]=useState(false);
+  // Release the WebGL context when the page goes away. Every visit to a molecule
+  // mounts a new viewer; never disposing them leaked one context per visit until the
+  // browser's cap (~16) was hit and Mol* reported "WebGL does not seem to be available".
+  useEffect(()=>{ alive.current=true; return()=>{ alive.current=false;
+    try{ viewerRef.current&&viewerRef.current.plugin.dispose(); }catch(e){}
+    viewerRef.current=null; }; },[]);
   useEffect(()=>{ let dead=false;
     (async()=>{
-      if(!window.molstar||!ref.current)return;
+      if(!ref.current)return;
+      if(!window.molstar){ setFailed(true); return; }
       if(!viewerRef.current){
-        viewerRef.current=await molstar.Viewer.create(ref.current,{
+        let v=null;
+        try{ v=await molstar.Viewer.create(ref.current,{
           layoutIsExpanded:false,layoutShowControls:false,layoutShowSequence:false,
           layoutShowLog:false,layoutShowLeftPanel:false,viewportShowExpand:false,
           viewportShowControls:false,collapseLeftPanel:true,
           // a structure viewer, not a Mol* session: no animation/settings/selection/
           // trajectory chrome, and no "unknown entity" hover toast
           viewportShowAnimation:false,viewportShowSettings:false,
-          viewportShowSelectionMode:false,viewportShowTrajectoryControls:false});
+          viewportShowSelectionMode:false,viewportShowTrajectoryControls:false,
+          viewportShowReset:false,viewportShowScreenshotControls:false,viewportShowToggleFullscreen:false,
+          // don't refuse a software / blocklisted GPU renderer (remote desktops, VMs,
+          // hardware acceleration off) -- slower 3D beats no 3D
+          allowMajorPerformanceCaveat:true}); }catch(e){ v=null; }
+        if(!alive.current){ try{ v&&v.plugin.dispose(); }catch(e){} return; }
+        if(!v||!v.plugin.canvas3d){ try{ v&&v.plugin.dispose(); }catch(e){} setFailed(true); return; }
+        viewerRef.current=v;
       }
       if(dead)return;
       const v=viewerRef.current, c=conformers&&conformers[index];
@@ -669,6 +713,10 @@ function MolstarView({conformers,index}){
     })();
     return()=>{dead=true};
   },[conformers,index]);
+  if(failed)return html`<div id="molstar-box" className="mol3d-off">
+    <div><b>3D view unavailable in this browser.</b> WebGL could not start — usually because
+      hardware acceleration is turned off in the browser's settings, or too many 3D tabs are open.
+      The 2D atom map, descriptors and the XYZ download below all still work.</div></div>`;
   return html`<div id="molstar-box" ref=${ref}></div>`;
 }
 
@@ -1090,6 +1138,27 @@ function Pick({value,options,onChange,placeholder,disabled}){
       disabled=${disabled} onInput=${e=>onChange(e.target.value)}/>`:''}
   </div>`;
 }
+// Installing the app's public key on a cluster: the exact commands, key filled in,
+// one click to copy. A bare key with "add it to authorized_keys" left people
+// hand-editing the file (wrong permissions -> sshd silently ignores it).
+function KeySetup({publicKey,host,username}){
+  const [copied,setCopied]=useState('');
+  const snippet=`mkdir -p ~/.ssh && chmod 700 ~/.ssh\ncat >> ~/.ssh/authorized_keys << 'EOF'\n${publicKey}\nEOF\nchmod 600 ~/.ssh/authorized_keys`;
+  const copy=(txt,what)=>navigator.clipboard.writeText(txt).then(()=>{setCopied(what);setTimeout(()=>setCopied(''),1600);})
+    .catch(()=>window.prompt('Copy this:',txt));
+  return html`<div className="keysetup">
+    <ol>
+      <li>Log in to the cluster the way you normally do${host?html` — <span className="mono">ssh ${username||'you'}@${host}</span>`:''}.</li>
+      <li>Paste and run this. It appends the key (never overwrites existing keys) and sets the permissions SSH insists on:
+        <div className="ks-block"><pre>${snippet}</pre>
+          <button className="sec ks-copy" onClick=${()=>copy(snippet,'cmd')}>${copied==='cmd'?'✓ Copied':'Copy commands'}</button></div></li>
+      <li>Come back and press <b>Test</b>.</li>
+    </ol>
+    <details><summary>Just the public key</summary>
+      <div className="ks-block"><pre className="ks-key">${publicKey}</pre>
+        <button className="sec ks-copy" onClick=${()=>copy(publicKey,'key')}>${copied==='key'?'✓ Copied':'Copy key'}</button></div></details>
+  </div>`;
+}
 // What a run with these choices will be recorded as -- the same string the job
 // queue, the Dataset's method filter and the export show -- or why it'd be refused.
 function LotPreview({engine,confSource,options}){
@@ -1159,6 +1228,10 @@ function App(){
   const [exportCore,setExportCore]=useState(false);
   const [dsMethods,setDsMethods]=useState(null); const [featCols,setFeatCols]=useState(null);
   const [dsCursor,setDsCursor]=useState(null); const [dsTotal,setDsTotal]=useState(0); const [dsMore,setDsMore]=useState(false);
+  const [dsBusy,setDsBusy]=useState(false); const browseSeq=useRef(0); const [resetTick,setResetTick]=useState(0);
+  const scrollMem=useRef({});   // view -> window.scrollY when it was left
+  // the app restores scroll itself; the browser's own attempt races it on Back
+  useEffect(()=>{ try{ history.scrollRestoration='manual'; }catch(e){} },[]);
   const [molTotal,setMolTotal]=useState(0);   // global molecule count (unfiltered) for nav/dashboard
   const [dsScope,setDsScope]=useState('shared'); const [submissions,setSubmissions]=useState([]);
   const [subTag,setSubTag]=useState(''); const [subNote,setSubNote]=useState('');
@@ -1184,8 +1257,6 @@ function App(){
 
   useEffect(()=>{ const t=setTimeout(()=>setPreviewSmiles(smiles.trim()),350); return()=>clearTimeout(t); },[smiles]);
   useEffect(()=>{ const t=setTimeout(()=>setQApplied(q),300); return()=>clearTimeout(t); },[q]);
-  const qFirst=useRef(true);
-  useEffect(()=>{ if(qFirst.current){qFirst.current=false;return;} browse(); },[qApplied]);
   // the ⌘K badge in the search field advertised a shortcut that was never bound
   useEffect(()=>{ const h=e=>{ if((e.metaKey||e.ctrlKey)&&(e.key==='k'||e.key==='K')){
       e.preventDefault(); const el=document.querySelector('.search input'); if(el){el.focus();el.select();} } };
@@ -1201,8 +1272,6 @@ function App(){
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
     loadProjects(); loadCampaigns(); loadCampLive(); },[]);
-  const dsScopeFirst=useRef(true);
-  useEffect(()=>{ if(dsScopeFirst.current){dsScopeFirst.current=false;return;} browse(); },[dsScope]);
   useEffect(()=>{ if(isAdmin)loadModeration(); else setModQueue([]); },[isAdmin]);
   const pollCalcs=useCallback(()=>{api('/calculations?limit='+RECENT_CALCS).then(setCalcs).catch(()=>{});
     api('/calculations/summary').then(setCalcSummary).catch(()=>{});},[]);
@@ -1302,7 +1371,18 @@ function App(){
     if(qApplied.trim())p.set('q',qApplied.trim());
     if(dsLot)p.set('level_of_theory',dsLot); if(dsConf)p.set('conformer_source',dsConf);
     return p;};
-  const browse=()=>{api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':'')).then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});loadDatasetMethods();};
+  // Only the LATEST request may paint the grid: a slow SMARTS search answering after
+  // a newer one used to overwrite it. dsBusy drives the "Searching…" state.
+  const browse=()=>{const seq=++browseSeq.current; setDsBusy(true);
+    api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':''))
+      .then(r=>{if(seq!==browseSeq.current)return;setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);})
+      .catch(e=>{if(seq!==browseSeq.current)return;setDataset([]);setDsCursor(null);setDsTotal(0);
+        if(dsSub.trim())toast('Search failed: '+e.message,'warn');})
+      .finally(()=>{if(seq===browseSeq.current)setDsBusy(false);});
+    loadDatasetMethods();};
+  const anyFilter=!!(dsTag||dsSub.trim()||q.trim()||dsLot||dsConf);
+  const resetFilters=()=>{setDsTag('');setDsSub('');setQ('');setQApplied('');setDsLot('');setDsConf('');
+    setResetTick(t=>t+1);};
   const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}
     // same scope as the grid, or the counts describe a different set of molecules
     api('/dataset/methods?'+query().toString()+(dsScope==='mine'?'&scope=mine':'')).then(setDsMethods).catch(()=>setDsMethods(null));};
@@ -1323,8 +1403,15 @@ function App(){
   // keep the selected core row in view when picked from the picture
   useEffect(()=>{if(corePos==null)return;const el=document.querySelector('.core-tbl tr.row-active');
     if(el&&el.scrollIntoView)el.scrollIntoView({block:'nearest'});},[corePos]);
-  const methodFirst=useRef(true);
-  useEffect(()=>{ if(methodFirst.current){methodFirst.current=false;return;} browse(); },[dsLot,dsConf]);
+  // Re-browse whenever the selection changes -- picking a tag, a method, a scope,
+  // the search, a reset. The tag used to wait for "Filter", so a shared dataset link
+  // opened on the whole corpus. SMARTS still waits for Filter/Enter: it's typed, and
+  // a half-typed pattern is an expensive, invalid query.
+  const browseFirst=useRef(true);
+  useEffect(()=>{ if(browseFirst.current){browseFirst.current=false;return;}
+    scrollMem.current.dataset=0;              // a new selection starts at the top
+    browse(); },
+    [dsTag,qApplied,dsLot,dsConf,dsScope,resetTick]);
   useEffect(()=>{if(focusAtom==null)return;const el=document.querySelector('#atomic-scroll tr.row-active');
     if(el)el.scrollIntoView({block:'nearest'});},[focusAtom]);   // reveal the picked atom's rows
   const loadSubmissions=()=>{if(!authToken){setSubmissions([]);return;}api('/submissions').then(setSubmissions).catch(()=>setSubmissions([]));};
@@ -1577,7 +1664,17 @@ function App(){
   // --- URL <-> state ---------------------------------------------------------
   useEffect(()=>{const on=()=>setRoute(parseHash());
     window.addEventListener('hashchange',on); return()=>window.removeEventListener('hashchange',on);},[]);
-  useEffect(()=>{ setView(route.view); window.scrollTo(0,0);
+  useEffect(()=>{
+    // `view` here is still the page being LEFT: remember where it was scrolled to.
+    // Returning to the Dataset (Back, or "← Back to Dataset") lands where you left
+    // the grid instead of at the top -- the rows are still in state, only the
+    // position was being thrown away. Every other page opens at the top.
+    scrollMem.current[view]=window.scrollY; setView(route.view);
+    const y=route.view==='dataset'&&view!=='dataset'?(scrollMem.current.dataset||0):0;
+    window.scrollTo(0,0);
+    // after the grid has committed; a timer, not rAF, which never fires in a
+    // background tab
+    if(y)setTimeout(()=>window.scrollTo(0,y),40);
     if(route.tag&&TAG_VIEWS[route.view]&&route.tag!==dsTag)setDsTag(route.tag);
     if(route.view==='molecule'&&route.id&&route.id!==sel)loadDetail(route.id);
   },[route]);
@@ -1693,7 +1790,7 @@ function App(){
     else if(c.engine==='mlip'){label='MLIP potential';text=MLIP_NAMES[c.mlip_model]||c.mlip_model||'MLIP';}
     else if(c.engine==='xtb'){label='Level of theory';text='GFN2-xTB';}   // ES method, no basis
     else if(c.engine==='crest'){text='CREST (GFN2-xTB)';}
-    const conf=c.conformer_source?(c.conformer_source==='crest'?'CREST':'RDKit')+' conformers':null;
+    const conf=c.conformer_source?({crest:'CREST',rdkit:'RDKit',openbabel:'OpenBabel'}[c.conformer_source]||c.conformer_source)+' conformers':null;
     return {label,text,conf};
   };
   const detailCard=detail&&(()=>{
@@ -1991,7 +2088,7 @@ function App(){
         const pct=n=>(100*n/t)+'%';
         const open=campOpen&&campOpen.id===c.id;
         return html`<section key=${c.id} className="card camp-card" onClick=${()=>open?setCampOpen(null):openCampaign(c.id)}>
-          <div className="card-h"><h2 style=${{fontSize:'16px'}}>${c.name}</h2>
+          <div className="card-h"><h2 style=${{fontSize:'16px'}} title=${c.name}>${c.name}</h2>
             <span className="eng">${c.engine}</span><span className="ct">${c.done}/${c.total}</span>
             ${c.attention_count?html`<span className="ct" style=${{background:'#d98a8a22',color:'#d98a8a'}}>${c.attention_count} need attention</span>`:''}</div>
           <div className="cbar">
@@ -2006,9 +2103,9 @@ function App(){
             ${(k.failed||0)?html`<span className="cstat"><span className="dot d-fail"></span><b>${k.failed}</b> failed</span>`:''}
             ${(k.stalled||0)?html`<span className="cstat"><span className="dot d-stall"></span><b>${k.stalled}</b> stalled</span>`:''}
             ${(c.skipped&&c.skipped.length)?html`<span className="cstat mut">· ${c.skipped.length} invalid SMILES skipped</span>`:''}</div>
-          ${open&&html`<div className="attn" onClick=${e=>e.stopPropagation()}>
+          ${open&&html`<div className=${'attn'+(campOpen.attention_count?'':' clear')} onClick=${e=>e.stopPropagation()}>
             <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'8px'}}>
-              <b style=${{fontSize:'13px'}}>Needs attention (${campOpen.attention_count})</b>
+              <b style=${{fontSize:'13px'}}>${campOpen.attention_count?`Needs attention (${campOpen.attention_count})`:'✓ Nothing needs attention'}</b>
               ${campOpen.attention_count?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px',fontSize:'12px'}} onClick=${()=>retryCampaign(c.id)}>↻ Retry all</button>`:''}</div>
             ${campOpen.attention.length?campOpen.attention.map((a,i)=>html`<div key=${i} className="attn-row">
               <span className="mono">${a.smiles||a.inchikey}</span>
@@ -2115,14 +2212,19 @@ function App(){
         </div>`:''}</div>
       <div className="row" style=${{alignItems:'flex-end'}}>
         <div><label>Tag</label><${TagPicker} value=${dsTag} onChange=${setDsTag} tags=${tagList} placeholder="all molecules" allowAll=${true}/></div>
-        <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}/></div>
-        <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button className="sec" style=${{width:'auto'}} onClick=${browse}>Filter</button></div>
+        <div><label>Substructure (SMARTS)</label><input value=${dsSub} placeholder="[OX2H]" onInput=${e=>setDsSub(e.target.value)}
+          onKeyDown=${e=>{if(e.key==='Enter'){e.preventDefault();browse();}}}/></div>
+        <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end',gap:'8px'}}>
+          <button className="sec" style=${{width:'auto',minWidth:'92px'}} disabled=${dsBusy} onClick=${browse}>
+            ${dsBusy?html`<span className="spinr"></span> Searching…`:'Filter'}</button>
+          ${anyFilter?html`<button className="linkbtn" style=${{whiteSpace:'nowrap',marginBottom:'11px'}} onClick=${resetFilters}
+            title="Clear the tag, substructure, search and method filters">Reset filters</button>`:''}</div>
       </div>
       ${qApplied.trim()?html`<div className="hint">Search “${qApplied.trim()}” — <b>${dsTotal.toLocaleString()}</b>${' '}
           match${dsTotal===1?'':'es'} in the corpus${dsTotal>dataset.length?html`, showing the first ${dataset.length}`:''}.</div>`:
         html`<div className="hint">Showing ${dataset.length.toLocaleString()} of ${dsTotal.toLocaleString()} molecules.${dsCursor?html` Narrow with a <b style=${{color:'var(--ink)'}}>tag</b> or <b style=${{color:'var(--ink)'}}>substructure</b> filter above — or keep loading pages.`:''}</div>`}
       ${datasetMethodsCard}
-      <div className="grid">${shown.length?shown.map(m=>html`<button key=${m.inchikey} type="button" className="molcard"
+      <div className=${'grid'+(dsBusy?' is-busy':'')} aria-busy=${dsBusy}>${shown.length?shown.map(m=>html`<button key=${m.inchikey} type="button" className="molcard"
         title=${m.canonical_smiles||m.inchikey}
         aria-label=${`Open ${m.canonical_smiles||m.inchikey}${m.formula?', '+m.formula:''}`}
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
@@ -2318,7 +2420,7 @@ function App(){
           <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}><button style=${{width:'auto'}} onClick=${createProject}>Create</button></div>
         </div>`:html`<div className="hint">Log in (top right) to create, organize, and share projects.</div>`}
       <div className="grid">${projects.length?projects.map(p=>html`<div key=${p.id} className="molcard" style=${{width:'304px',cursor:'default'}}>
-          <div style=${{fontWeight:700,fontSize:'15px'}}>${p.name}</div>
+          <div className="pj-name" title=${p.name}>${p.name}</div>
           <div className="mut" style=${{fontSize:'12.5px',marginTop:'3px'}}>${p.owner}${p.owner===user?' (you)':''} · ${p.n_molecules} mol${p.n_molecules===1?'':'s'}</div>
           <div style=${{marginTop:'8px',display:'flex',flexWrap:'wrap',gap:'5px'}}>
             <span className="chip" style=${p.is_public?{background:'var(--acc-soft)',color:'var(--acc-l)'}:{}}>${p.is_public?'public':'private'}</span>
@@ -2454,8 +2556,8 @@ function App(){
           <div><label>Label</label><input value=${cpForm.label} onInput=${e=>setCpForm({...cpForm,label:e.target.value})} placeholder="my lab cluster"/></div></div>`:'';})()}
         <label>Scratch directory (optional)</label><input value=${cpForm.scratch_base} onInput=${e=>setCpForm({...cpForm,scratch_base:e.target.value})} placeholder="/scratch/<user>/aqp"/>
         <button disabled=${cpBusy} onClick=${createProfile}>${cpBusy?'Creating…':'Create connection'}</button>
-        ${cpNew?html`<div className="hint" style=${{marginTop:'12px'}}><b>Almost there.</b> Add this public key to <span className="mono">~/.ssh/authorized_keys</span> on <b>${cpNew.host}</b>, then hit <b>Test</b> below:
-          <div className="mono" style=${{userSelect:'all',wordBreak:'break-all',background:'var(--surface2)',padding:'9px',borderRadius:'7px',marginTop:'7px',fontSize:'11.5px'}}>${cpNew.public_key}</div></div>`:''}
+        ${cpNew?html`<div className="hint" style=${{marginTop:'12px'}}><b>Almost there.</b> Authorize this app on <b>${cpNew.host}</b>:
+          <${KeySetup} publicKey=${cpNew.public_key} host=${cpNew.host} username=${cpNew.username}/></div>`:''}
       </section>
       <section className="card">
         <div className="card-h"><h2>Your clusters</h2>${profiles.length?html`<span className="ct">${profiles.length}</span>`:''}</div>
@@ -2469,7 +2571,11 @@ function App(){
               <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>testProfile(p.id)}>${t==='testing'?'Testing…':'Test'}</button>
               ${!p.is_default?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>setDefaultProfile(p.id)}>Make default</button>`:''}
               <button className="del-mol" style=${{margin:0}} onClick=${()=>deleteProfile(p.id)}>Remove</button>
-            </div></div></div></div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
+            </div></div></div>
+          ${p.public_key&&(!cpNew||cpNew.id!==p.id)?html`<details className="ks-wrap" open=${!p.verified_at}>
+            <summary>${p.verified_at?'SSH key for this cluster':'Set up the SSH key — not verified yet'}</summary>
+            <${KeySetup} publicKey=${p.public_key} host=${p.host} username=${p.username}/></details>`:''}
+          </div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
       </section>
     </div>`,
 
@@ -2510,7 +2616,9 @@ function App(){
       </nav>`)}
       <div className="side-foot">${(()=>{const ac=((profiles.find(p=>p.is_default)||{}).label)||clusterName;
         return ac?html`<span className="on"><i></i>${ac} · ready</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>No default cluster</span>`;})()}
-        <div style=${{marginTop:'6px'}}><a href="/docs">API docs</a></div></div>
+        <div style=${{marginTop:'6px'}}><a href="/guide">Documentation</a></div>
+        <!-- the API reference is FastAPI's own page, with no way back: open it beside the app -->
+        <div style=${{marginTop:'4px'}}><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></div></div>
     </aside>
     <div>
       <div className="topbar">
@@ -2518,7 +2626,7 @@ function App(){
         <div className="spacer"></div>
         <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} aria-label=${theme==='dark'?'Switch to light theme':'Switch to dark theme'} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
         ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<button className="pill pill-btn" onClick=${()=>go('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Browse-only</b>`}</button>`;})()}
-        ${user?html`<span className="pill">signed in as <b>${user}</b></span>
+        ${user?html`<span className="pill who"><span className="who-l">signed in as </span><b>${user}</b></span>
             <button className="sec authbtn" onClick=${logout}>Logout</button>
             <div className="avatar">${user[0].toUpperCase()}</div>`
           :html`<button className="sec authbtn" onClick=${()=>{setAuthErr('');setAuthOpen('login');}}>Sign in</button>
