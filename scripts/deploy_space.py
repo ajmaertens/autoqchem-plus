@@ -69,8 +69,12 @@ def main() -> None:
     ver = version()
     stamp = {"version": ver, "commit": short, "commit_full": full,
              "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    # .gitignore stays out: the Hub skips uploaded paths the repo's own .gitignore
+    # ignores -- and ours ignores the build stamp (so it is never committed locally),
+    # which silently dropped the stamp from the first versioned deploy. The Docker
+    # build reads .dockerignore, not .gitignore.
     files = [f for f in git("ls-files").splitlines()
-             if f != "README.md" and f != STAMP and not NEVER_UPLOAD.search(f)]
+             if f not in ("README.md", STAMP, ".gitignore") and not NEVER_UPLOAD.search(f)]
 
     from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
     api = HfApi()
