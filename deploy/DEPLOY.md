@@ -144,6 +144,8 @@ docker run -p 7860:7860 \
 | `AQP_CORPUS_CACHE` | LRU cap for lazily-loaded calc rows (default `4096`) |
 | `AQP_ANALYTICS_CAP` | max molecules a single feature-analytics run samples (default `3000`) |
 | `AQP_DATA_DIR` | writable dir for the default SQLite store (containers set `/data`) |
+| `AQP_OUTPUTS_BUCKET` | S3 bucket for each run's archived engine outputs (logs, inputs, final geometries; production: `autoqchem-plus-outputs`, us-east-1). Credentials via `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_DEFAULT_REGION` Space secrets for the IAM user `aqp-space-outputs`, which may only put/get `outputs/*`. Unset → `AQP_OUTPUTS_DIR` (a local folder) → not kept |
+| `AQP_MAX_OUTPUTS_EXPORT_GB` | cap on one batch engine-outputs download (default `2`) |
 | `AQP_NO_PERSIST` | set to force an ephemeral in-memory app (ignores the store) |
 | `AQP_HOFFMAN2_HOST` | ssh_config alias for the shared-pool cluster (with `AQP_MANAGED_COMPUTE`) |
 | `AQP_ADMIN_USERS` / `AQP_ADMIN` | admin users (delete data molecules); deployment-wide admin |

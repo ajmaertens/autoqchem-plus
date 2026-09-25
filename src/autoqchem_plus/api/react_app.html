@@ -638,6 +638,7 @@ const api=(p,o={})=>{const h={...(o.headers||{})};if(authToken)h.Authorization='
     // a refusal for want of the current usage agreement: let the app ask for it
     if(r.status===403&&/usage agreement/.test(j.detail||''))window.dispatchEvent(new Event('aqp-needs-terms'));
     if(!r.ok)throw new Error(j.detail||r.status);return j;});};
+const fmtBytes=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':b>=1e6?(b/1e6).toFixed(1)+' MB':Math.max(1,Math.round((b||0)/1e3))+' kB';
 const badge=s=>html`<span className=${'badge b-'+s}><span className="dot"></span>${s}</span>`;
 // A molecule's 2D picture. A staged (private) molecule's picture is served only to
 // its contributor, and an <img> can't send the bearer token -- so a plain, cacheable
@@ -1247,7 +1248,8 @@ function App(){
   // engine's own defaults from /methods (what would actually run).
   const [methodCat,setMethodCat]=useState({}); const [meth,setMeth]=useState({});
   const [appVer,setAppVer]=useState(null);
-  const [xyzConfs,setXyzConfs]=useState('all');   // structure export: all conformers | lowest   // {version, commit, built_at, dirty} from /health
+  const [xyzConfs,setXyzConfs]=useState('all');   // structure export: all conformers | lowest
+  const [outSum,setOutSum]=useState(null);         // stored engine outputs for the selection   // {version, commit, built_at, dirty} from /health
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // the viewer's own queue totals
   const [corpusSummary,setCorpusSummary]=useState({total:0,done:0,counts:{}}); // completed public runs (dashboard)
@@ -1421,7 +1423,12 @@ function App(){
   const anyFilter=!!(dsTag||dsSub.trim()||q.trim()||dsLot||dsConf);
   const resetFilters=()=>{setDsTag('');setDsSub('');setQ('');setQApplied('');setDsLot('');setDsConf('');
     setResetTick(t=>t+1);};
-  const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}
+  const outputsQuery=()=>{const p=query(); if(dsScope==='mine')p.set('scope','mine'); return p;};
+  const loadDatasetMethods=()=>{
+    if(dsTag||dsSub.trim()){const p=outputsQuery();p.set('dry_run','true');
+      api('/export/outputs.zip?'+p.toString()).then(setOutSum).catch(()=>setOutSum(null));}
+    else setOutSum(null);
+    if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}
     // same scope as the grid, or the counts describe a different set of molecules
     api('/dataset/methods?'+query().toString()+(dsScope==='mine'?'&scope=mine':'')).then(setDsMethods).catch(()=>setDsMethods(null));};
   const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
@@ -1859,6 +1866,8 @@ function App(){
         <a className="link" href=${`/calculations/${aid}/descriptors.csv`}>CSV</a>
         <a className="link" href=${`/calculations/${aid}/conformers.xyz`}>XYZ</a>
         <a className="link" href=${`/calculations/${aid}/manifest.json`}>Manifest</a>
+        ${((detail.molCalcs||[]).find(c=>c.id===aid)||{}).outputs_bytes?html`<a className="link" href=${`/calculations/${aid}/outputs.tar.gz`}
+          title="This run's engine logs, inputs and final geometries (.tar.gz)">Outputs</a>`:''}
         <a className="link" style=${{cursor:'pointer'}} onClick=${()=>copyMethods(aid)}>Copy methods</a></div>`;})()}</div>
     ${fg&&html`<div className="fail-callout">
       <div className="fc-head"><span className="fc-badge">✕ ${fg.title}</span>
@@ -2328,6 +2337,17 @@ function App(){
                   title="A zip with one multi-frame .xyz per molecule, a manifest.csv and a README — from the same run as each molecule's CSV row">⬇ Download structures</a>`}
           </div>
         </div>
+        ${outSum?html`<div className="row xyz-row" style=${{alignItems:'flex-end',marginTop:'4px'}}>
+          <div><label>Engine outputs (logs + inputs)</label>
+            <div className="mut" style=${{fontSize:'12.5px',padding:'11px 0'}}>${outSum.n_stored
+              ?html`<b style=${{color:'var(--ink)'}}>${outSum.n_stored.toLocaleString()}</b> of ${outSum.n_molecules.toLocaleString()} molecules · ${fmtBytes(outSum.bytes)}`
+              :html`None stored for this selection — outputs are kept for runs from v1.2.0 on.`}</div></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
+            ${outSum.n_stored&&outSum.bytes<=outSum.limit_bytes
+              ?html`<a className="dl" href=${'/export/outputs.zip?'+outputsQuery().toString()} download
+                  title="One .tar.gz per molecule's run (engine log/output, input, final geometry), usernames and scratch paths scrubbed">⬇ Download outputs</a>`
+              :html`<span className="dl dl-off" title=${outSum.n_stored?`Over the ${fmtBytes(outSum.limit_bytes)} per-download limit — narrow the selection`:'Nothing stored yet'}>⬇ Download outputs</span>`}
+          </div></div>`:''}
         ${dsMethods&&dsMethods.n_no_result?html`<div className="hint">
           <b>${dsMethods.n_no_result.toLocaleString()}</b> molecule${dsMethods.n_no_result===1?' has':'s have'} no completed run${(dsLot||dsConf)?' at this method':''}.
           They stay in the file with empty values and <span className="mono">status</span> <i>failed</i> or <i>no result</i> — filter on that column, or retry them from Calculate.</div>`:''}
