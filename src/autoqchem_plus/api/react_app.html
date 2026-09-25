@@ -253,6 +253,7 @@
     border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--ink)}
   .pj-btn{width:auto;margin:6px 0 0;padding:6px 12px;font-size:12px}
   .pj-row{display:flex;gap:6px;align-items:center}
+  .fail-tag{margin-left:6px;padding:1px 6px;border-radius:4px;font-size:10.5px;color:var(--err);border:1px solid color-mix(in srgb,var(--err) 45%,transparent)}
   .pj-method{margin-top:9px;font-size:12.5px}.pj-method summary{cursor:pointer;color:var(--mut)}
   .pj-method label{font-size:11px}
   .pick{display:flex;flex-direction:column;gap:6px}.pick .pick-in{margin:0}
@@ -1215,10 +1216,13 @@ function App(){
   const delCalc=async(id,e)=>{if(e)e.stopPropagation();
     if(!confirm(`Delete ${id} and its descriptors? The molecule and its other calculations are kept. This can't be undone.`))return;
     try{await api('/calculations/'+id,{method:'DELETE'});
-      if(detail&&detail.id===id)setDetail(null);
-      pollCalcs();toast(`${id} deleted.`,'ok');}
+      if(detail&&(detail.id===id||detail.viewCalc===id)){
+        // stay on the molecule when it has other runs; leave only if that was the last
+        const rest=(detail.molCalcs||[]).filter(c=>c.id!==id);
+        if(rest.length)loadDetail(rest[0].id); else {setDetail(null);go('dataset');}}
+      pollCalcs();browse();toast(`${id} deleted.`,'ok');}
     catch(err){toast(/admin/i.test(err.message)
-      ?'This calculation is in the shared corpus — only an admin can delete it.'
+      ?'This calculation is a completed result in the shared corpus — only an admin can delete it.'
       :'Delete failed: '+err.message);}};
   const copyMethods=async(id)=>{try{const m=await api('/calculations/'+id+'/manifest.json');
     await navigator.clipboard.writeText(m.methods_paragraph||'');toast('Methods paragraph copied to clipboard.','ok');}
@@ -1349,8 +1353,10 @@ function App(){
     drawMol(m);loadTags();browse();loadMolTotal();}catch(e){toast('Add failed: '+e.message);}};
   // Does the drawn molecule carry data? /molecules doesn't report a calc count,
   // so cross-reference the dataset (which does). Unknown -> treat as no-data.
-  const molHasData=m=>{if(!m)return false; if(m.n_calcs!=null)return m.n_calcs>0;
-    const d=dataset.find(x=>x.inchikey===m.inchikey); return !!(d&&d.n_calcs>0);};
+  // "data" = a COMPLETED run; a failed one doesn't make a molecule precious
+  const nDone=m=>m.n_done!=null?m.n_done:m.n_calcs;
+  const molHasData=m=>{if(!m)return false; if(m.n_calcs!=null)return nDone(m)>0;
+    const d=dataset.find(x=>x.inchikey===m.inchikey); return !!(d&&nDone(d)>0);};
   // Remove a molecule. Allowed for a no-data molecule (a mistake) or for admins;
   // the server enforces the same rule, so a stray click can't nuke the dataset.
   const delMol=async()=>{if(!mol)return;
@@ -1620,6 +1626,9 @@ function App(){
   const cq=calcQ.trim().toLowerCase();
   const fcalcs=calcs.filter(c=>(calcFilter==='all'||c.status===calcFilter)
     &&(!cq||(c.id+' '+c.engine+' '+(c.inchikey||'')+' '+(c.remote_job_id||'')).toLowerCase().includes(cq)));
+  // the server says, per row, whether the caller may delete it: an admin any run,
+  // anyone their own run that didn't complete
+  const anyDel=calcs.some(c=>c.can_delete);
   const calcCard=html`<section className="card">
     <div className="jobs-head"><h2>${isAdmin?'Job queue · all users':'Your jobs'}</h2>${calcSummary.total?html`<span className="ct">${calcSummary.total.toLocaleString()}</span>`:''}
       ${calcs.length?html`<input className="calc-search" style=${{marginLeft:'auto'}} placeholder="filter id / engine / key…" value=${calcQ} onInput=${e=>setCalcQ(e.target.value)}/>`:''}</div>
@@ -1630,7 +1639,7 @@ function App(){
           <button key=${s} className=${'fchip b-'+s+(calcFilter===s?' on':'')} onClick=${()=>setCalcFilter(calcFilter===s?'all':s)}>
             <span className="dot"></span>${s} <b>${counts[s]}</b></button>`)}
       </div>
-      <div className="calc-scroll"><table><thead><tr><th>Status</th><th>Progress</th><th>Job</th><th>Source</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Result</th><th>Node</th>${isAdmin?html`<th><span className="sr-only">Delete</span></th>`:''}</tr></thead>
+      <div className="calc-scroll"><table><thead><tr><th>Status</th><th>Progress</th><th>Job</th><th>Source</th><th>Molecule</th><th>Engine</th><th>Conformers</th><th>Level of theory</th><th>Result</th><th>Node</th>${anyDel?html`<th><span className="sr-only">Delete</span></th>`:''}</tr></thead>
         <tbody>${fcalcs.length?fcalcs.map(c=>{
           const term=c.status==='done'||c.status==='uploaded'||c.status==='failed';
           const pr=c.progress;   // real {stage,pct,label} while running, else null
@@ -1663,9 +1672,9 @@ function App(){
                   ${g.retryable!==false?html`<button className="retry-btn" disabled=${!!retrying[c.id]} onClick=${e=>retryCalc(c.id,e)}>${retrying[c.id]?'…':'↻ Retry'}</button>`:''}</span>`;})()
               :html`<span className="mut">—</span>`}</td>
             <td className="mono mut">${c.remote_job_id||'—'}</td>
-            ${isAdmin?html`<td><button className="del-calc" title=${'Admin: delete '+c.id}
-              aria-label=${'Delete calculation '+c.id} onClick=${e=>delCalc(c.id,e)}>✕</button></td>`:''}</tr>`;})
-          :html`<tr><td colSpan=${isAdmin?"11":"10"} className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
+            ${anyDel?html`<td>${c.can_delete?html`<button className="del-calc" title=${(isAdmin?'Admin: delete ':'Delete ')+c.id}
+              aria-label=${'Delete calculation '+c.id} onClick=${e=>delCalc(c.id,e)}>✕</button>`:''}</td>`:''}</tr>`;})
+          :html`<tr><td colSpan=${anyDel?"11":"10"} className="empty">no jobs match this filter</td></tr>`}</tbody></table></div>
       <div className="hint">${fcalcs.length} of ${calcs.length} shown${calcSummary.total>calcs.length?html` · most recent ${calcs.length} of ${calcSummary.total.toLocaleString()} total runs`:''} · click a row for its 3D structure + descriptors.</div>`
       :html`<div className="empty">${user?'No jobs yet — submit a molecule or a batch to fill the queue.'
         :'Your jobs appear here once you sign in. Everyone’s finished results are in the Dataset.'}</div>`}
@@ -1710,6 +1719,9 @@ function App(){
       <div className="fc-line" style=${{marginTop:'8px'}}>
         <button className="sec" style=${{width:'auto',margin:0,padding:'5px 11px',fontSize:'12px'}}
           onClick=${()=>loadDiagnostics(fc.id)}>${diag&&diag.calculation===fc.id?'Hide technical details':'Technical details'}</button>
+        ${fc.can_delete?html`<button className="del-mol" style=${{margin:'0 0 0 8px',padding:'5px 11px',fontSize:'12px'}}
+          title="Remove this failed run. The molecule and its other runs are kept."
+          onClick=${()=>delCalc(fc.id)}>🗑 Delete this run</button>`:''}
       </div>
       ${diag&&diag.calculation===fc.id?html`<div className="fc-diag">
         <div className="mut mono" style=${{fontSize:'11.5px',marginBottom:'6px'}}>
@@ -2115,7 +2127,8 @@ function App(){
         aria-label=${`Open ${m.canonical_smiles||m.inchikey}${m.formula?', '+m.formula:''}`}
         onClick=${()=>{drawMol(m);if(m.calc_id){openDetail(m.calc_id);setTimeout(()=>{const b=document.getElementById('molstar-box');if(b)b.scrollIntoView({block:'center',behavior:'smooth'});},450);}}}>
         <div className="thumb"><${MolImg} ik=${m.inchikey} alt=${`Structure of ${m.canonical_smiles||m.inchikey}`}/></div>
-        <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span></div>
+        <div className="mono" style=${{fontSize:'12px',marginTop:'8px'}}>${m.formula||''} <span className="mut">· ${m.n_calcs} calc${m.n_calcs===1?'':'s'}${m.has_descriptors?' ✓':''}</span>
+          ${m.n_failed?html`<span className="fail-tag" title=${m.n_done?`${m.n_failed} of ${m.n_calcs} runs failed — the completed run is what the page and the export use`:'No run completed — open it to see why, retry or delete it'}>${m.n_done?`${m.n_failed} failed`:'failed'}</span>`:''}</div>
         <div style=${{marginTop:'5px',display:'flex',flexWrap:'wrap',gap:'4px'}}>${m.visibility==='private'?html`<span className="chip" style=${{background:'#fbeae7',color:'#c0392b'}}>staged</span>`:''}${(m.tags||[]).map(t=>html`<span key=${t} className="chip">${t}</span>`)}</div>
       </button>`):html`<div className="empty">${dsScope==='mine'?'Nothing staged yet — molecules you add are staged here until an admin approves them for the shared corpus.':'No molecules — add some from the Calculate tab.'}</div>`}</div>
       ${user&&dsScope==='mine'?html`<div className="divide">
@@ -2151,6 +2164,9 @@ function App(){
               :html`<a className="dl" href=${exportUrl()} download>⬇ Download CSV</a>`}
           </div>
         </div>
+        ${dsMethods&&dsMethods.n_no_result?html`<div className="hint">
+          <b>${dsMethods.n_no_result.toLocaleString()}</b> molecule${dsMethods.n_no_result===1?' has':'s have'} no completed run${(dsLot||dsConf)?' at this method':''}.
+          They stay in the file with empty values and <span className="mono">status</span> <i>failed</i> or <i>no result</i> — filter on that column, or retry them from Calculate.</div>`:''}
         <div className="hint">${(exportMax&&dsTotal>exportMax)
           ? html`This selection has <b>${dsTotal.toLocaleString()}</b> molecules — one export is limited to ${' '}
                  <b>${exportMax.toLocaleString()}</b>. Filter by tag or substructure first; a descriptor matrix

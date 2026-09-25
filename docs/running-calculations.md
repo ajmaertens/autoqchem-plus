@@ -69,6 +69,19 @@ them through Moderation.
 Failures are classified rather than dumped as a stack trace: the queue explains what went
 wrong and whether it is retryable, with a **Retry** button where it is.
 
+A failed run is yours to clean up. **✕** in the job queue, or **Delete this run** on the
+molecule page, removes it and keeps the molecule and its other runs. A molecule whose only
+runs failed can be removed the same way. A *completed* run is part of the shared corpus;
+only an admin can delete it.
+
+Failures never pass for results:
+
+- In the Dataset browser a molecule with a failed run carries a **failed** tag. When it has
+  no completed run at all, opening it shows the failure, with Retry and technical details.
+- The descriptor export keeps one row per molecule, but a molecule with no completed run
+  has empty values and `status` *failed* or *no result*, so filter on that column. A failed
+  run's numbers are never averaged into a molecule that also has a completed one.
+
 ## Engines
 
 | Engine | Use |
