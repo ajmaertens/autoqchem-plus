@@ -46,6 +46,8 @@ class SqlStore:
             stmts.append("ALTER TABLE calculation ADD COLUMN level_of_theory VARCHAR")
         if "conformer_source" not in ccols:
             stmts.append("ALTER TABLE calculation ADD COLUMN conformer_source VARCHAR")
+        if "submitted_by" not in ccols:
+            stmts.append("ALTER TABLE calculation ADD COLUMN submitted_by VARCHAR")
         # FK indexes are NOT auto-created for pre-existing tables (create_all only
         # covers new tables). Without ix_descriptor_conformer_id, the lazy corpus'
         # per-calc descriptor fetch full-scans the multi-million-row descriptor
@@ -235,7 +237,7 @@ class SqlStore:
                            remote_job_id: str = None, descriptors: Optional[list] = None,
                            conformers: Optional[list] = None, external_id: str = None,
                            level_of_theory: str = None, conformer_source: str = None,
-                           failure_kind: str = None) -> int:
+                           failure_kind: str = None, submitted_by: str = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
@@ -248,7 +250,8 @@ class SqlStore:
             calc = Calculation(molecule=mol, method=method, workflow=workflow, status=status,
                                energy_h=energy_h, executor=executor, remote_job_id=remote_job_id,
                                external_id=external_id, level_of_theory=level_of_theory,
-                               conformer_source=conformer_source, failure_kind=failure_kind)
+                               conformer_source=conformer_source, failure_kind=failure_kind,
+                               submitted_by=submitted_by)
             s.add(calc)
             # conformer 0 always exists and carries the (aggregated) descriptors + its
             # geometry; extra conformers carry their own geometries for the 3D viewer.
@@ -313,6 +316,7 @@ class SqlStore:
                     "failure_kind": calc.failure_kind, "energy_h": calc.energy_h,
                     "executor": calc.executor, "remote_job_id": calc.remote_job_id,
                     "level_of_theory": calc.level_of_theory, "conformer_source": calc.conformer_source,
+                    "submitted_by": calc.submitted_by,
                     "descriptors": descriptors, "conformers": geoms})
             return {"molecules": molecules, "calculations": calculations}
 
@@ -347,7 +351,7 @@ class SqlStore:
                       "status": c.status, "failure_kind": c.failure_kind, "energy_h": c.energy_h,
                       "executor": c.executor, "remote_job_id": c.remote_job_id,
                       "level_of_theory": c.level_of_theory, "conformer_source": c.conformer_source,
-                      "has_descriptors": c.id in with_desc}
+                      "submitted_by": c.submitted_by, "has_descriptors": c.id in with_desc}
                      for c in s.scalars(select(Calculation))]
             return {"molecules": molecules, "calculations": calcs}
 

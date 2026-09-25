@@ -223,7 +223,10 @@ class Services:
             self._corpus_version += 1                 # invalidates _smarts_cache
             self._molecules[m["inchikey"]] = {
                 "inchikey": m["inchikey"], "canonical_smiles": m["canonical_smiles"],
-                "inchi": m.get("inchi"), "formula": m.get("formula"), "tags": (m.get("tags") or [])}
+                "inchi": m.get("inchi"), "formula": m.get("formula"), "tags": (m.get("tags") or []),
+                # Without these every staged (private) molecule came back PUBLIC after a
+                # restart -- and the Space restarts on every deploy.
+                "visibility": m.get("visibility") or "public", "contributor": m.get("contributor")}
         max_n = 0
         for calc in data["calculations"]:
             cid = calc.get("external_id")
@@ -245,6 +248,8 @@ class Services:
                 meta["level_of_theory"] = calc["level_of_theory"]
             if calc.get("conformer_source"):
                 meta["conformer_source"] = calc["conformer_source"]
+            if calc.get("submitted_by"):
+                meta["submitted_by"] = calc["submitted_by"]
             spec = JobSpec(name=cid, command=[calc.get("engine", "")], metadata=meta)
             rec = JobRecord(spec=spec, status=status,
                             executor=calc.get("executor") or "store",
@@ -271,6 +276,7 @@ class Services:
 
         if (users := self.store.get_state("users")):
             self._users.load(users)
+            self._apply_admin_users()
         if (projects := self.store.get_state("projects")):
             self._projects = {pid: {**p, "shared_with": set(p.get("shared_with", [])),
                                     "molecules": set(p.get("molecules", []))}
@@ -279,6 +285,13 @@ class Services:
         if (camps := self.store.get_state("campaigns")):
             self._campaigns = camps.get("campaigns", {})
             self._campaign_counter = camps.get("counter", 0)
+            # the calc rows don't carry their campaign; the campaign carries its calcs.
+            # Re-link them so a campaign's jobs stay its owner's after a restart.
+            for camp_id, camp in self._campaigns.items():
+                for cid in camp.get("calc_ids") or []:
+                    rec = self._jobs.get(cid)
+                    if rec is not None:
+                        rec.spec.metadata.setdefault("campaign_id", camp_id)
         if (subs := self.store.get_state("submissions")):
             self._submissions = subs.get("submissions", {})
             self._submission_counter = subs.get("counter", 0)
@@ -553,8 +566,15 @@ class Services:
         return cid
 
     # --- molecules (read open / write gated) ---
-    def list_molecules(self) -> List[dict]:
-        return list(self._molecules.values())
+    def list_molecules(self, viewer: Optional[str] = None) -> List[dict]:
+        return [m for m in self._molecules.values() if self._visible(m, viewer)]
+
+    def get_visible_molecule(self, inchikey: str, viewer: Optional[str]) -> dict:
+        """get_molecule, but a staged molecule the viewer can't see does not exist."""
+        m = self.get_molecule(inchikey)
+        if not self._visible(m, viewer):
+            raise MoleculeNotFound(inchikey)
+        return m
 
     def get_molecule(self, inchikey: str) -> dict:
         m = self._molecules.get(inchikey)
@@ -1175,7 +1195,8 @@ class Services:
 
     def submit_campaign(self, name: str, rows: "List[dict]", engine: str,
                         workflow: str = "single_point", conformer_source: str = "rdkit",
-                        options: Optional[dict] = None, owner: Optional[str] = None) -> dict:
+                        options: Optional[dict] = None, owner: Optional[str] = None,
+                        stage_private: bool = False) -> dict:
         """Create a campaign from parsed CSV rows ({smiles, name?, tags?}) and submit a
         calculation per molecule. Returns the campaign summary. Invalid SMILES are
         skipped and reported in the summary."""
@@ -1201,11 +1222,13 @@ class Services:
             if camp_tag and camp_tag not in tags:
                 tags.append(camp_tag)
             try:
-                # NB: deliberately NOT contributor=owner. Campaign molecules go
-                # straight into the shared corpus, as they always have. Staging them
-                # would hide a finished batch behind moderation -- the very
-                # "my tag shows no molecules" confusion this change exists to fix.
-                mol = self.add_molecule({"canonical_smiles": smi, "tags": tags})
+                # A standalone campaign's molecules go straight into the shared
+                # corpus, as they always have: staging them would hide a finished
+                # batch behind moderation. A campaign run from a PRIVATE project is
+                # the exception -- an unstaged add would publish the project's
+                # molecules ("public wins" on re-add), so they stay staged.
+                mol = self.add_molecule({"canonical_smiles": smi, "tags": tags},
+                                        contributor=owner if stage_private else None)
             except Exception:
                 skipped.append(smi)
                 continue
@@ -1260,6 +1283,22 @@ class Services:
                                                "counter": self._campaign_counter})
         except Exception:
             pass
+
+    def can_see_campaign(self, camp_id: str, user: Optional[str]) -> bool:
+        """A campaign is its owner's (and an admin's). Its name, its molecules' SMILES
+        and its failures are nobody else's business."""
+        camp = self._campaigns.get(camp_id)
+        if camp is None:
+            return False
+        if user is not None and self.is_admin(user):
+            return True
+        if camp.get("owner") is None:                 # anonymous batch: see owns_calc
+            return self.anonymous_compute
+        return camp.get("owner") == user
+
+    def list_campaigns_for(self, user: Optional[str]) -> "List[dict]":
+        """The viewer's campaigns: their own, or all of them for an admin."""
+        return [c for c in self.list_campaigns() if self.can_see_campaign(c["id"], user)]
 
     def list_campaigns(self, owner: Optional[str] = None) -> "List[dict]":
         camps = [c for c in self._campaigns.values() if owner is None or c.get("owner") == owner]
@@ -1493,7 +1532,8 @@ class Services:
                         descriptors=self._descriptors[calc_id],
                         conformers=self._conformers[calc_id],
                         level_of_theory=record.spec.metadata.get("level_of_theory"),
-                        conformer_source=record.spec.metadata.get("conformer_source"))
+                        conformer_source=record.spec.metadata.get("conformer_source"),
+                        submitted_by=self.calc_owner(record))
                 except Exception as exc:
                     record.detail = f"persist warning: {exc}"
             record.failure_kind = failure_kind
@@ -1953,33 +1993,119 @@ class Services:
             "tags": list((self._molecules.get(m.get("inchikey"), {}) or {}).get("tags") or []),
         }
 
+    # --- who may see a calculation -----------------------------------------------
+    # The job queue is private: you see your own jobs, an admin sees everyone's.
+    # The shared corpus is the Dataset page -- a COMPLETED run on a molecule you can
+    # see is data, and its results stay readable by anyone. Everything else (someone
+    # else's running, queued or failed job) does not exist as far as you can tell.
+
+    #: fields that identify who ran a job and on which cluster -- stripped from a
+    #: row the viewer can read only as corpus data
+    _PRIVATE_CALC_FIELDS = ("submitted_by", "remote_job_id", "campaign_id", "campaign", "progress")
+
+    @property
+    def anonymous_compute(self) -> bool:
+        """Can an anonymous caller run a job here? True on a box with shared compute
+        and on the record-only dev instance (no engines); False on a per-user-compute
+        deployment. Mirrors app._require_compute."""
+        return self.executor is not None or not self.engines
+
+    def viewer_for(self, user: Optional[str]) -> Optional[str]:
+        """The visibility principal for a user: '*' (sees everything) for an admin."""
+        return "*" if (user is not None and self.is_admin(user)) else user
+
+    def calc_owner(self, rec) -> Optional[str]:
+        """Who a job belongs to: whoever submitted it, or the owner of its campaign."""
+        m = rec.spec.metadata
+        if m.get("submitted_by"):
+            return m["submitted_by"]
+        camp = self._campaigns.get(m.get("campaign_id")) if m.get("campaign_id") else None
+        return (camp or {}).get("owner")
+
+    def owns_calc(self, rec, user: Optional[str]) -> bool:
+        """The job is the user's own, or the user is an admin. A job nobody owns (an
+        anonymous run, or an imported one) belongs to everyone only on a deployment
+        with shared compute -- an open single-lab box, where anonymous users submit.
+        Where compute is per-user (production), it is an admin's alone."""
+        if user is not None and self.is_admin(user):
+            return True
+        owner = self.calc_owner(rec)
+        if owner is None:
+            return self.anonymous_compute
+        return owner == user
+
+    def calc_visible(self, calc_id: str, user: Optional[str]) -> bool:
+        rec = self._jobs.get(calc_id)
+        if rec is None:
+            return False
+        if self.owns_calc(rec, user):
+            return True
+        if getattr(rec.status, "value", rec.status) not in self.SUCCESS_STATUSES:
+            return False
+        m = self._molecules.get(rec.spec.metadata.get("inchikey"))
+        return m is not None and self._visible(m, user)
+
+    def require_calc_visible(self, calc_id: str, user: Optional[str]) -> None:
+        """KeyError (-> 404) unless the user may see this calculation."""
+        if not self.calc_visible(calc_id, user):
+            raise KeyError(calc_id)
+
+    def _viewer_row(self, cid: str, rec, user: Optional[str]) -> dict:
+        row = self._calc_row(cid, rec)
+        if not self.owns_calc(rec, user):
+            for k in self._PRIVATE_CALC_FIELDS:
+                row[k] = None
+        return row
+
     def list_calculations(self, limit: Optional[int] = None,
-                          inchikey: Optional[str] = None) -> List[dict]:
+                          inchikey: Optional[str] = None,
+                          user: Optional[str] = None) -> List[dict]:
         """Calculations, most recent first. Bounded by ``limit`` (the corpus holds
         tens of thousands of legacy calcs, so the job queue must never fetch them
-        all -- see calculations_summary for totals). ``inchikey`` returns just one
-        molecule's calcs (for the detail view's multi-engine strip)."""
-        pairs = list(self._jobs.all().items())
+        all -- see calculations_summary for totals).
+
+        Without ``inchikey`` this is the JOB QUEUE: only the user's own jobs (all
+        jobs for an admin; none for an anonymous visitor). With ``inchikey`` it is one
+        molecule's runs for the detail view: its completed results if the molecule is
+        visible, plus any of the user's own runs on it."""
         if inchikey:
-            pairs = [(c, r) for c, r in pairs if r.spec.metadata.get("inchikey") == inchikey]
-        elif limit:
+            pairs = [(c, self._jobs.get(c)) for c in self._calc_ids_for(inchikey)]
+            pairs = [(c, r) for c, r in pairs if r is not None and self.calc_visible(c, user)]
+            return [self._viewer_row(c, r, user) for c, r in reversed(pairs)]
+        pairs = list(self._jobs.all().items())
+        if not (user is not None and self.is_admin(user)):
+            pairs = [(c, r) for c, r in pairs if self.owns_calc(r, user)]
+        if limit:
             pairs = pairs[-limit:]                     # only the most-recent `limit`
         return [self._calc_row(c, r) for c, r in reversed(pairs)]
 
-    def calculation_row(self, calc_id: str) -> dict:
-        """One calc's serialized row (for opening a detail without the full list)."""
+    def calculation_row(self, calc_id: str, user: Optional[str] = None) -> dict:
+        """One calc's serialized row (for opening a detail without the full list).
+        KeyError if there is no such calc OR the user may not see it."""
         rec = self._jobs.get(calc_id)
-        if rec is None:
+        if rec is None or not self.calc_visible(calc_id, user):
             raise KeyError(calc_id)
-        return self._calc_row(calc_id, rec)
+        return self._viewer_row(calc_id, rec, user)
 
-    def calculations_summary(self) -> dict:
-        """Cheap totals for the dashboard/cluster strip: total count + per-status
-        breakdown, counted without serializing every row."""
+    def calculations_summary(self, user: Optional[str] = None, scope: str = "mine") -> dict:
+        """Cheap totals, counted without serializing every row.
+
+        scope='mine' (the job queue): the user's own jobs, everyone's for an admin.
+        scope='corpus' (the dashboard): completed runs on public molecules -- the
+        size of the shared dataset, which reveals nothing about anyone's queue."""
         from collections import Counter
         counts: Counter = Counter()
-        for rec in self._jobs.all().values():
-            counts[rec.status.value] += 1
+        if scope == "corpus":
+            for rec in self._jobs.all().values():
+                st = rec.status.value
+                if st in self.SUCCESS_STATUSES and self._visible(
+                        self._molecules.get(rec.spec.metadata.get("inchikey"), {}), None):
+                    counts[st] += 1
+        else:
+            admin = user is not None and self.is_admin(user)
+            for rec in self._jobs.all().values():
+                if admin or self.owns_calc(rec, user):
+                    counts[rec.status.value] += 1
         total = sum(counts.values())
         done = counts.get("done", 0) + counts.get("uploaded", 0)
         return {"total": total, "done": done, "counts": dict(counts)}
@@ -2630,6 +2756,13 @@ class Services:
         self._persist_users()
         return token
 
+    def _apply_admin_users(self) -> None:
+        """AQP_ADMIN_USERS is the source of truth for who is an admin. It used to be
+        consulted only at registration, so an account created before the variable was
+        set -- or restored from the store -- never became one."""
+        for u in self._admin_users:
+            self._users.set_admin(u, True)
+
     def is_admin(self, username: Optional[str]) -> bool:
         """True if the deployment is in admin mode, or the user is a named admin."""
         return self._admin_mode or self._users.is_admin(username)
@@ -2652,10 +2785,10 @@ class Services:
         self._persist_projects()
         return self._project_view(proj)
 
-    @staticmethod
-    def _can_access(proj: dict, user: Optional[str]) -> bool:
-        return proj["is_public"] or (user is not None and
-                                     (user == proj["owner"] or user in proj["shared_with"]))
+    def _can_access(self, proj: dict, user: Optional[str]) -> bool:
+        # an admin sees every project, private ones included (read, not write)
+        return proj["is_public"] or (user is not None and (
+            user == proj["owner"] or user in proj["shared_with"] or self.is_admin(user)))
 
     @staticmethod
     def _can_write(proj: dict, user: Optional[str]) -> bool:
@@ -2675,8 +2808,12 @@ class Services:
         if proj is None or not self._can_access(proj, user):
             raise ProjectNotFound(pid)            # hide existence of inaccessible projects
         view = self._project_view(proj)
+        # A public project must not become a window onto a collaborator's staged
+        # molecules: list only what this viewer could see in the Dataset browser.
+        viewer = self.viewer_for(user)
         view["molecule_details"] = [self._molecules[ik] for ik in proj["molecules"]
-                                    if ik in self._molecules]
+                                    if ik in self._molecules
+                                    and self._visible(self._molecules[ik], viewer)]
         return view
 
     def add_molecules_to_project(self, pid: str, user: str, rows: "List[dict]") -> dict:
@@ -2694,8 +2831,13 @@ class Services:
             if not smi:
                 continue
             try:
+                # A private project's molecules are staged PRIVATE to the person who
+                # loaded them, and stay out of the shared corpus until published
+                # through Moderation. (They used to go straight into the public corpus,
+                # so a "private" project hid only its folder.)
                 mol = self.add_molecule({"canonical_smiles": smi,
-                                         "tags": list(row.get("tags") or [])})
+                                         "tags": list(row.get("tags") or [])},
+                                        contributor=None if proj["is_public"] else user)
             except Exception:
                 skipped.append(smi)
                 continue
@@ -2707,12 +2849,18 @@ class Services:
         view["skipped"] = skipped
         return view
 
+    def project_is_private(self, pid: str) -> bool:
+        proj = self._projects.get(pid)
+        return bool(proj) and not proj["is_public"]
+
     def project_campaign_rows(self, pid: str, user: Optional[str]) -> "List[dict]":
         """The project's molecules as campaign rows -- this is what makes
         'run a campaign from this project' just a campaign. Raises ProjectNotFound."""
         proj = self._projects.get(pid)
         if proj is None or not self._can_access(proj, user):
             raise ProjectNotFound(pid)
+        if not self._can_write(proj, user):
+            raise Forbidden("only the owner or a shared collaborator can run this project")
         rows = []
         for ik in sorted(proj["molecules"]):
             m = self._molecules.get(ik)
@@ -2793,8 +2941,9 @@ class Services:
             raise ProjectNotFound(pid)
         if not self._can_write(proj, user):
             raise Forbidden("no write access to this project")
-        if inchikey not in self._molecules:
-            raise MoleculeNotFound(inchikey)
+        if inchikey not in self._molecules or not self._visible(
+                self._molecules[inchikey], self.viewer_for(user)):
+            raise MoleculeNotFound(inchikey)         # someone else's staged molecule
         proj["molecules"].add(inchikey)
         self._persist_projects()
         return self._project_view(proj)

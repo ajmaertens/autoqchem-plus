@@ -1994,7 +1994,8 @@ def test_calc_row_carries_its_provenance():
     client.post("/molecules", json={"canonical_smiles": "CCO", "tags": ["demo"]})
     ik = client.get("/molecules").json()[0]["inchikey"]
     services.submit_calculation(ik, "xtb", "single_point", user="alice")
-    row = [r for r in client.get("/calculations").json() if r["inchikey"] == ik][0]
+    mine = {"Authorization": f"Bearer {atok}"}
+    row = [r for r in client.get("/calculations", headers=mine).json() if r["inchikey"] == ik][0]
     assert row["submitted_by"] == "alice"
     assert row["campaign"] is None and row["campaign_id"] is None
     assert row["tags"] == ["demo"]
