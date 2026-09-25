@@ -27,6 +27,9 @@ aq_sample/
 .env.legacy
 .env.*
 
+# deploy stamp, written by scripts/deploy_space.py into the upload only
+/src/autoqchem_plus/build.json
+
 # local durable stores (SQLite)
 aqp*.db
 

@@ -16,6 +16,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse, Response
 
 from .. import __version__
+from ..build_info import build_info
 from .schemas import (
     CalculationIn,
     CalculationOut,
@@ -190,10 +191,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/health", response_model=Health)
     def health():
+        b = build_info()
         return Health(version=__version__, engines=list(services.known_engines),
                       executor=(services.executor.name if services.executor else None),
                       features=sorted(services.features),
-                      export_max_molecules=MAX_EXPORT_MOLECULES)
+                      export_max_molecules=MAX_EXPORT_MOLECULES,
+                      commit=b.get("commit"), built_at=b.get("built_at"),
+                      dirty=bool(b.get("dirty")))
 
     # --- auth ---
     @app.post("/auth/register", response_model=TokenOut)

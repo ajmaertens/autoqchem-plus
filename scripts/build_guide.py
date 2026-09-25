@@ -26,6 +26,7 @@ OUT = ROOT / "src" / "autoqchem_plus" / "api" / "guide.html"
 
 #: order matters -- this is the reading order of the guide
 PAGES = [("index.md", "Overview"),
+         ("changelog.md", "What's new"),
          ("browsing.md", "Browsing & exporting"),
          ("running-calculations.md", "Running calculations"),
          ("api.md", "REST API"),

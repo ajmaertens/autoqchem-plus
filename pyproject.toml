@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autoqchem-plus"
-version = "0.1.0"
+version = "1.1.0"
 description = "Modernized DFT/MLIP descriptor & property-prediction platform (Auto-QChem+)"
 readme = "AUTOQCHEM_PLUS.md"
 requires-python = ">=3.10"
@@ -46,6 +46,8 @@ include = ["autoqchem_plus*"]
 # static/* does NOT recurse -- without the explicit fonts entry the installed
 # package ships no woff2 and the deployed UI silently falls back to system fonts.
 "autoqchem_plus.api" = ["*.html", "static/*", "static/fonts/*", "samples/*"]
+# stamped by scripts/deploy_space.py at deploy time (never committed)
+"autoqchem_plus" = ["build.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
