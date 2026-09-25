@@ -515,6 +515,25 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
 
+    @app.get("/methods")
+    def method_catalog():
+        """Per-engine method pick-lists (functionals, basis sets, solvation models,
+        solvents) and the defaults a run uses when nothing is chosen."""
+        return services.method_catalog()
+
+    @app.post("/methods/preview")
+    def method_preview(body: dict = Body(...)):
+        """The level of theory a run with these options would record -- or why the
+        options would be refused. No side effects; the forms call it as you type."""
+        engine = str(body.get("engine") or "")
+        try:
+            opts = services.validate_method_options(engine, body.get("options") or {})
+        except ValueError as exc:
+            return {"level_of_theory": None, "error": str(exc)}
+        return {"level_of_theory": services.level_of_theory_for(
+                    engine, opts, str(body.get("conformer_source") or "rdkit")),
+                "error": None}
+
     @app.get("/failures/glossary")
     def failures_glossary():
         """Plain-language explanation for every failure kind (title, likely cause,
@@ -554,9 +573,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         rows = parse_smiles_csv(body.csv)
         if not rows:
             raise HTTPException(status_code=400, detail="no SMILES rows found in the upload")
-        return services.campaign_preflight(rows, body.engine,
-                                           conformer_source=body.conformer_source,
-                                           options=body.options)
+        try:
+            return services.campaign_preflight(rows, body.engine,
+                                               conformer_source=body.conformer_source,
+                                               options=body.options)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/campaigns")
     def list_campaigns(user: Optional[str] = Depends(current_user)):

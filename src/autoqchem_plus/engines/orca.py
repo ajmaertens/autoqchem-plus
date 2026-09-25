@@ -229,32 +229,39 @@ class ORCAEngine(Engine):
     def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
                       basis: Optional[str] = None, charge: int = 0, mult: int = 1,
                       solvent: Optional[str] = None, solvation: Optional[str] = None,
-                      extra: str = "", **_) -> JobSpec:
+                      extra: str = "", sp_basis: Optional[str] = None,
+                      optimize: Optional[bool] = None, **_) -> JobSpec:
+        """Per-run ``sp_basis`` / ``optimize`` override the engine's defaults for this
+        job only (the engine instance is shared by every concurrent run):
+        ``optimize=False`` runs the property single point on the input geometry. An
+        empty ``solvent`` means gas phase; ``None`` means the engine default."""
         os.makedirs(workdir, exist_ok=True)
         atoms = read_xyz(input_xyz)
         m = method or self.method
         solvent = solvent if solvent is not None else self.solvent
         solvation = solvation if solvation is not None else self.solvation
+        sp_b = sp_basis or self.sp_basis
+        sp_only = self.sp_properties if optimize is None else (not optimize)
         # DFT descriptor workflows: property job + a SEPARATE NMR job (compound-input
         # `! NMR` would go global and break on range-separated functionals), run in
         # sequence by orca_run.sh so the fetched stdout carries both descriptor sets.
-        if self.sp_properties or self.linked:
+        if sp_only or self.linked:
             # named job.inp so ORCA writes job.xyz (read by the linked SP/TD-DFT
             # steps and the NMR job); a plain SP has no geometry to hand off.
             main = os.path.join(workdir, "job.inp")
-            if self.sp_properties:
-                write_orca_sp_properties_input(main, atoms, method=m, sp_basis=self.sp_basis,
+            if sp_only:
+                write_orca_sp_properties_input(main, atoms, method=m, sp_basis=sp_b,
                     charge=charge, mult=mult, nprocs=self.nprocs, tddft=self.tddft, extra=extra,
                     solvent=solvent, solvation=solvation)
                 nmr_geom = orca_geom_block(atoms, charge, mult)       # fixed geometry
                 workflow = "sp_properties"
             else:
                 write_orca_linked_input(main, atoms, method=m, opt_basis=basis or self.opt_basis,
-                    sp_basis=self.sp_basis, charge=charge, mult=mult, nprocs=self.nprocs,
+                    sp_basis=sp_b, charge=charge, mult=mult, nprocs=self.nprocs,
                     tddft=self.tddft, extra=extra, solvent=solvent, solvation=solvation)
                 nmr_geom = [f"* xyzfile {charge} {mult} job.xyz *"]   # read the optimized geom
                 workflow = "linked"
-            write_orca_nmr_input(os.path.join(workdir, "nmr.inp"), nmr_geom, sp_basis=self.sp_basis,
+            write_orca_nmr_input(os.path.join(workdir, "nmr.inp"), nmr_geom, sp_basis=sp_b,
                 charge=charge, mult=mult, nprocs=self.nprocs, solvent=solvent, solvation=solvation)
             write_orca_run_script(os.path.join(workdir, "orca_run.sh"), self.binary)
             return JobSpec(name=f"orca_{workflow}", command=["bash", "orca_run.sh"], workdir=workdir,

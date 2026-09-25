@@ -51,7 +51,15 @@ _DISPLAY_BASIS = {"DEF2SVP": "def2-SVP", "DEF2-SVP": "def2-SVP",
                   "DEF2TZVPP": "def2-TZVPP", "DEF2-TZVPP": "def2-TZVPP",
                   "DEF2TZVP": "def2-TZVP", "DEF2-TZVP": "def2-TZVP"}
 _DISPLAY_SOLVENT = {"DICHLOROMETHANE": "DCM", "CH2CL2": "DCM", "DCM": "DCM",
-                    "H2O": "water", "WATER": "water"}
+                    "H2O": "water", "WATER": "water",
+                    # Gaussian's and ORCA's names for the same solvent -> one spelling
+                    "DIMETHYLSULFOXIDE": "DMSO", "DMSO": "DMSO",
+                    "N,N-DIMETHYLFORMAMIDE": "DMF", "DMF": "DMF",
+                    "TETRAHYDROFURAN": "THF", "THF": "THF",
+                    "N-HEXANE": "hexane", "HEXANE": "hexane",
+                    "METHANOL": "methanol", "ETHANOL": "ethanol", "ACETONITRILE": "acetonitrile",
+                    "CHLOROFORM": "chloroform", "TOLUENE": "toluene", "BENZENE": "benzene",
+                    "ACETONE": "acetone"}
 
 
 def _disp(tok: Optional[str], table: dict) -> Optional[str]:
@@ -137,7 +145,8 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
                                 charge: int = 0, mult: int = 1, mem: str = "4GB", nproc: int = 4,
                                 pop: str = "nbo,chelpg,hirshfeld", tddft: bool = True,
                                 nmr: bool = True, nstates: int = 10,
-                                solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
+                                solvent: Optional[str] = None, solvation: Optional[str] = None,
+                                optimize: bool = True) -> None:
     """A chained (``--Link1--``) Gaussian job, like the original auto-qchem workflow:
 
     1. **Opt + Freq** at ``opt_basis`` -> optimized geometry, thermochemistry, IR;
@@ -148,7 +157,11 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
 
     One submission yields the maximum descriptor set; cclib parses the combined
     log. Steps 2-4 pull geometry/charge/spin from the checkpoint, so no geometry
-    is repeated; TD/NMR ``guess=read`` reuse the SP wavefunction (same basis)."""
+    is repeated; TD/NMR ``guess=read`` reuse the SP wavefunction (same basis).
+
+    ``optimize=False`` keeps the input geometry (e.g. a CREST or MMFF conformer):
+    step 1 becomes a plain population SP -- no Opt, and no Freq, which is only
+    meaningful at a stationary point."""
     def hdr():
         return [f"%chk=mol.chk", f"%mem={mem}", f"%nprocshared={nproc}"]
     # Gaussian's own keyword spellings. This is the path production actually uses --
@@ -159,7 +172,8 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
     scrf = _scrf(solvent, solvation)
 
     blocks = []
-    step1 = hdr() + [f"#p {method}/{opt_basis} Opt Freq pop=({pop}){scrf}",
+    step1_kw = "Opt Freq" if optimize else "SP"
+    step1 = hdr() + [f"#p {method}/{opt_basis} {step1_kw} pop=({pop}){scrf}",
                      "", "auto-qchem+ linked job", "", f"{charge} {mult}"]
     step1 += [f"{sym}  {x:.8f}  {y:.8f}  {z:.8f}" for sym, x, y, z in atoms]
     step1.append("")                              # blank line terminates the section
@@ -218,7 +232,11 @@ class GaussianEngine(Engine):
                       opt: Optional[bool] = None, freq: Optional[bool] = None,
                       nmr: Optional[bool] = None, pop: Optional[str] = None,
                       solvent: Optional[str] = None, solvation: Optional[str] = None,
+                      sp_basis: Optional[str] = None, optimize: Optional[bool] = None,
                       **_) -> JobSpec:
+        """Per-run ``sp_basis`` / ``optimize`` override the engine's defaults for this
+        job only (the engine instance is shared by every concurrent run). An empty
+        ``solvent`` means gas phase; ``None`` means the engine default."""
         os.makedirs(workdir, exist_ok=True)
         gjf = os.path.join(workdir, "mol.gjf")
         solvent = solvent if solvent is not None else self.solvent
@@ -226,10 +244,11 @@ class GaussianEngine(Engine):
         if self.linked:
             write_linked_gaussian_input(
                 gjf, read_xyz(input_xyz), method=method or self.method,
-                opt_basis=basis or self.basis, sp_basis=self.sp_basis,
+                opt_basis=basis or self.basis, sp_basis=sp_basis or self.sp_basis,
                 charge=charge, mult=mult, mem=self.mem, nproc=self.nproc,
                 pop="nbo,chelpg,hirshfeld", tddft=self.tddft, nmr=True,
-                solvent=solvent, solvation=solvation)
+                solvent=solvent, solvation=solvation,
+                optimize=True if optimize is None else optimize)
             # multi-core shared-memory job: give SGE enough slots x per-slot memory
             return JobSpec(name="g16_linked", command=[self.binary, "mol.gjf"], workdir=workdir,
                            metadata={"engine": self.name, "method": method or self.method,
