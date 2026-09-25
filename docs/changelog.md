@@ -1,0 +1,56 @@
+# What's new
+
+Auto-QChem+ uses [semantic versioning](https://semver.org): the version in the sidebar
+is the release you are using, followed by the exact build (commit) it was deployed from.
+
+## 1.1.0 — 2026-09-25
+
+From a round of user testing.
+
+**Privacy and accounts**
+
+- The job queue shows only your own jobs and campaigns. Finished results on public
+  molecules are still everyone's, on the Dataset page, without who ran them.
+- Molecules in a private project stay private (including when you run the project as a
+  campaign) until you publish them through Moderation. A restart no longer makes staged
+  molecules public.
+- Only a project's owner or collaborators can run it or add to it.
+- New accounts accept an acceptable-use & data-sharing agreement; existing accounts are
+  asked once.
+
+**Running calculations**
+
+- Batch campaigns and project runs can choose the method, the same as a single molecule:
+  functional, geometry (optimize, or a single point on the conformer geometry), separate
+  optimization and property basis sets, and solvation.
+- *Gas phase* is really gas phase. It used to fall back to the engine default,
+  SMD(dichloromethane).
+- The form shows the level of theory a run will be recorded as.
+- Step-by-step SSH key setup on the Compute page, with the commands ready to copy.
+
+**Results and datasets**
+
+- Runs at different levels of theory on the same molecule are kept apart: the molecule
+  page shows the run you pick, and exports never average across methods. Each export
+  row says which level of theory it came from.
+- The dataset-consistency panel counts molecules, and each option opens exactly that
+  many.
+- Failed runs are yours to delete. They never count as results: the export marks them in
+  a `status` column.
+
+**Interface**
+
+- A loading indicator on searches, **Reset filters**, and dataset links that open on
+  their dataset.
+- Going back to the Dataset returns to where you were.
+- The 3D viewer releases its graphics context when you leave a molecule, and explains
+  itself if 3D can't start; its toolbar is gone.
+- Cleaner 2D atom maps (no stacked hydrogens), long names that truncate, and a way back
+  from the documentation.
+- The running version is shown in the sidebar, with this page.
+
+## 1.0.0 — 2026-07-08
+
+Production launch: the public app on a Hugging Face Space, backed by managed Postgres and
+serving the ~52,000-molecule legacy corpus, with per-user cluster compute, projects,
+moderation, the dataset browser, descriptor export and the molecule viewer.

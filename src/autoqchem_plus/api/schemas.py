@@ -13,6 +13,10 @@ class Health(BaseModel):
     executor: Optional[str] = None     # the app-default cluster's name, if one is configured
     features: List[str] = []           # enabled optional feature areas (analysis, predict)
     export_max_molecules: int = 0      # cap on one CSV export, so the UI can gate
+    # which build is running: stamped at deploy (build.json), else read from git
+    commit: Optional[str] = None       # short commit sha
+    built_at: Optional[str] = None     # ISO timestamp of the deploy
+    dirty: bool = False                # local checkout with uncommitted changes
 
 
 class MoleculeIn(BaseModel):

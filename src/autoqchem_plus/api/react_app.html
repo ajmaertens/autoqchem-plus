@@ -273,6 +273,8 @@
     font-family:var(--mono);font-size:11.5px;color:var(--ink);white-space:pre-wrap;word-break:break-all;user-select:all}
   .ks-copy{position:absolute;top:6px;right:6px;width:auto;margin:0;padding:4px 10px;font-size:11.5px}
   .ks-wrap{margin-top:10px;font-size:12.5px}.ks-wrap summary{cursor:pointer;color:var(--mut)}
+  .side-foot .ver{margin-top:10px;padding-top:9px;border-top:1px solid var(--line-s);font-size:11.5px;color:var(--mut);font-family:var(--mono)}
+  .side-foot .ver a{color:var(--acc-l);text-decoration:none}.side-foot .ver .mut{font-size:10.5px;margin-top:2px}
   .pj-method{margin-top:9px;font-size:12.5px}.pj-method summary{cursor:pointer;color:var(--mut)}
   .pj-method label{font-size:11px}
   .pick{display:flex;flex-direction:column;gap:6px}.pick .pick-in{margin:0}
@@ -1244,6 +1246,7 @@ function App(){
   // single, batch and project forms share them. Unset fields fall back to the
   // engine's own defaults from /methods (what would actually run).
   const [methodCat,setMethodCat]=useState({}); const [meth,setMeth]=useState({});
+  const [appVer,setAppVer]=useState(null);   // {version, commit, built_at, dirty} from /health
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // the viewer's own queue totals
   const [corpusSummary,setCorpusSummary]=useState({total:0,done:0,counts:{}}); // completed public runs (dashboard)
@@ -1300,7 +1303,8 @@ function App(){
       const e0=(h.engines||[]).includes('orca')?'orca':((h.engines||[])[0]||'');
       setEngine(e0);
       setClusterName(h.executor||null);
-      setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);}).catch(()=>setFeatures([]));
+      setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);
+      setAppVer({version:h.version,commit:h.commit,built_at:h.built_at,dirty:h.dirty});}).catch(()=>setFeatures([]));
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
     if(authToken)api('/auth/me').then(m=>{setUser(m.username);setIsAdmin(!!m.is_admin);
       if(m.needs_terms)setTermsAsk({version:m.terms_version});}).catch(()=>{authToken=null;localStorage.removeItem('aqp_token');});
@@ -2662,8 +2666,11 @@ function App(){
       <div className="side-foot">${(()=>{const ac=((profiles.find(p=>p.is_default)||{}).label)||clusterName;
         return ac?html`<span className="on"><i></i>${ac} · ready</span>`:html`<span className="mut" style=${{fontSize:'12px'}}>No default cluster</span>`;})()}
         <div style=${{marginTop:'6px'}}><a href="/guide">Documentation</a></div>
-        <!-- the API reference is FastAPI's own page, with no way back: open it beside the app -->
-        <div style=${{marginTop:'4px'}}><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></div></div>
+        <div style=${{marginTop:'4px'}}><a href="/docs" target="_blank" rel="noopener" title="FastAPI's reference page -- opens beside the app">API docs ↗</a></div>
+        ${appVer?html`<div className="ver" title=${[`Auto-QChem+ ${appVer.version}`,appVer.commit&&`build ${appVer.commit}${appVer.dirty?' (uncommitted changes)':''}`,
+            appVer.built_at&&`deployed ${new Date(appVer.built_at).toLocaleString()}`].filter(Boolean).join('\n')}>
+          <a href="/guide#changelog">v${appVer.version}</a>${appVer.commit?html` · <span className="mono">${appVer.commit}${appVer.dirty?'*':''}</span>`:''}
+          ${appVer.built_at?html`<div className="mut">${new Date(appVer.built_at).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})}</div>`:''}</div>`:''}</div>
     </aside>
     <div>
       <div className="topbar">

@@ -64,6 +64,36 @@ corpus: if the DB is briefly unreachable at boot it retries with backoff
 container restarts and recovers, rather than silently coming up with an empty
 in-memory corpus behind a healthy `/health`.
 
+## Releasing and deploying a version
+
+Auto-QChem+ uses semantic versioning. The version lives in `pyproject.toml`
+(`[project].version`, mirrored by `_FALLBACK_VERSION` in `src/autoqchem_plus/__init__.py`),
+and every release has an entry at the top of `docs/changelog.md` — the app's *What's new*
+page. `tests/test_versioning.py` fails if the three disagree.
+
+1. Bump the version (patch = fixes, minor = features, major = breaking), add the
+   changelog entry, and merge to `main`.
+2. Deploy from a clean checkout of `main`:
+
+   ```bash
+   python scripts/deploy_space.py
+   ```
+
+   It uploads exactly the tracked files at HEAD plus `src/autoqchem_plus/build.json`
+   (`{version, commit, built_at}`), removes files the Space no longer needs, and waits
+   until `/health` reports the new commit. It refuses a dirty tree or a commit that
+   isn't on `origin/main`. `--dry-run` shows what would change.
+3. Tag the release and publish its notes:
+
+   ```bash
+   git tag -a v1.1.0 -m "Auto-QChem+ 1.1.0" && git push origin v1.1.0
+   ```
+
+The sidebar shows the running version and build (`v1.1.0 · cba0f43`, deploy date on
+hover), linking to *What's new*. `/health` returns the same `version`, `commit` and
+`built_at`. A local checkout shows its git commit, with `*` when it has uncommitted
+changes.
+
 ## Offline demo container (anywhere)
 ```bash
 docker build -t autoqchem-plus .
