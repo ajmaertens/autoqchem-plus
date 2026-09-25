@@ -253,6 +253,11 @@
     border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--ink)}
   .pj-btn{width:auto;margin:6px 0 0;padding:6px 12px;font-size:12px}
   .pj-row{display:flex;gap:6px;align-items:center}
+  .pj-method{margin-top:9px;font-size:12.5px}.pj-method summary{cursor:pointer;color:var(--mut)}
+  .pj-method label{font-size:11px}
+  .pick{display:flex;flex-direction:column;gap:6px}.pick .pick-in{margin:0}
+  .lot-prev{font-size:12px;color:var(--mut);margin:8px 0 2px}.lot-prev .mono{color:var(--acc-l)}
+  .lot-prev.err{color:var(--err)}
   .pj-row select{margin:6px 0 0;padding:6px 8px;font-size:12px;flex:1}
   .pj-hint{margin-top:7px;font-size:11px;color:var(--mut);line-height:1.45}
   /* engine strip: each chip names its OWN level of theory; no cross-method compare */
@@ -1065,10 +1070,38 @@ const VIEWS=['dashboard','projects','calculate','dataset','molecule','analysis',
              'compute','moderation'];
 const TAG_VIEWS={dataset:1,analysis:1,predict:1};   // views whose selected tag belongs in the URL
 
-// Default DFT functional per engine, each in that program's OWN keyword spelling:
-// Gaussian takes "wB97XD", ORCA takes "wB97M-V". Switching engine re-seeds the
-// field, so a Gaussian keyword never reaches ORCA (or vice versa) by accident.
-const DEFAULT_FUNCTIONAL={gaussian:'wB97XD',orca:'wB97X-D3'};
+// A pick-list that also takes a typed keyword: the list is the common choices,
+// "Custom…" opens a text field for anything else (the server validates it).
+// options: strings or {value,label}.
+function Pick({value,options,onChange,placeholder,disabled}){
+  const opts=(options||[]).map(o=>typeof o==='string'?{value:o,label:o}:o);
+  const listed=opts.some(o=>o.value===value);
+  const [custom,setCustom]=useState(!listed&&!!value);
+  useEffect(()=>{ if(listed)setCustom(false); },[value]);
+  const typed=custom||(!listed&&!!value);
+  return html`<div className="pick">
+    <select disabled=${disabled} value=${typed?'__custom':value} onChange=${e=>{
+        if(e.target.value==='__custom'){setCustom(true);onChange('');}
+        else{setCustom(false);onChange(e.target.value);}}}>
+      ${opts.map(o=>html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+      <option value="__custom">Custom…</option></select>
+    ${typed?html`<input className="pick-in" autoFocus value=${value||''} placeholder=${placeholder||'keyword'}
+      disabled=${disabled} onInput=${e=>onChange(e.target.value)}/>`:''}
+  </div>`;
+}
+// What a run with these choices will be recorded as -- the same string the job
+// queue, the Dataset's method filter and the export show -- or why it'd be refused.
+function LotPreview({engine,confSource,options}){
+  const [r,setR]=useState(null);
+  const key=JSON.stringify([engine,confSource,options]);
+  useEffect(()=>{ if(!engine)return; const t=setTimeout(()=>api('/methods/preview',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({engine,conformer_source:confSource,options})}).then(setR).catch(()=>setR(null)),250);
+    return()=>clearTimeout(t); },[key]);
+  if(!r)return '';
+  return r.error?html`<div className="lot-prev err">${r.error}</div>`
+    :html`<div className="lot-prev">Recorded as <span className="mono">${r.level_of_theory}</span></div>`;
+}
 
 function hashFor(view,{id,tag}={}){
   let h='#/'+view+(id?'/'+encodeURIComponent(id):'');
@@ -1105,9 +1138,10 @@ function App(){
   const [mol,setMol]=useState(null); const [engine,setEngine]=useState('');
   const [pjCsv,setPjCsv]=useState({}); const [pjEngine,setPjEngine]=useState({}); const [pjBusy,setPjBusy]=useState({});
   const [confSource,setConfSource]=useState('rdkit'); const [nConf,setNConf]=useState(5);
-  const [functional,setFunctional]=useState(DEFAULT_FUNCTIONAL.orca);
-  const [basis,setBasis]=useState('def2-SVP'); const [solvation,setSolvation]=useState('none'); const [solvent,setSolvent]=useState('');
-  const [mlipModel,setMlipModel]=useState('uma-s');
+  // method choices, kept PER ENGINE: a Gaussian keyword never reaches ORCA, and the
+  // single, batch and project forms share them. Unset fields fall back to the
+  // engine's own defaults from /methods (what would actually run).
+  const [methodCat,setMethodCat]=useState({}); const [meth,setMeth]=useState({});
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // the viewer's own queue totals
   const [corpusSummary,setCorpusSummary]=useState({total:0,done:0,counts:{}}); // completed public runs (dashboard)
@@ -1156,10 +1190,11 @@ function App(){
       e.preventDefault(); const el=document.querySelector('.search input'); if(el){el.focus();el.select();} } };
     window.addEventListener('keydown',h); return()=>window.removeEventListener('keydown',h); },[]);
   useEffect(()=>{ api('/failures/glossary').then(setFailGloss).catch(()=>{}); },[]);
+  useEffect(()=>{ api('/methods').then(setMethodCat).catch(()=>{}); },[]);
   useEffect(()=>{ api('/health').then(h=>{setEngines(h.engines);
       // ORCA is the default engine when the deployment offers it
       const e0=(h.engines||[]).includes('orca')?'orca':((h.engines||[])[0]||'');
-      setEngine(e0); if(DEFAULT_FUNCTIONAL[e0])setFunctional(DEFAULT_FUNCTIONAL[e0]);
+      setEngine(e0);
       setClusterName(h.executor||null);
       setFeatures(h.features||[]);setExportMax(h.export_max_molecules||0);}).catch(()=>setFeatures([]));
     refreshMols(); loadTags(); browse(); loadCols(); loadMolTotal(); loadPresets(); loadProfiles(); loadSubmissions();
@@ -1236,12 +1271,13 @@ function App(){
   const runPreflight=async()=>{ if(!campCsv.trim())return toast('Paste or upload some SMILES first','warn');
     setPreflight('loading');
     try{ setPreflight(await api('/campaigns/preflight',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({csv:campCsv,engine:campEngine})})); }
+      body:JSON.stringify({csv:campCsv,engine:campEngine,conformer_source:confSource,options:buildOptions(campEngine)})})); }
     catch(e){ setPreflight(null); toast('Preflight failed: '+e.message); } };
   const submitCampaign=async()=>{ if(!campCsv.trim())return toast('Paste or upload some SMILES first','warn');
     setCampBusy(true);
     try{ await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:campName.trim()||null,csv:campCsv,engine:campEngine})});
+      body:JSON.stringify({name:campName.trim()||null,csv:campCsv,engine:campEngine,
+        conformer_source:confSource,options:buildOptions(campEngine)})});
       setCampName('');setCampCsv('');setPreflight(null);
       // A campaign CREATES molecules under a brand-new tag (its own name), so the
       // dataset views and the tag picker are stale the moment it is submitted --
@@ -1329,12 +1365,45 @@ function App(){
       ?'This molecule has calculation data — only an admin can delete it.'
       :'Delete failed: '+e.message,'warn');}};
   const isDFT=e=>e==='gaussian'||e==='orca';
+  const M=eng=>({...((methodCat[eng]||{}).defaults||{}),...(meth[eng]||{})});
+  const setM=(eng,patch)=>{ setMeth(m=>({...m,[eng]:{...(m[eng]||{}),...patch}})); setPreflight(null); };
+  // one options builder for every submit path (single, batch preflight + launch,
+  // project) -- the batch paths used to send only the engine, silently dropping
+  // the conformer choices the form showed
+  const buildOptions=eng=>{ const m=M(eng), o={};
+    if(isDFT(eng)){ const geo=m.geometry||'optimize'; o.geometry=geo;
+      if(m.functional)o.functional=m.functional;
+      if(geo==='optimize'&&m.opt_basis)o.opt_basis=m.opt_basis;
+      if(m.sp_basis)o.sp_basis=m.sp_basis;
+      o.solvation_model=m.solvation_model||'none';
+      if(o.solvation_model!=='none')o.solvent=(m.solvent||'').trim(); }
+    if(eng==='mlip'&&m.mlip_model)o.mlip_model=m.mlip_model;
+    if(+nConf>=1)o.n_conformers=String(+nConf);
+    return o; };
+  const methodFields=(eng,{compact}={})=>{ const cat=methodCat[eng]||{}, m=M(eng);
+    if(eng==='mlip')return html`<div><label>MLIP model</label>
+      <${Pick} value=${m.mlip_model||''} options=${cat.models||[]} onChange=${v=>setM(eng,{mlip_model:v})}/></div>`;
+    if(!isDFT(eng))return '';
+    const geo=m.geometry||'optimize', solv=m.solvation_model||'none';
+    const R=compact?'':'row';
+    return html`<div className="method">
+      <div className=${R}><div><label>Functional</label>
+          <${Pick} value=${m.functional||''} options=${cat.functionals||[]} placeholder="e.g. B3LYP" onChange=${v=>setM(eng,{functional:v})}/></div>
+        <div><label>Geometry</label><select value=${geo} onChange=${e=>setM(eng,{geometry:e.target.value})}>
+          <option value="optimize">Optimize (DFT Opt + Freq)</option>
+          <option value="input">Single point on the conformer geometry</option></select></div></div>
+      <div className=${R}>
+        ${geo==='optimize'?html`<div><label>${cat.two_basis?'Optimization basis':'Basis set'}</label>
+          <${Pick} value=${m.opt_basis||''} options=${cat.basis_sets||[]} placeholder="e.g. def2-SVP" onChange=${v=>setM(eng,{opt_basis:v})}/></div>`:''}
+        ${(cat.two_basis||geo==='input')?html`<div><label>Property (single-point) basis</label>
+          <${Pick} value=${m.sp_basis||''} options=${cat.basis_sets||[]} placeholder="e.g. def2-TZVPP" onChange=${v=>setM(eng,{sp_basis:v})}/></div>`:''}</div>
+      <div className=${R}><div><label>Solvation</label><select value=${solv} onChange=${e=>setM(eng,{solvation_model:e.target.value})}>
+          <option value="none">Gas phase</option>${(cat.solvation_models||['SMD','CPCM']).map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
+        <div><label>Solvent</label>${solv==='none'?html`<select disabled><option>—</option></select>`
+          :html`<${Pick} value=${m.solvent||''} options=${cat.solvents||[]} placeholder="solvent keyword" onChange=${v=>setM(eng,{solvent:v})}/>`}</div></div>
+    </div>`; };
   const submit=async()=>{if(!mol)return toast('Add a molecule first','warn');
-    const options={};
-    if(isDFT(engine)){ if(functional)options.functional=functional; if(basis)options.basis=basis;
-      if(solvent.trim()&&solvation!=='none'){options.solvent=solvent.trim();options.solvation_model=solvation;} }
-    if(engine==='mlip')options.mlip_model=mlipModel;
-    if(+nConf>1)options.n_conformers=String(+nConf);
+    const options=buildOptions(engine);
     try{await api('/calculations',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({inchikey:mol.inchikey,engine,conformer_source:confSource,options})});
       pollCalcs();setTimeout(browse,1500);}catch(e){toast('Submit failed: '+e.message);}};
@@ -1457,7 +1526,7 @@ function App(){
     setPjBusy(b=>({...b,[p.id]:'run'}));
     try{const r=await api(`/projects/${p.id}/campaign`,{method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({engine:eng,conformer_source:confSource})});
+        body:JSON.stringify({engine:eng,conformer_source:confSource,options:buildOptions(eng)})});
       loadCampaigns();pollCalcs();
       loadTags();browse();loadMolTotal();      // the run's tag is a NEW dataset
       toast(`Campaign “${r.name}” submitted — ${p.n_molecules} molecules on ${eng}.`,'ok');
@@ -1814,11 +1883,13 @@ function App(){
             <select value=${confSource} onChange=${e=>{setConfSource(e.target.value);setPreflight(null);}}>
               <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
           <div style=${{flex:'0 0 92px'}}><label>Max. # confs</label>
-            <input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>
+            <input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>{setNConf(e.target.value);setPreflight(null);}}/></div>
           <div style=${{flex:'0 0 auto'}}><label>${'\u00a0'}</label>
             <label className="sec upload-btn" style=${{width:'auto',margin:0,cursor:'pointer'}}>⬆ CSV file
               <input type="file" accept=".csv,.smi,.txt" style=${{display:'none'}} onChange=${onCsvFile}/></label></div>
         </div>
+        <div style=${{marginTop:'4px'}}>${methodFields(campEngine)}</div>
+        <${LotPreview} engine=${campEngine} confSource=${confSource} options=${buildOptions(campEngine)}/>
         <div style=${{marginTop:'12px'}}><label>SMILES (CSV or one per line)</label>
           <textarea rows="5" style=${{width:'100%',fontFamily:'var(--mono)',fontSize:'12.5px'}}
             placeholder="One SMILES per line — e.g. CC(=O)O — or a smiles[,name,tags] CSV with a header row"
@@ -1987,22 +2058,14 @@ function App(){
                 :isAdmin?'Admin: remove this molecule':'Remove this molecule (no data)'}
               >🗑 Remove molecule${molHasData(mol)?' (admin)':''}</button>`;})()}
           <div className="row" style=${{marginTop:'6px'}}>
-            <div><label>Engine</label><select value=${engine} onChange=${e=>{const v=e.target.value;setEngine(v);
-              if(DEFAULT_FUNCTIONAL[v])setFunctional(DEFAULT_FUNCTIONAL[v]);}}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
+            <div><label>Engine</label><select value=${engine} onChange=${e=>setEngine(e.target.value)}>${engines.map(x=>html`<option key=${x}>${x}</option>`)}</select></div>
             <div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
               <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
             <div style=${{flex:'0 0 118px'}}><label>Max. # confs</label><input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div>
           </div>
           ${+nConf>1?html`<div className="hint" style=${{marginTop:'4px'}}>Runs the engine on ${nConf} conformers and Boltzmann-averages the descriptors.</div>`:''}
-          ${isDFT(engine)?html`<div>
-            <div className="row"><div><label>Functional</label><input value=${functional} onInput=${e=>setFunctional(e.target.value)}/></div>
-              <div><label>Basis set</label><input value=${basis} onInput=${e=>setBasis(e.target.value)}/></div></div>
-            <div className="row"><div><label>Solvation</label><select value=${solvation} onChange=${e=>setSolvation(e.target.value)}>
-                <option value="none">gas phase</option><option>SMD</option><option>CPCM</option><option>PCM</option></select></div>
-              <div><label>Solvent</label><input value=${solvent} placeholder=${solvation==='none'?'—':'e.g. Water'} disabled=${solvation==='none'} onInput=${e=>setSolvent(e.target.value)}/></div></div>
-          </div>`:''}
-          ${engine==='mlip'?html`<div><label>MLIP model</label><select value=${mlipModel} onChange=${e=>setMlipModel(e.target.value)}>
-            <option>uma-s</option><option>uma-m</option><option>esen-sm</option><option>esen-md</option><option>mace</option><option>mock</option></select></div>`:''}
+          ${methodFields(engine)}
+          <${LotPreview} engine=${engine} confSource=${confSource} options=${buildOptions(engine)}/>
           <button onClick=${submit} disabled=${!canRun}>Start calculation</button>
           ${canRun?'':noComputeNote}
           `:campaignForm}
@@ -2256,6 +2319,13 @@ function App(){
                 title=${p.n_molecules?`Run a campaign tagged “${p.name}”`:'Add molecules first'}
                 onClick=${()=>runProjectCampaign(p)}>${pjBusy[p.id]==='run'?'Submitting…':'▶ Run campaign'}</button>
             </div>
+            ${(()=>{const eng=pjEngine[p.id]||engine||'orca';
+              return html`<details className="pj-method"><summary>Method & conformers</summary>
+                <div className="row"><div><label>Conformers</label><select value=${confSource} onChange=${e=>setConfSource(e.target.value)}>
+                  <option value="rdkit">RDKit (ETKDG)</option><option value="crest">CREST (GFN2)</option></select></div>
+                  <div><label>Max. # confs</label><input type="number" min="1" max="20" step="1" value=${nConf} onInput=${e=>setNConf(e.target.value)}/></div></div>
+                ${methodFields(eng,{compact:true})}
+                <${LotPreview} engine=${eng} confSource=${confSource} options=${buildOptions(eng)}/></details>`;})()}
             <div className="pj-hint">The run is tagged <b>${p.name}</b> — that tag is the finished dataset.${p.is_public?''
               :' This project is private: its molecules stay visible only to you until you publish them through Moderation.'}</div>
           </div>`}

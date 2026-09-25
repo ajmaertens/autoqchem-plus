@@ -10,6 +10,7 @@ implement the same shapes.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, List, Optional, Tuple
 
@@ -98,6 +99,46 @@ def _features_from_env() -> "FrozenSet[str]":
 #: Gaussian writes "wB97XD"; ORCA writes "wB97M-V" (hyphenated). Mixing the two
 #: spellings is what made an earlier batch die with a route-line syntax error.
 DEFAULT_FUNCTIONAL = {"gaussian": "wB97XD", "orca": "wB97X-D3"}
+
+#: What the method pickers offer, per engine, in each program's own keyword
+#: spelling. A pick-list, not a whitelist: "Custom…" in the UI sends any keyword
+#: that passes _METHOD_TOKEN. Solvents are (value, label) -- Gaussian and ORCA name
+#: the same solvent differently, and the value is what lands in the input file.
+_COMMON_BASIS = ["def2-SVP", "def2-TZVP", "def2-TZVPP", "def2-QZVP", "6-31G(d)",
+                 "6-31+G(d,p)", "6-311+G(d,p)", "cc-pVDZ", "cc-pVTZ", "aug-cc-pVDZ"]
+METHOD_CATALOG = {
+    "gaussian": {
+        "functionals": ["wB97XD", "B3LYP", "M062X", "PBE1PBE", "APFD", "CAM-B3LYP", "B97D3"],
+        "basis_sets": _COMMON_BASIS,
+        "solvation_models": ["SMD", "CPCM", "PCM"],
+        "solvents": [("Water", "water"), ("Methanol", "methanol"), ("Ethanol", "ethanol"),
+                     ("Acetonitrile", "acetonitrile"), ("DiMethylSulfoxide", "DMSO"),
+                     ("N,N-DiMethylFormamide", "DMF"), ("TetraHydroFuran", "THF"),
+                     ("Dichloromethane", "dichloromethane"), ("Chloroform", "chloroform"),
+                     ("Toluene", "toluene"), ("Benzene", "benzene"), ("n-Hexane", "hexane"),
+                     ("Acetone", "acetone")],
+    },
+    "orca": {
+        # wB97M-V / wB97X-V are DFT-NL: numerical frequencies and no TD-DFT step
+        # (engines/orca.py handles both), so they are slower but valid
+        "functionals": ["wB97X-D3", "wB97M-V", "wB97X-V", "B3LYP D3BJ", "PBE0 D3BJ",
+                        "M06-2X", "TPSSh D3BJ"],
+        "basis_sets": _COMMON_BASIS,
+        "solvation_models": ["SMD", "CPCM"],
+        "solvents": [("Water", "water"), ("Methanol", "methanol"), ("Ethanol", "ethanol"),
+                     ("Acetonitrile", "acetonitrile"), ("DMSO", "DMSO"), ("DMF", "DMF"),
+                     ("THF", "THF"), ("CH2Cl2", "dichloromethane"), ("Chloroform", "chloroform"),
+                     ("Toluene", "toluene"), ("Benzene", "benzene"), ("Hexane", "hexane"),
+                     ("Acetone", "acetone")],
+    },
+    "mlip": {"models": ["uma-s", "uma-m", "esen-sm", "esen-md", "mace", "mock"]},
+}
+
+#: a method keyword goes verbatim into an engine input file: letters, digits and
+#: the punctuation real keywords use -- never a newline, which would let a
+#: "functional" smuggle in whole extra input blocks
+_METHOD_TOKEN = re.compile(r"^[A-Za-z0-9()+,*\-_/ .=]{1,64}$")
+_GEOMETRY_MODES = ("optimize", "input")
 
 
 @dataclass
@@ -1095,6 +1136,7 @@ class Services:
             raise MoleculeNotFound(inchikey)
         if engine not in self.known_engines:
             raise ValueError(f"unknown engine {engine!r}; known: {self.known_engines}")
+        options = self.validate_method_options(engine, options)
         ex = self.executor_for(user)                  # the caller's cluster, or the app default
         self._counter += 1
         calc_id = f"calc-{self._counter}"
@@ -1126,23 +1168,118 @@ class Services:
     #: AQP_CAMPAIGN_CONCURRENCY if your scheduler will take more.
     CAMPAIGN_CONCURRENCY = int(os.environ.get("AQP_CAMPAIGN_CONCURRENCY", "8"))
 
-    @staticmethod
-    def _lot_preview(engine: str, opts: dict) -> str:
-        """The level-of-theory string a batch *would* run at (for preflight)."""
+    # --- method selection: one source of truth for runs, preflight and the UI -----
+    def _resolved_method(self, engine: str, opts: dict) -> dict:
+        """The method a run with these options WILL use: user choice, else the
+        engine's own configured default. Keys: functional, opt_basis, sp_basis,
+        solvent (None = gas phase), solvation, optimize."""
+        eng = self._engines.get(engine)
+        model = opts.get("solvation_model")
+        if model == "none":
+            solvent, solvation = None, None
+        else:
+            solvent = opts.get("solvent") or getattr(eng, "solvent", None)
+            solvation = model or getattr(eng, "solvation", None)
+        return {
+            "functional": opts.get("functional") or getattr(eng, "method", None)
+                          or DEFAULT_FUNCTIONAL.get(engine, ""),
+            "opt_basis": opts.get("opt_basis") or opts.get("basis")
+                         or getattr(eng, "opt_basis", None) or getattr(eng, "basis", None)
+                         or "def2-SVP",
+            "sp_basis": opts.get("sp_basis") or getattr(eng, "sp_basis", None),
+            "solvent": solvent, "solvation": solvation,
+            "optimize": opts.get("geometry", "optimize") != "input",
+        }
+
+    def level_of_theory_for(self, engine: str, opts: dict,
+                            conformer_source: str = "rdkit") -> str:
+        """The level-of-theory string for a run -- recorded on the calc, shown in
+        preflight, and what the Dataset's method filter groups by. A single point on
+        an unoptimized geometry says where the geometry came from (SP//MMFF94), so
+        it is never pooled with a DFT-optimized run at the same functional."""
+        from ..engines import level_of_theory as _lot
         if engine in ("gaussian", "orca"):
-            s = (f"{opts.get('functional') or DEFAULT_FUNCTIONAL[engine]}"
-                 f"/{opts.get('basis') or 'def2-SVP'}")
-            solv, model = opts.get("solvent"), opts.get("solvation_model")
-            if solv and model and model != "none":
-                s += f"/{model.upper()}({solv})"
-            return s
+            r = self._resolved_method(engine, opts)
+            eng = self._engines.get(engine)
+            if r["optimize"]:
+                return _lot(r["functional"], r["opt_basis"], sp_basis=r["sp_basis"],
+                            solvent=r["solvent"], solvation=r["solvation"],
+                            linked=getattr(eng, "linked", False))
+            sp = _lot(r["functional"], r["sp_basis"] or r["opt_basis"],
+                      solvent=r["solvent"], solvation=r["solvation"])
+            return f"{sp}//{'GFN2-xTB' if conformer_source == 'crest' else 'MMFF94'}"
         if engine == "xtb":
-            return "GFN2-xTB"
+            return f"GFN{opts.get('gfn', 2)}-xTB"
         if engine == "mlip":
-            return opts.get("mlip_model") or "MLIP"
+            return opts.get("mlip_model") or getattr(self._engines.get("mlip"), "model", None) or "MLIP"
         if engine == "crest":
             return "CREST (GFN2-xTB)"
         return engine
+
+    def method_catalog(self) -> dict:
+        """Per-engine pick-lists + the defaults a run uses when the user picks
+        nothing -- read from the configured engines, so the form shows what will
+        actually run (the engines default to SMD(dichloromethane), not gas phase)."""
+        from ..engines.gaussian import _DISPLAY_BASIS, _disp
+        out = {}
+        for engine in self.known_engines:
+            cat = METHOD_CATALOG.get(engine)
+            if cat is None:
+                continue
+            entry = {k: list(v) for k, v in cat.items()}
+            if engine in ("gaussian", "orca"):
+                r = self._resolved_method(engine, {})
+                solvents = [{"value": v, "label": lab} for v, lab in cat["solvents"]]
+                dflt_solv = r["solvent"]
+                if dflt_solv:                         # match the engine default to a list entry
+                    hit = next((x["value"] for x in solvents
+                                if x["value"].lower() == dflt_solv.lower()
+                                or x["label"].lower() == dflt_solv.lower()), None)
+                    if hit is None:
+                        solvents.insert(0, {"value": dflt_solv, "label": dflt_solv})
+                    else:
+                        dflt_solv = hit
+                entry["solvents"] = solvents
+                entry["defaults"] = {
+                    "functional": r["functional"],
+                    "opt_basis": _disp(r["opt_basis"], _DISPLAY_BASIS),
+                    "sp_basis": _disp(r["sp_basis"], _DISPLAY_BASIS) if r["sp_basis"] else None,
+                    "solvation_model": (r["solvation"] or "SMD").upper() if dflt_solv else "none",
+                    "solvent": dflt_solv or "", "geometry": "optimize"}
+                entry["two_basis"] = bool(getattr(self._engines.get(engine), "linked", False))
+            elif engine == "mlip":
+                entry["defaults"] = {"mlip_model": getattr(self._engines.get("mlip"), "model", None)
+                                     or "uma-s"}
+            out[engine] = entry
+        return out
+
+    def validate_method_options(self, engine: str, opts: Optional[dict]) -> dict:
+        """Refuse options that can't be right before anything is queued. Returns a
+        cleaned copy. ValueError carries a message for the user."""
+        opts = {k: ("" if v is None else str(v)).strip() for k, v in (opts or {}).items()}
+        opts = {k: v for k, v in opts.items() if v != ""}
+        for key in ("functional", "basis", "opt_basis", "sp_basis", "solvent", "mlip_model"):
+            if key in opts and not _METHOD_TOKEN.match(opts[key]):
+                raise ValueError(f"{key.replace('_', ' ')} {opts[key]!r} is not a valid keyword")
+        if opts.get("geometry", "optimize") not in _GEOMETRY_MODES:
+            raise ValueError(f"geometry must be one of {', '.join(_GEOMETRY_MODES)}")
+        model = opts.get("solvation_model")
+        if model and model != "none":
+            allowed = (METHOD_CATALOG.get(engine) or {}).get("solvation_models")
+            if allowed and model.upper() not in allowed:
+                raise ValueError(f"{engine} does not support the {model} solvation model "
+                                 f"(choose {', '.join(allowed)} or gas phase)")
+            opts["solvation_model"] = model.upper()
+            if not opts.get("solvent"):
+                raise ValueError(f"choose a solvent for {model.upper()}, or pick gas phase")
+        if "n_conformers" in opts:
+            try:
+                n = int(opts["n_conformers"])
+            except ValueError:
+                raise ValueError("number of conformers must be a whole number")
+            if not 1 <= n <= 50:
+                raise ValueError("number of conformers must be between 1 and 50")
+        return opts
 
     def campaign_preflight(self, rows: "List[dict]", engine: str,
                            conformer_source: str = "rdkit",
@@ -1152,7 +1289,7 @@ class Services:
         the audit asked for -- 'never wait until submission to tell the user
         something failed.'"""
         from rdkit import Chem
-        opts = options or {}
+        opts = self.validate_method_options(engine, options)
         valid, invalid, seen = [], [], set()
         n_dup = 0
         for row in rows:
@@ -1183,7 +1320,7 @@ class Services:
             warnings.append("no valid unique molecules to submit")
         return {
             "engine": engine, "engine_available": engine in self.known_engines,
-            "level_of_theory": self._lot_preview(engine, opts),
+            "level_of_theory": self.level_of_theory_for(engine, opts, conformer_source),
             "conformer_source": conformer_source, "n_conformers": n_conf,
             "n_rows": len([r for r in rows if (r.get("smiles") or "").strip()]),
             "n_valid": n_unique, "n_invalid": len(invalid), "n_duplicates": n_dup,
@@ -1205,6 +1342,7 @@ class Services:
         from ..execute import JobRecord, JobSpec, JobStatus
         if engine not in self.known_engines:
             raise ValueError(f"unknown engine {engine!r}; known: {self.known_engines}")
+        options = self.validate_method_options(engine, options)
 
         self._campaign_counter += 1
         camp_id = f"camp-{self._campaign_counter}"
@@ -1432,25 +1570,25 @@ class Services:
             opts = (record.spec.metadata.get("options") or {})
             bkw = {}
             if opts.get("functional"): bkw["method"] = opts["functional"]
-            if opts.get("basis"): bkw["basis"] = opts["basis"]
-            if opts.get("solvent"): bkw["solvent"] = opts["solvent"]
-            if opts.get("solvation_model"): bkw["solvation"] = opts["solvation_model"]
+            if opts.get("opt_basis") or opts.get("basis"):
+                bkw["basis"] = opts.get("opt_basis") or opts["basis"]
             if opts.get("mlip_model"): bkw["model"] = opts["mlip_model"]
-            # record the level of theory so the detail view shows what the
-            # descriptors were computed at. DFT -> functional/basis[/solvation]//opt;
-            # xtb is an electronic-structure method too, just without a basis set.
             if getattr(engine_obj, "kind", None) == "dft":
-                from ..engines import level_of_theory as _lot
-                opt_basis = bkw.get("basis") or getattr(engine_obj, "opt_basis", None) \
-                    or getattr(engine_obj, "basis", None)
-                record.spec.metadata["level_of_theory"] = _lot(
-                    bkw.get("method") or getattr(engine_obj, "method", ""), opt_basis or "",
-                    sp_basis=getattr(engine_obj, "sp_basis", None),
-                    solvent=bkw.get("solvent") or getattr(engine_obj, "solvent", None),
-                    solvation=bkw.get("solvation") or getattr(engine_obj, "solvation", None),
-                    linked=getattr(engine_obj, "linked", False))
-            elif engine == "xtb":
-                record.spec.metadata["level_of_theory"] = f"GFN{opts.get('gfn', 2)}-xTB"
+                if opts.get("sp_basis"): bkw["sp_basis"] = opts["sp_basis"]
+                if opts.get("geometry") == "input": bkw["optimize"] = False
+                if opts.get("solvation_model") == "none":
+                    # explicit gas phase. Omitting the solvent (what "gas phase" used
+                    # to send) fell through to the engine default, SMD(DCM).
+                    bkw["solvent"] = ""
+                else:
+                    if opts.get("solvent"): bkw["solvent"] = opts["solvent"]
+                    if opts.get("solvation_model"): bkw["solvation"] = opts["solvation_model"]
+            # record the level of theory so the detail view shows what the
+            # descriptors were computed at (same function preflight shows)
+            lot = self.level_of_theory_for(
+                engine, opts, record.spec.metadata.get("conformer_source", "rdkit"))
+            if getattr(engine_obj, "kind", None) == "dft" or engine in ("xtb", "mlip"):
+                record.spec.metadata["level_of_theory"] = lot
             smiles = self._molecules[inchikey]["canonical_smiles"]
             # default to a 5-conformer RDKit ensemble (Boltzmann-averaged descriptors).
             # CREST is a conformer *source* -- it samples its own ensemble from one

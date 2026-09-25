@@ -36,9 +36,24 @@ leaves the server.
 On **Calculate**:
 
 - **Single molecule** — type or draw a SMILES, choose an engine, conformer source and
-  number of conformers, and for DFT the functional, basis set and solvation model.
-- **Batch campaign** — paste or upload a CSV of SMILES. **Review batch** validates
-  everything and shows what will run before anything is submitted.
+  number of conformers, and the method.
+- **Batch campaign** — paste or upload a CSV of SMILES and choose the same method options.
+  **Review batch** validates everything and shows what will run before anything is submitted.
+
+The method, for DFT (Gaussian, ORCA):
+
+- **Functional** — a list of common choices per program, or **Custom…** for any keyword.
+- **Geometry** — *Optimize* runs Opt + Freq and then the property single point; *Single
+  point on the conformer geometry* skips the optimization and computes properties on the
+  RDKit (MMFF94) or CREST (GFN2-xTB) conformer as-is — faster, but no thermochemistry.
+- **Optimization basis** and **property (single-point) basis**, chosen separately.
+- **Solvation** — gas phase, or SMD / CPCM (and PCM in Gaussian) with a solvent.
+
+The form shows the level of theory a run will be recorded as — the same string the job
+queue, the Dataset's method filter and the export use — e.g.
+`wB97X-D3/def2-TZVPP/SMD(DCM)//wB97X-D3/def2-SVP`, or `…//MMFF94` for a single point on the
+conformer geometry. The engines' defaults are SMD(dichloromethane); pick *Gas phase* for a
+gas-phase run.
 
 The job queue shows live status per job — queued, running, done or failed — with the level
 of theory each one used. The queue is yours alone: you see your own jobs and campaigns,
