@@ -2231,3 +2231,28 @@ def test_campaign_concurrency_is_configurable():
 
     assert concurrency(None) == 8            # default unchanged
     assert concurrency("24") == 24           # and the env var is honoured
+
+
+def test_the_atom_map_does_not_stack_methyl_hydrogens():
+    """The atom map draws every explicit H of the geometry (their indices are
+    clickable descriptor rows). The default depictor piled the hydrogens of
+    neighbouring methyls onto each other on t-Bu / pinacol groups."""
+    import itertools
+    import math
+
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
+
+    m = Chem.AddHs(Chem.MolFromSmiles("CC(C)(C)OC(=O)N1CCN(Cc2ccc(B3OC(C)(C)C(C)(C)O3)cc2)CC1"))
+    AllChem.EmbedMolecule(m, randomSeed=7)
+    services = Services()
+    services._register_job("c1", JobRecord(spec=JobSpec(name="c1", command=["x"],
+                                                         metadata={"inchikey": "X"}),
+                                           status=JobStatus.DONE, executor="local"))
+    services._conformers["c1"] = [{"xyz": Chem.MolToXYZBlock(m)}]
+    dep = services.calc_depiction("c1")
+    pts = [(a["x"], a["y"]) for a in dep["atoms"]]
+    assert len(pts) == m.GetNumAtoms()
+    assert min(math.dist(a, b) for a, b in itertools.combinations(pts, 2)) > 3.0   # px
