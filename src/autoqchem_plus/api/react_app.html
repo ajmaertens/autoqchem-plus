@@ -1299,7 +1299,9 @@ function App(){
     if(dsLot)p.set('level_of_theory',dsLot); if(dsConf)p.set('conformer_source',dsConf);
     return p;};
   const browse=()=>{api('/dataset/molecules?'+query().toString()+'&limit=48'+(dsScope==='mine'?'&scope=mine':'')).then(r=>{setDataset(r.items||[]);setDsCursor(r.next_cursor||null);setDsTotal(r.total||0);}).catch(()=>{setDataset([]);setDsCursor(null);setDsTotal(0);});loadDatasetMethods();};
-  const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}api('/dataset/methods?'+query().toString()).then(setDsMethods).catch(()=>setDsMethods(null));};
+  const loadDatasetMethods=()=>{if(!dsTag&&!dsSub.trim()){setDsMethods(null);return;}
+    // same scope as the grid, or the counts describe a different set of molecules
+    api('/dataset/methods?'+query().toString()+(dsScope==='mine'?'&scope=mine':'')).then(setDsMethods).catch(()=>setDsMethods(null));};
   const loadFeatCols=()=>api('/dataset/features?'+query().toString()+'&preset='+preset+'&aggregation='+agg).then(setFeatCols).catch(()=>setFeatCols(null));
   useEffect(()=>{if(view==='analysis'){loadFeatCols();loadDatasetMethods();}},[view,dsTag,preset,agg]);
   // browse() too: "Model my values" lists `dataset` for value entry, so the rows
@@ -1425,10 +1427,15 @@ function App(){
       ik?api('/calculations?inchikey='+encodeURIComponent(ik)).catch(()=>[]):Promise.resolve([]),
       api(`/calculations/${id}/depiction`).catch(()=>({svg:null,atoms:[]}))]);
     setDetail({id,inchikey:ik,meta,molCalcs:mc||[],desc:d,confs:c.conformers,depiction:dep,viewCalc:id,viewEngine:meta.engine});};
-  // switch the 3D viewer to another engine's optimized geometry (keeps DFT descriptors)
-  const showEngine=async c=>{setConfIx(0);
-    const r=await api(`/calculations/${c.id}/conformers`).catch(()=>({conformers:[]}));
-    setDetail(d=>({...d,confs:r.conformers,viewCalc:c.id,viewEngine:c.engine}));};
+  // Switch the page to another of the molecule's runs: its geometry AND its
+  // descriptors, atom map and exports. This used to swap only the 3D geometry, so a
+  // second level of theory showed its own label over the first run's numbers.
+  const showEngine=async c=>{setConfIx(0);setFocusAtom(null);
+    const[r,d,dep]=await Promise.all([
+      api(`/calculations/${c.id}/conformers`).catch(()=>({conformers:[]})),
+      api(`/calculations/${c.id}/descriptors`).catch(()=>({global:[],atomic:[]})),
+      api(`/calculations/${c.id}/depiction`).catch(()=>({svg:null,atoms:[]}))]);
+    setDetail(x=>({...x,confs:r.conformers,desc:d,depiction:dep,viewCalc:c.id,viewEngine:c.engine}));};
   const analyze=async()=>{if(!dsTag)return;setAnalytics('loading');const p=query();if(nNbr!=='auto')p.set('n_neighbors',nNbr);
     try{setAnalytics(await api('/analytics/dataset?'+p.toString()));}catch(e){setAnalytics({note:e.message});}};
   const findMcs=()=>{if(!dsTag)return;setMcs('loading');
@@ -1688,12 +1695,13 @@ function App(){
    const fg=fc&&fc.status==='failed'?(failGloss[fc.failure_kind]||{title:fc.failure_kind||'failed'}):null;
    return html`<div className="detail">
     <div className="detail-top">
-      <div className="d-id">${detail.id}${detail.inchikey?html` · <span className="mut">${detail.inchikey}</span>`:''}</div>
+      ${(()=>{const aid=detail.viewCalc||detail.id;   // the run on screen -- exports follow it
+        return html`<div className="d-id">${aid}${detail.inchikey?html` · <span className="mut">${detail.inchikey}</span>`:''}</div>
       <div className="d-exports">
-        <a className="link" href=${`/calculations/${detail.id}/descriptors.csv`}>CSV</a>
-        <a className="link" href=${`/calculations/${detail.id}/conformers.xyz`}>XYZ</a>
-        <a className="link" href=${`/calculations/${detail.id}/manifest.json`}>Manifest</a>
-        <a className="link" style=${{cursor:'pointer'}} onClick=${()=>copyMethods(detail.id)}>Copy methods</a></div></div>
+        <a className="link" href=${`/calculations/${aid}/descriptors.csv`}>CSV</a>
+        <a className="link" href=${`/calculations/${aid}/conformers.xyz`}>XYZ</a>
+        <a className="link" href=${`/calculations/${aid}/manifest.json`}>Manifest</a>
+        <a className="link" style=${{cursor:'pointer'}} onClick=${()=>copyMethods(aid)}>Copy methods</a></div>`;})()}</div>
     ${fg&&html`<div className="fail-callout">
       <div className="fc-head"><span className="fc-badge">✕ ${fg.title}</span>
         ${fg.retryable!==false?html`<button className="retry-btn" disabled=${!!retrying[fc.id]} onClick=${()=>retryCalc(fc.id)}>${retrying[fc.id]?'retrying…':'↻ Retry'}</button>`:''}</div>
@@ -1847,19 +1855,26 @@ function App(){
       ${(dsMethods.combos||[]).length>1?html`<div className="dm-pick">
         <div className="dm-k" style=${{marginBottom:'6px'}}>Narrow to one method — the largest consistent subset is usually what you want to export</div>
         <div className="dm-combos">
-          ${dsMethods.combos.map((c,i)=>{const on=dsLot===(c.level_of_theory||'')&&dsConf===(c.conformer_source||'');
+          ${dsMethods.combos.map((c,i)=>{
+            // the server's filter values: a field that was never recorded filters to
+            // exactly that, instead of being dropped (which widened it to any method)
+            const f=c.filter||{level_of_theory:c.level_of_theory||'',conformer_source:c.conformer_source||''};
+            const on=dsLot===f.level_of_theory&&dsConf===f.conformer_source;
+            const n=c.n_molecules??c.n;
             return html`<button key=${i} type="button" className=${'dm-combo'+(on?' on':'')}
-              onClick=${()=>{if(on){setDsLot('');setDsConf('');}else{setDsLot(c.level_of_theory||'');setDsConf(c.conformer_source||'');}}}>
+              title=${`${n} molecule${n===1?'':'s'} · ${c.n_calcs??n} calculation${(c.n_calcs??n)===1?'':'s'}`}
+              onClick=${()=>{if(on){setDsLot('');setDsConf('');}else{setDsLot(f.level_of_theory);setDsConf(f.conformer_source);}}}>
               <span className="mono">${c.level_of_theory||'(not recorded)'}</span>
-              <span className="mut"> · ${confLabel(c.conformer_source)}</span>
-              <span className="dm-n">${c.n.toLocaleString()}</span></button>`;})}
+              <span className="mut"> · ${c.conformer_source?confLabel(c.conformer_source):'conformers not recorded'}</span>
+              <span className="dm-n">${n.toLocaleString()} mol</span></button>`;})}
         </div></div>`:''}
       ${(dsLot||dsConf)?html`<div className="dm-note" style=${{color:'var(--acc-l)'}}>
         Narrowed to one method — <b>${dsMethods.n_molecules.toLocaleString()}</b> molecules, consistent and ready to export.
         <button className="linkbtn" style=${{marginLeft:'8px'}} onClick=${()=>{setDsLot('');setDsConf('');}}>clear</button></div>`:''}
       ${dsMethods.complete
         ?html`<div className="dm-note mut">All ${dsMethods.n_molecules} molecules share one level of theory + conformer protocol — sound for cross-molecule feature analysis.</div>`
-        :html`<div className="dm-note mut">Feature analysis compares descriptors across molecules, so a dataset is only <b style=${{color:'var(--ink)'}}>complete</b> when every molecule uses the same level of theory + conformer protocol. This selection mixes <b style=${{color:'var(--warn)'}}>${dsMethods.levels_of_theory.length}</b> level(s) of theory — narrow it (e.g. by workflow) before comparing features.</div>`}
+        :html`<div className="dm-note mut">Feature analysis compares descriptors across molecules, so a dataset is only <b style=${{color:'var(--ink)'}}>complete</b> when every molecule uses the same level of theory + conformer protocol. This selection mixes <b style=${{color:'var(--warn)'}}>${dsMethods.levels_of_theory.length}</b> level(s) of theory — narrow it (e.g. by workflow) before comparing features. Exported without narrowing, each molecule's row comes from its newest run, and its <span className="mono">level_of_theory</span> column says which.</div>`}
+      ${dsMethods.sampled?html`<div className="dm-note mut">Counted over a sample of ${dsMethods.n_molecules.toLocaleString()} of ${dsMethods.n_total.toLocaleString()} molecules.</div>`:''}
     </div>`:html`<div className="dm-note mut">These calculations were imported/created without a recorded level of theory (the legacy corpus lacks method detail).</div>`}
   </div>`;
   const cc=calcSummary.counts||{};   // true corpus-wide status counts (from the summary, not the loaded page)

@@ -722,9 +722,13 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def dataset_methods(tag: Optional[str] = None, substructure: Optional[str] = None,
                         smiles: Optional[str] = None, q: Optional[str] = None,
                         level_of_theory: Optional[str] = None,
-                        conformer_source: Optional[str] = None):
+                        conformer_source: Optional[str] = None, scope: str = "public",
+                        user: Optional[str] = Depends(current_user)):
+        # same scope rule as /dataset/molecules, so the counts describe the grid
+        viewer = user if scope == "mine" else None
         try:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q,
+                                             viewer=viewer,
                                              level_of_theory=level_of_theory,
                                              conformer_source=conformer_source)
         except ValueError as exc:
