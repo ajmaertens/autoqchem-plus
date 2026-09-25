@@ -90,6 +90,7 @@ class CalculationOut(BaseModel):
     campaign_id: Optional[str] = None        # set when the job came from a batch campaign
     campaign: Optional[str] = None           # that campaign's name
     tags: List[str] = []                     # the molecule's dataset tags
+    can_delete: bool = False                 # may the caller delete this run?
 
 
 class Credentials(BaseModel):

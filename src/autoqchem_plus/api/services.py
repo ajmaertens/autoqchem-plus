@@ -671,9 +671,13 @@ class Services:
         return payload
 
     def molecule_has_data(self, inchikey: str) -> bool:
-        """Does this molecule carry any calculation? A freshly drawn molecule (an
-        accidental add) has none -- that's the 'mistake' anyone may clean up."""
-        return bool(self._calc_ids_for(inchikey))
+        """Does this molecule carry a RESULT -- a completed calculation? A failed
+        run is not data; counting it as data is what left non-admins unable to clean
+        up their own failed jobs."""
+        return bool(self.successful_calc_ids(inchikey))
+
+    def _is_success(self, rec) -> bool:
+        return getattr(rec.status, "value", rec.status) in self.SUCCESS_STATUSES
 
     #: terminal states that mean a run actually produced a result worth keeping
     SUCCESS_STATUSES = ("done", "uploaded")
@@ -698,14 +702,19 @@ class Services:
         return str(record.spec.metadata.get("inchikey", ""))
 
     def can_delete_calculation(self, calc_id: str, user: Optional[str]) -> bool:
-        """Deleting one calculation is strictly less destructive than deleting the
-        molecule that owns it, so it borrows that same policy: admin anywhere, and
-        a contributor inside their own private staging area."""
-        try:
-            ik = self.calculation_owner_molecule(calc_id)
-        except KeyError:
+        """Admin: any run. A contributor: any run inside their own private staging
+        area. Anyone: their OWN run that did not complete (failed, inspect,
+        incomplete, never finished) -- a failure is not corpus data. A completed run
+        on a public molecule is the shared corpus, and stays admin-only."""
+        rec = self._jobs.get(calc_id)
+        if rec is None:
             return False
-        return self.can_delete_molecule(ik, user)
+        if self.is_admin(user):
+            return True
+        m = self._molecules.get(rec.spec.metadata.get("inchikey"), {})
+        if m.get("visibility") == "private" and user is not None and m.get("contributor") == user:
+            return True
+        return not self._is_success(rec) and self.owns_calc(rec, user)
 
     def delete_calculation(self, calc_id: str) -> None:
         """Remove ONE calculation -- the job record, its descriptors, conformers and
@@ -738,13 +747,20 @@ class Services:
         the durable store. Raises MoleculeNotFound if it isn't there."""
         if inchikey not in self._molecules:
             raise MoleculeNotFound(inchikey)
+        had_logs = False
         for cid in self._calc_ids_for(inchikey):
             self._jobs.remove(cid)
             self._descriptors.pop(cid, None)
             self._conformers.pop(cid, None)
             self._energy.pop(cid, None)
             self._calc_has_desc.pop(cid, None)
+            had_logs = self._failure_logs.pop(cid, None) is not None or had_logs
         self._calc_ids_by_ik.pop(inchikey, None)       # drop the index entry too
+        if had_logs and self.store is not None:
+            try:
+                self.store.put_state("failure_logs", self._failure_logs)
+            except Exception:
+                pass
         self._molecules.pop(inchikey, None)
         self._corpus_version += 1                     # invalidates _smarts_cache
         for proj in self._projects.values():
@@ -875,8 +891,11 @@ class Services:
             if rec is None:
                 return []
             level_of_theory, conformer_source = (v or METHOD_NONE for v in self._method_key(rec))
+        # completed runs only: a failed QM job's rows are geometry-only, and with no
+        # energy it silently turned a Boltzmann average into a plain mean
         return [c for c in self._calc_ids_for_method(inchikey, level_of_theory, conformer_source)
-                if self._has_desc(c)]
+                if self._has_desc(c) and self._jobs.get(c) is not None
+                and self._is_success(self._jobs.get(c))]
 
     def _calc_matches_method(self, inchikey: str, level_of_theory: Optional[str],
                              conformer_source: Optional[str]) -> bool:
@@ -918,12 +937,20 @@ class Services:
         calc_id = self.representative_calc(ik, level_of_theory, conformer_source)
         rec = self._jobs.get(calc_id) if calc_id else None
         lot, conf = self._method_key(rec) if rec is not None else (None, None)
+        recs = [r for r in (self._jobs.get(c) for c in calc_ids) if r is not None]
+        n_done = sum(1 for r in recs if self._is_success(r))
+        n_failed = sum(1 for r in recs if getattr(r.status, "value", r.status)
+                       in ("failed", "inspect", "incomplete"))
         return {
             "inchikey": ik, "canonical_smiles": m["canonical_smiles"],
             "formula": m.get("formula"), "tags": (m.get("tags") or []),
             "n_calcs": len(calc_ids), "calc_id": calc_id,
             "level_of_theory": lot, "conformer_source": conf,
-            "has_descriptors": any(self._calc_has_desc.get(c) for c in calc_ids),
+            "n_done": n_done, "n_failed": n_failed,
+            # a failed QM run still carries RDKit-geometry rows (SASA, buried volume);
+            # those are not "this molecule has descriptors"
+            "has_descriptors": any(self._has_desc(c) and self._is_success(self._jobs.get(c))
+                                   for c in calc_ids if self._jobs.get(c) is not None),
             "visibility": m.get("visibility", "public"),
             "contributor": m.get("contributor"),
         }
@@ -1153,7 +1180,12 @@ class Services:
         m = self._molecules.get(inchikey, {})
         if m.get("visibility") == "private":
             return m.get("contributor") == user
-        return not self.molecule_has_data(inchikey)
+        # a public molecule with no result: removable by whoever owns every run on
+        # it (vacuously, anyone when it has none -- an accidental add)
+        if self.molecule_has_data(inchikey):
+            return False
+        return all(self.owns_calc(r, user) for r in
+                   (self._jobs.get(c) for c in self._calc_ids_for(inchikey)) if r is not None)
 
     @staticmethod
     def _matches_smarts(smiles: str, smarts) -> bool:
@@ -1489,7 +1521,7 @@ class Services:
         camp = self._campaigns.get(camp_id)
         if camp is None:
             return False
-        if user is not None and self.is_admin(user):
+        if self.is_admin(user):
             return True
         if camp.get("owner") is None:                 # anonymous batch: see owns_calc
             return self.anonymous_compute
@@ -2211,7 +2243,7 @@ class Services:
 
     def viewer_for(self, user: Optional[str]) -> Optional[str]:
         """The visibility principal for a user: '*' (sees everything) for an admin."""
-        return "*" if (user is not None and self.is_admin(user)) else user
+        return "*" if self.is_admin(user) else user
 
     def calc_owner(self, rec) -> Optional[str]:
         """Who a job belongs to: whoever submitted it, or the owner of its campaign."""
@@ -2226,7 +2258,7 @@ class Services:
         anonymous run, or an imported one) belongs to everyone only on a deployment
         with shared compute -- an open single-lab box, where anonymous users submit.
         Where compute is per-user (production), it is an admin's alone."""
-        if user is not None and self.is_admin(user):
+        if self.is_admin(user):
             return True
         owner = self.calc_owner(rec)
         if owner is None:
@@ -2251,6 +2283,7 @@ class Services:
 
     def _viewer_row(self, cid: str, rec, user: Optional[str]) -> dict:
         row = self._calc_row(cid, rec)
+        row["can_delete"] = self.can_delete_calculation(cid, user)
         if not self.owns_calc(rec, user):
             for k in self._PRIVATE_CALC_FIELDS:
                 row[k] = None
@@ -2272,11 +2305,12 @@ class Services:
             pairs = [(c, r) for c, r in pairs if r is not None and self.calc_visible(c, user)]
             return [self._viewer_row(c, r, user) for c, r in reversed(pairs)]
         pairs = list(self._jobs.all().items())
-        if not (user is not None and self.is_admin(user)):
+        if not self.is_admin(user):
             pairs = [(c, r) for c, r in pairs if self.owns_calc(r, user)]
         if limit:
             pairs = pairs[-limit:]                     # only the most-recent `limit`
-        return [self._calc_row(c, r) for c, r in reversed(pairs)]
+        return [{**self._calc_row(c, r), "can_delete": self.can_delete_calculation(c, user)}
+                for c, r in reversed(pairs)]
 
     def calculation_row(self, calc_id: str, user: Optional[str] = None) -> dict:
         """One calc's serialized row (for opening a detail without the full list).
@@ -2301,7 +2335,7 @@ class Services:
                         self._molecules.get(rec.spec.metadata.get("inchikey"), {}), None):
                     counts[st] += 1
         else:
-            admin = user is not None and self.is_admin(user)
+            admin = self.is_admin(user)
             for rec in self._jobs.all().values():
                 if admin or self.owns_calc(rec, user):
                     counts[rec.status.value] += 1
@@ -2375,15 +2409,26 @@ class Services:
 
     # --- descriptor-matrix export (preset x conformer aggregation) ---
     def _export_chunk(self, group: list, aggregation: str, preset: str,
-                      per_mol: list, cols: set, method: "tuple" = (None, None)) -> None:
+                      per_mol: list, cols: set, method: "tuple" = (None, None),
+                      skipped: Optional[list] = None) -> None:
         """Feature rows for one already-prefetched chunk (see export_descriptor_matrix)."""
         from ..featurize.descriptors import Descriptor
         from ..model.features import molecule_features
 
+        skipped = [] if skipped is None else skipped
         for m in group:
             ik = m["inchikey"]
             feat_dicts, energies = [], []
             cids = self.feature_calc_ids(ik, *method)
+            if not cids:
+                # no completed run at this method: keep the row (the file matches the
+                # selection) but with no numbers, and say why in `status`. A failed
+                # run's geometry-only rows used to be exported as if they were results.
+                recs = [self._jobs.get(c) for c in self._calc_ids_for_method(ik, *method)]
+                failed = any(r is not None and not self._is_success(r) for r in recs)
+                skipped.append(ik)
+                per_mol.append((ik, {}, (None, None), "failed" if failed else "no result"))
+                continue
             rec = self._jobs.get(cids[0]) if cids else None
             used = self._method_key(rec) if rec is not None else (None, None)
             for cid in cids:
@@ -2396,14 +2441,19 @@ class Services:
                     energies.append(self._energy.get(cid))
             feats = self._apply_preset(self._aggregate_features(feat_dicts, energies, aggregation),
                                        preset)
-            per_mol.append((ik, feats, used))
+            per_mol.append((ik, feats, used, "ok"))
             cols |= set(feats)
 
     def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
                                  aggregation: str = "boltzmann", include_substructure: bool = False,
                                  level_of_theory: Optional[str] = None,
-                                 conformer_source: Optional[str] = None):
+                                 conformer_source: Optional[str] = None,
+                                 stats: Optional[dict] = None):
         """Assemble a molecules x descriptors matrix for the queried set.
+
+        Every molecule gets a row. One with no completed run (at the method, when
+        one is given) has no descriptor values and ``status`` failed / no result;
+        pass ``stats`` (a dict) to receive ``{"n_rows", "skipped"}``.
 
         Reuses model.features.molecule_features (global cols + atomic min/max/mean)
         and featurize.aggregate for Boltzmann weighting. Returns (columns, rows).
@@ -2413,6 +2463,7 @@ class Services:
         """
         cols: set = set()
         per_mol: list = []
+        skipped: list = []
         # Warm the descriptor cache a chunk at a time -- one batch of queries per chunk
         # instead of a store round-trip per molecule. Prefetch and consume the SAME
         # chunk before moving on, so a large export cannot evict its own warmed rows.
@@ -2423,7 +2474,9 @@ class Services:
             method = (level_of_theory, conformer_source)
             self.prefetch_descriptors([c for m in group
                                        for c in self.feature_calc_ids(m["inchikey"], *method)])
-            self._export_chunk(group, aggregation, preset, per_mol, cols, method)
+            self._export_chunk(group, aggregation, preset, per_mol, cols, method, skipped)
+        if stats is not None:
+            stats.update({"n_rows": len(per_mol), "skipped": skipped})
 
         columns = sorted(cols)
         # SMILES next to the InChIKey: the key identifies a molecule, the SMILES is
@@ -2431,9 +2484,10 @@ class Services:
         smiles_of = {m["inchikey"]: m.get("canonical_smiles") for m in molecules}
         # every row says which method its numbers came from -- a mixed selection is
         # visible in the file itself, not only in the app's consistency panel
-        rows = [{"molecule": ik, "smiles": smiles_of.get(ik) or "",
+        rows = [{"molecule": ik, "smiles": smiles_of.get(ik) or "", "status": status,
                  "level_of_theory": lot or "", "conformer_source": conf or "",
-                 **{c: feats.get(c) for c in columns}} for ik, feats, (lot, conf) in per_mol]
+                 **{c: feats.get(c) for c in columns}}
+                for ik, feats, (lot, conf), status in per_mol]
         if include_substructure:
             sub, _ = self.substructure_feature_columns(molecules)
             if sub:
@@ -2636,8 +2690,10 @@ class Services:
         combos: Counter = Counter()
         calcs_per: Counter = Counter()
         n_calcs = 0
+        ok_per: Counter = Counter()          # molecules with a COMPLETED run per method
+        n_no_result = 0
         for m in molecules:
-            seen = set()
+            seen, ok = set(), set()
             for cid in self._calc_ids_for_method(m["inchikey"], level_of_theory, conformer_source):
                 rec = self._jobs.get(cid)
                 if rec is None:
@@ -2648,9 +2704,15 @@ class Services:
                 if key not in seen:
                     seen.add(key)
                     combos[key] += 1
+                if self._is_success(rec) and key not in ok:
+                    ok.add(key)
+                    ok_per[key] += 1
+            if not ok:
+                n_no_result += 1
         # null fields go out as the filter marker, so a click filters to exactly them
         items = [{"level_of_theory": lot, "conformer_source": conf, "n": n,
                   "n_molecules": n, "n_calcs": calcs_per[(lot, conf)],
+                  "n_no_result": n - ok_per[(lot, conf)],
                   "filter": {"level_of_theory": lot or METHOD_NONE,
                              "conformer_source": conf or METHOD_NONE}}
                  for (lot, conf), n in sorted(combos.items(), key=lambda kv: -kv[1])]
@@ -2658,6 +2720,8 @@ class Services:
         confs = sorted({conf for _, conf in combos if conf})
         return {"n_molecules": len(molecules), "n_total": n_total, "sampled": cap is not None,
                 "n_calcs": n_calcs, "combos": items,
+                # left out of the export: no completed run in the selection
+                "n_no_result": n_no_result,
                 "levels_of_theory": lots, "conformer_sources": confs,
                 "recorded": bool(lots or confs),
                 "complete": bool(lots) and len(lots) == 1 and len(confs) <= 1}
@@ -2959,7 +3023,7 @@ class Services:
         import io
 
         buf = io.StringIO()
-        head = ["molecule"] + [k for k in ("smiles", "level_of_theory", "conformer_source")
+        head = ["molecule"] + [k for k in ("smiles", "status", "level_of_theory", "conformer_source")
                                if any(k in r for r in rows)]
         writer = csv.DictWriter(buf, fieldnames=head + columns)
         writer.writeheader()

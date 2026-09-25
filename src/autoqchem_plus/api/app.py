@@ -861,13 +861,16 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                 status_code=400,
                 detail=(f"this selection has {len(mols):,} molecules; one export is limited to "
                         f"{MAX_EXPORT_MOLECULES:,}. Narrow it with a tag or substructure filter."))
+        stats: dict = {}
         columns, rows = services.export_descriptor_matrix(
             mols, preset=preset, aggregation=aggregation, include_substructure=include_core,
-            level_of_theory=level_of_theory, conformer_source=conformer_source)
+            level_of_theory=level_of_theory, conformer_source=conformer_source, stats=stats)
         csv_text = services.matrix_csv(columns, rows)
         fname = f"descriptors_{preset}_{aggregation}.csv"
         return Response(content=csv_text, media_type="text/csv",
-                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                                 # rows with no values: no completed run
+                                 "X-AQP-Molecules-Without-Result": str(len(stats.get("skipped", [])))})
 
     @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
     def molecule_svg(inchikey: str, user: Optional[str] = Depends(current_user)):
