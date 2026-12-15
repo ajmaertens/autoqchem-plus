@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import uuid
 from typing import Callable, Dict, Optional
@@ -48,6 +49,31 @@ DEFAULT_MODULE_MAP = {
     "gaussian": "gaussian/g16c02_avx",
     "crest": "crest",
 }
+
+
+def engine_env_lines(engine: str, *, module_init: Optional[str] = None,
+                     module_map: Optional[Dict[str, str]] = None,
+                     engine_paths: Optional[Dict[str, str]] = None) -> str:
+    """Shell lines that make ``engine`` runnable in a job (and in the Test probe):
+    source the module system, load the engine's module(s), and put a self-installed
+    engine's directory on PATH / LD_LIBRARY_PATH.
+
+    ``engine_paths`` is for engines the cluster no longer provides as a module (on
+    Hoffman2's Slurm: ORCA, xtb, CREST). A value may be the install directory or
+    the executable itself; ``module_map`` can still load what it needs alongside
+    (e.g. ``openmpi/4.1.8`` for a parallel ORCA)."""
+    out = ""
+    if module_init:
+        out += f"source {module_init}\n"
+    module = (module_map or {}).get(engine)
+    if module:
+        out += f"module load {module}\n"
+    path = (engine_paths or {}).get(engine)
+    if path:
+        q = shlex.quote(path)
+        out += (f"_d={q}; [ -d \"$_d\" ] || _d=$(dirname \"$_d\")\n"
+                'export PATH="$_d:$PATH" LD_LIBRARY_PATH="$_d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n')
+    return out
 
 
 def _subprocess_runner(argv, input_text=None):
@@ -158,6 +184,7 @@ class SGEExecutor(Executor):
         walltime: str = "00:30:00",
         mem: str = "4G",
         module_init: str = "/u/local/Modules/default/init/modules.sh",
+        engine_paths: Optional[Dict[str, str]] = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -165,6 +192,7 @@ class SGEExecutor(Executor):
         self.walltime = walltime
         self.mem = mem
         self.module_init = module_init
+        self.engine_paths = dict(engine_paths or {})
         self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
         self._counter = 0
 
@@ -176,9 +204,13 @@ class SGEExecutor(Executor):
             tokens.append(os.path.basename(tok) if os.path.isfile(tok) else tok)
         return " ".join(tokens)
 
+    def env_lines(self, engine: str) -> str:
+        """Environment setup for ``engine`` -- shared by the job and the Test probe."""
+        return engine_env_lines(engine, module_init=self.module_init,
+                                module_map=self.module_map, engine_paths=self.engine_paths)
+
     def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
         engine = str(spec.metadata.get("engine", spec.command[0]))
-        module = self.module_map.get(engine)
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
         pe_shared = spec.resources.get("pe_shared")     # multi-core (e.g. CREST)
@@ -194,11 +226,9 @@ class SGEExecutor(Executor):
         )
         # run_inner runs as a login shell so `module load` resolves modulefiles;
         # $? is captured literally here (no nested-quote expansion problems).
-        load = f"module load {module}\n" if module else ""
         omp = f"export OMP_NUM_THREADS={pe_shared}\n" if pe_shared else ""
         inner = (
-            f"source {self.module_init}\n"
-            f"{load}"
+            f"{self.env_lines(engine)}"
             f"{omp}"
             f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
             f"cd {rundir}\n"
@@ -350,6 +380,7 @@ class SlurmRemoteExecutor(Executor):
         module_init: Optional[str] = None,
         account: Optional[str] = None,
         qos: Optional[str] = None,
+        engine_paths: Optional[Dict[str, str]] = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -365,6 +396,7 @@ class SlurmRemoteExecutor(Executor):
         # SLURM clusters usually put `module` on PATH via /etc/profile (login
         # shell), so no explicit modules.sh source is needed by default.
         self.module_init = module_init
+        self.engine_paths = dict(engine_paths or {})
         self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
         self._counter = 0
 
@@ -375,9 +407,13 @@ class SlurmRemoteExecutor(Executor):
             os.path.basename(t) if os.path.isfile(t) else t for t in spec.command
         )
 
+    def env_lines(self, engine: str) -> str:
+        """Environment setup for ``engine`` -- shared by the job and the Test probe."""
+        return engine_env_lines(engine, module_init=self.module_init,
+                                module_map=self.module_map, engine_paths=self.engine_paths)
+
     def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
         engine = str(spec.metadata.get("engine", spec.command[0]))
-        module = self.module_map.get(engine)
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
         partition = spec.resources.get("partition", self.partition)
@@ -415,13 +451,10 @@ class SlurmRemoteExecutor(Executor):
             f"\nbash -l {rundir}/run_inner.sh\n"
 
         # run_inner runs as a login shell so `module load` resolves modulefiles.
-        source = f"source {self.module_init}\n" if self.module_init else ""
-        load = f"module load {module}\n" if module else ""
         threads = cpus or ntasks
         omp = f"export OMP_NUM_THREADS={threads}\n" if threads else ""
         inner = (
-            f"{source}"
-            f"{load}"
+            f"{self.env_lines(engine)}"
             f"{omp}"
             f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
             f"cd {rundir}\n"

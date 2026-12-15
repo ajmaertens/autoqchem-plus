@@ -200,6 +200,28 @@ def _field_matches(value, want) -> bool:
     return value == want
 
 
+def _clean_engine_paths(raw) -> Optional[dict]:
+    """{engine: absolute path} for self-installed engines; blanks dropped. Only known
+    engines and absolute paths without shell metacharacters are accepted, since the
+    value is written into a job script."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("engine_paths must be an object of engine -> path")
+    out = {}
+    for eng, path in raw.items():
+        path = (path or "").strip()
+        if not path:
+            continue
+        if eng not in ("xtb", "orca", "gaussian", "crest"):
+            raise ValueError(f"unknown engine {eng!r} in engine_paths")
+        if not path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9_./+@-]+", path):
+            raise ValueError(f"engine path for {eng} must be an absolute path "
+                             "(letters, digits, / . _ - + @)")
+        out[eng] = path
+    return out or None
+
+
 @dataclass
 class Services:
     api_key: Optional[str] = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
@@ -424,6 +446,9 @@ class Services:
             if (p.get("host") == self._HOFFMAN2_LEGACY_HOST and p.get("scheduler") == "sge"
                     and not p.get("legacy_ok")):
                 p.update(host=self._HOFFMAN2_HOST, scheduler="slurm", verified_at=None)
+                if not p.get("module_map"):            # the old modules are gone
+                    from . import compute
+                    p["module_map"] = dict(compute.PRESETS["hoffman2"]["module_map"])
                 self._executors.pop(p["id"], None)
                 changed = True
         if changed:
@@ -441,7 +466,7 @@ class Services:
     # --- per-user HPC compute profiles ------------------------------------------
     _CP_PUBLIC = ("id", "owner", "label", "scheduler", "host", "port", "username",
                   "auth_mode", "public_key", "scratch_base", "module_init",
-                  "module_map", "defaults", "is_default", "verified_at")
+                  "module_map", "engine_paths", "defaults", "is_default", "verified_at")
 
     @staticmethod
     def _public_profile(p: dict) -> dict:
@@ -456,7 +481,8 @@ class Services:
         from . import compute
         preset = compute.PRESETS.get(payload.get("preset") or "")
         if preset:                                     # preset fills cluster-specifics
-            payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init")
+            payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init",
+                                                 "module_map")
                           if preset.get(k)},
                        "label": preset["label"],
                        **{k: v for k, v in payload.items() if v}}
@@ -496,6 +522,7 @@ class Services:
             "scratch_base": payload.get("scratch_base") or scratch_default,
             "module_init": payload.get("module_init"),
             "module_map": payload.get("module_map"),
+            "engine_paths": _clean_engine_paths(payload.get("engine_paths")),
             "defaults": payload.get("defaults") or {}, "verified_at": None,
             # made on purpose with the legacy Grid Engine preset -> never migrated
             "legacy_ok": (payload.get("preset") == "hoffman2_legacy"
@@ -525,6 +552,8 @@ class Services:
                   "module_map", "defaults"):
             if payload.get(k) is not None:
                 p[k] = payload[k]
+        if payload.get("engine_paths") is not None:
+            p["engine_paths"] = _clean_engine_paths(payload["engine_paths"])
         if payload.get("scheduler"):                   # e.g. Hoffman2: sge -> slurm
             scheduler = str(payload["scheduler"]).strip().lower()
             if scheduler not in ("sge", "slurm"):
@@ -568,12 +597,19 @@ class Services:
         from datetime import datetime
         prof = self._owned_profile(pid, owner)
         try:
-            remote = self._build_executor(prof).remote
+            ex = self._build_executor(prof)
+            remote = ex.remote
         except Exception as exc:
             return {"ok": False, "error": f"could not build transport: {exc}"[:200]}
-        engines = ["xtb", "orca", "gaussian", "crest"]
-        probe = "hostname; for e in " + " ".join(engines) + \
-                "; do command -v $e >/dev/null 2>&1 && echo ENGINE:$e; done"
+        # Each engine is looked for in the environment a JOB gets (its modules and
+        # engine location), by the command the engine actually runs -- Gaussian's
+        # is g16, which the old bare `command -v gaussian` could never find.
+        commands = {"xtb": "xtb", "orca": "orca", "gaussian": "g16", "crest": "crest"}
+        probe = "hostname\n"
+        for eng, cmd in commands.items():
+            env = ex.env_lines(eng) if hasattr(ex, "env_lines") else ""
+            probe += (f"( {env.strip().replace(chr(10), '; ')}{'; ' if env.strip() else ''}"
+                      f"command -v {cmd} ) >/dev/null 2>&1 && echo ENGINE:{eng}\n")
         try:
             rc, out, err = remote.run(probe)
         except Exception as exc:
@@ -628,7 +664,8 @@ class Services:
                            port=int(prof.get("port") or 22),
                            identity_file=self._materialize_key(prof))
         d = prof.get("defaults") or {}
-        common = {"module_map": prof.get("module_map") or None}
+        common = {"module_map": prof.get("module_map") or None,
+                  "engine_paths": prof.get("engine_paths") or None}
         for k in ("walltime", "mem"):
             if d.get(k):
                 common[k] = d[k]

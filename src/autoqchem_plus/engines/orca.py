@@ -144,6 +144,11 @@ def write_orca_run_script(path: str, binary: str) -> None:
     both to this script's stdout so the executor captures the full descriptor text.
     The property input is named ``job.inp`` so ORCA writes the optimized geometry to
     ``job.xyz`` -- the file the linked SP/TD-DFT steps and the NMR job read back."""
+    # Parallel ORCA must be started by its FULL path (it re-launches itself via
+    # mpirun), so a bare name is resolved on the node, where the job's modules and
+    # engine location are already on PATH.
+    if "/" not in binary:
+        binary = f'"$(command -v {binary} || echo {binary})"'
     with open(path, "w") as f:
         # The script's exit status MUST be ORCA's, not `cat`'s. As written before,
         # `cat` ran last and always succeeded, so a run that never executed at all

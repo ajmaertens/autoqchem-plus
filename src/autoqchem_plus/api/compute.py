@@ -24,13 +24,19 @@ PRESETS = {
         "name": "hoffman2", "label": "Hoffman2 (UCLA)", "scheduler": "slurm",
         "host": "hoffman2.oarc.ucla.edu",
         "module_init": "/u/local/Modules/default/init/modules.sh",
+        # Slurm Hoffman2 provides Gaussian as a module, but no longer ORCA, xtb or
+        # CREST: install those yourself and give their location (engine_paths).
+        # ORCA 6.1 is built against OpenMPI 4.1.8, which IS a module.
+        "module_map": {"gaussian": "gaussian/g16c02_avx", "orca": "openmpi/4.1.8"},
         "scratch_hint": "/u/scratch/<u>/<user>/aqp",
         "engines": ["xtb", "orca", "gaussian", "crest"],
         "notes": "Enter your Hoffman2 username, then add the generated public key to "
                  "~/.ssh/authorized_keys on Hoffman2. If you belong to more than one "
                  "Slurm account, set it under advanced options (account); use "
                  "QOS highp only to run on your group's own nodes. Do not set a "
-                 "partition: Hoffman2 picks it from the account.",
+                 "partition: Hoffman2 picks it from the account. ORCA, xtb and "
+                 "CREST are no longer cluster modules: install them in your home "
+                 "or project directory and give their locations.",
     },
     "hoffman2_legacy": {
         "name": "hoffman2_legacy", "label": "Hoffman2 legacy Grid Engine (UCLA)",
