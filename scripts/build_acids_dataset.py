@@ -400,7 +400,6 @@ def stage_sp_on_mlip(mols, limit, work, kind):
     def detail_fn(inflight_tasks, pending_tasks, results):
         """Per-molecule status for the live monitor: SP progress over the molecule's
         MLIP conformer ensemble (single phase -- no CREST search here)."""
-        pend = {t["id"] for t in pending_tasks}
         run = {t["id"] for t in inflight_tasks}
         rows = []
         for smi, tids in by_mol.items():

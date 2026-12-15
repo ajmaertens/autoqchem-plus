@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Keep the workflow actions current (security fixes land here first).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Python dependencies declared in pyproject.toml. Minor/patch bumps arrive as one
+  # weekly PR; majors come one at a time so a breaking change is easy to spot.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: ["minor", "patch"]

@@ -629,7 +629,7 @@ def test_list_calculations_and_molecule_svg():
 
 def test_descriptor_pipeline_end_to_end(tmp_path):
     """submit -> run (stub 'gaussian' that emits a real .log) -> descriptors served."""
-    import os, shutil, sys, time
+    import os, sys, time
     from autoqchem_plus.execute import LocalExecutor, JobSpec
     from autoqchem_plus.engines.base import Engine, EngineOutput
 
@@ -682,7 +682,7 @@ def test_extract_descriptors_graceful_without_log():
 
 def test_conformers_endpoint_end_to_end():
     """A CREST-like stub emits the bundled ensemble -> /conformers returns them."""
-    import os, sys, time, shutil
+    import os, sys, time
     from autoqchem_plus.execute import LocalExecutor, JobSpec
     from autoqchem_plus.engines.base import Engine, EngineOutput
 
@@ -1894,7 +1894,7 @@ def test_delete_calculation_gate_matches_the_parent_molecule(monkeypatch):
     monkeypatch.setenv("AQP_ADMIN_USERS", "boss")
     services = Services()
     services.register_user("boss", "pw", accept_terms=True)
-    ik = _mol_with_data(services)                      # public, has a calc
+    _mol_with_data(services)                      # public, has a calc
     assert services.can_delete_calculation("calc-seeded-1", "bob") is False
     assert services.can_delete_calculation("calc-seeded-1", "boss") is True
     assert services.can_delete_calculation("no-such-calc", "boss") is False

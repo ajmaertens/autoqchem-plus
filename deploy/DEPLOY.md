@@ -83,11 +83,20 @@ page. `tests/test_versioning.py` fails if the three disagree.
    (`{version, commit, built_at}`), removes files the Space no longer needs, and waits
    until `/health` reports the new commit. It refuses a dirty tree or a commit that
    isn't on `origin/main`. `--dry-run` shows what would change.
-3. Tag the release and publish its notes:
+3. Tag the release:
 
    ```bash
-   git tag -a v1.1.0 -m "Auto-QChem+ 1.1.0" && git push origin v1.1.0
+   git tag -a v1.2.0 -m "Auto-QChem+ 1.2.0" && git push origin v1.2.0
    ```
+
+   The push runs `.github/workflows/release.yml`: it refuses a tag that doesn't match
+   pyproject's version, has no changelog section, or isn't on `main`; reruns the tests;
+   and publishes a GitHub Release with the built wheel/sdist and that version's
+   changelog section as its notes. It does not deploy -- step 2 stays manual.
+
+Every PR and push to `main` runs `.github/workflows/ci.yml` (ruff correctness lint,
+tests on Python 3.10-3.12, a package build check). Dependabot opens weekly PRs for
+the workflow actions and Python dependencies.
 
 The sidebar shows the running version and build (`v1.1.0 · cba0f43`, deploy date on
 hover), linking to *What's new*. `/health` returns the same `version`, `commit` and

@@ -1,0 +1,91 @@
+name: Release
+
+# Push a tag vX.Y.Z on main -> checks that it matches pyproject + the changelog,
+# runs the tests, builds the package and publishes a GitHub Release whose notes
+# are that version's changelog section. Deploying to the Space stays a manual
+# step (scripts/deploy_space.py), so a release never changes the live site by itself.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Tag, pyproject and changelog agree; tag is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'EOF'
+          import os, re, sys
+          tag = os.environ["TAG"]
+          ver = re.search(r'^version\s*=\s*"([^"]+)"', open("pyproject.toml").read(), re.M).group(1)
+          if tag != f"v{ver}":
+              sys.exit(f"tag {tag} does not match pyproject version {ver}")
+          log = open("docs/changelog.md").read()
+          if not re.search(rf"^## {re.escape(ver)}\b", log, re.M):
+              sys.exit(f"docs/changelog.md has no '## {ver}' section")
+          EOF
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not on main"; exit 1; }
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[web,geom,db,export,test,docs]" build twine
+      - run: pytest -q
+      - run: python -m build && twine check --strict dist/*
+      - name: Release notes from the changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'EOF'
+          import os, re
+          ver = os.environ["TAG"][1:]
+          log = open("docs/changelog.md").read()
+          m = re.search(rf"^## {re.escape(ver)}\b.*?$\n(.*?)(?=^## |\Z)", log, re.M | re.S)
+          open("notes.md", "w").write(m.group(1).strip() + "\n")
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/
+            notes.md
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write          # create the GitHub Release; nothing else
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Create the GitHub Release (or attach to the one already there)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "Auto-QChem+ ${TAG#v}" --notes-file notes.md --verify-tag
+          fi

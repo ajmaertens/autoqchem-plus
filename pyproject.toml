@@ -52,3 +52,15 @@ include = ["autoqchem_plus*"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+extend-exclude = ["build", "morfeus_ml", "test_usage", "xtb_sp-1", "src/autoqchem_plus/api/static"]
+
+[tool.ruff.lint]
+# Correctness only: syntax errors, undefined names, unused imports/variables (pyflakes).
+# Style is not enforced, so existing code needs no reformatting.
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# a migration skeleton: the clients are opened for the TODO load step below them
+"db/migrations/migrate_mongo_to_postgres.py" = ["F841"]

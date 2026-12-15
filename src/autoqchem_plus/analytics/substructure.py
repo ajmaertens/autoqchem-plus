@@ -11,7 +11,7 @@ generated from that same RDKit molecule (heavy atoms first, H appended).
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import Optional, Sequence
 
 
 def find_mcs(smiles_list: Sequence[str], timeout: int = 10) -> Optional[str]:

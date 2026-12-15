@@ -64,7 +64,7 @@ def test_project_ownership_sharing_and_public():
     alice, bob = _auth(c, "alice"), _auth(c, "bob")
 
     priv = c.post("/projects", json={"name": "private"}, headers=alice).json()
-    pub = c.post("/projects", json={"name": "public", "is_public": True}, headers=alice).json()
+    c.post("/projects", json={"name": "public", "is_public": True}, headers=alice).json()
     assert priv["owner"] == "alice" and priv["is_public"] is False
 
     # bob sees only the public one; alice sees both

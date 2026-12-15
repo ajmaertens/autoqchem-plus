@@ -23,7 +23,6 @@ from .schemas import (
     CampaignIn,
     Credentials,
     RegisterIn,
-    DatasetMolecule,
     GeometryMeasureIn,
     Health,
     MoleculeIn,

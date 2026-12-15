@@ -4,19 +4,83 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# Public repo: the token a workflow gets can only read, whoever opened the PR.
+permissions:
+  contents: read
+
+# A new push to the same PR/branch cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  lint:
+    name: Lint (ruff)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - run: python -m pip install "ruff>=0.6"
+      # Correctness only (syntax errors, undefined names, unused imports/variables):
+      # see [tool.ruff.lint] in pyproject.toml. No formatting is enforced.
+      - run: ruff check --output-format=github .
+
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.10 is the floor in pyproject (requires-python); 3.11 is what the
+        # Docker image / HF Space runs; 3.12 catches the next upgrade early.
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install (core + web + geom + db + export + test + docs extras)
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[web,geom,db,export,test,docs]"
       - name: Run tests
         run: pytest -q
+
+  package:
+    name: Build & check the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      # the web UI's static assets must ship in the wheel (see package-data)
+      - name: Wheel carries the web assets
+        run: |
+          python - <<'EOF'
+          import sys, zipfile, glob
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          need = ["autoqchem_plus/api/react_app.html", "autoqchem_plus/api/static/molstar.js"]
+          missing = [n for n in need if n not in names]
+          fonts = [n for n in names if n.startswith("autoqchem_plus/api/static/fonts/")]
+          if missing or not fonts:
+              sys.exit(f"wheel is missing {missing or 'the web fonts'}")
+          EOF

@@ -1,6 +1,5 @@
 """Tests for the feature-analytics module."""
 import numpy as np
-import pytest
 
 from autoqchem_plus.analytics import (
     analyze_matrix,
