@@ -28,6 +28,8 @@ PRESETS = {
         # CREST: install those yourself and give their location (engine_paths).
         # ORCA 6.1 is built against OpenMPI 4.1.8, which IS a module.
         "module_map": {"gaussian": "gaussian/g16c02_avx", "orca": "openmpi/4.1.8"},
+        # OARC's ORCA 6.1.1 build is still installed, just not offered as a module.
+        "engine_paths": {"orca": "/u/local/apps/orca/6.1.1/shared_openmpi418"},
         "scratch_hint": "/u/scratch/<u>/<user>/aqp",
         "engines": ["xtb", "orca", "gaussian", "crest"],
         "notes": "Enter your Hoffman2 username, then add the generated public key to "

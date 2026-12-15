@@ -57,6 +57,26 @@ private key is encrypted at rest and never leaves the server.
 
 **Test connection** verifies SSH before you submit anything real.
 
+### Engines your cluster doesn't provide
+
+Jobs load each engine the way your cluster provides it: as an environment module, or
+from a directory you installed it in. Open **Engines & account** on your connection
+and give the install directory (or the program itself) for any engine the cluster
+has no module for. Then press **Test**: it checks each engine with the same modules
+and locations a job uses, and lists any it could not find.
+
+On **Hoffman2** (Slurm), Gaussian is a module, but ORCA, xtb and CREST are not:
+
+| Engine | Where to point |
+|---|---|
+| Gaussian | nothing to set (module `gaussian/g16c02_avx`; needs Gaussian access in SIM) |
+| ORCA | `/u/local/apps/orca/6.1.1/shared_openmpi418` (OARC's build; `openmpi/4.1.8` is loaded for it) |
+| xtb | your own install, e.g. the official release unpacked to `~/bin/xtb/bin` |
+| CREST | your own install, e.g. `~/bin/crest` |
+
+Choosing **CREST** as the conformer source runs a CREST search on your cluster first,
+then computes on its lowest-energy conformers, so CREST must be available.
+
 > **Your cluster must accept SSH keys from outside its network.** Auto-QChem+ logs in
 > non-interactively with the key it generated, from the internet. A cluster that requires
 > a password plus two-factor approval for every login, or only accepts logins from its

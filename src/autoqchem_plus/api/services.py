@@ -446,9 +446,11 @@ class Services:
             if (p.get("host") == self._HOFFMAN2_LEGACY_HOST and p.get("scheduler") == "sge"
                     and not p.get("legacy_ok")):
                 p.update(host=self._HOFFMAN2_HOST, scheduler="slurm", verified_at=None)
+                from . import compute
+                h2 = compute.PRESETS["hoffman2"]
                 if not p.get("module_map"):            # the old modules are gone
-                    from . import compute
-                    p["module_map"] = dict(compute.PRESETS["hoffman2"]["module_map"])
+                    p["module_map"] = dict(h2["module_map"])
+                p["engine_paths"] = {**h2["engine_paths"], **(p.get("engine_paths") or {})}
                 self._executors.pop(p["id"], None)
                 changed = True
         if changed:
@@ -481,11 +483,16 @@ class Services:
         from . import compute
         preset = compute.PRESETS.get(payload.get("preset") or "")
         if preset:                                     # preset fills cluster-specifics
+            user_paths = payload.get("engine_paths") or {}
             payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init",
                                                  "module_map")
                           if preset.get(k)},
                        "label": preset["label"],
                        **{k: v for k, v in payload.items() if v}}
+            # the preset's engine locations, with the user's taking precedence
+            if preset.get("engine_paths") or user_paths:
+                payload["engine_paths"] = {**(preset.get("engine_paths") or {}),
+                                           **user_paths}
         label = (payload.get("label") or "").strip()
         scheduler = (payload.get("scheduler") or "sge").strip().lower()
         host = (payload.get("host") or "").strip()

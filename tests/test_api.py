@@ -1145,6 +1145,8 @@ def test_compute_preset_applied(monkeypatch):
     services = Services()
     prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice"})
     assert prof["scheduler"] == "slurm"                 # Hoffman2 moved to Slurm in 2026
+    assert prof["engine_paths"] == {"orca": "/u/local/apps/orca/6.1.1/shared_openmpi418"}
+    assert prof["module_map"]["orca"] == "openmpi/4.1.8"
     assert prof["host"] == "hoffman2.oarc.ucla.edu"
     assert prof["module_init"] and "modules.sh" in prof["module_init"]
     assert prof["label"] == "Hoffman2 (UCLA)"
@@ -2279,6 +2281,7 @@ def test_hoffman2_grid_engine_profiles_move_to_slurm(monkeypatch, tmp_path):
     assert moved["host"] == "hoffman2.oarc.ucla.edu" and moved["scheduler"] == "slurm"
     assert moved["public_key"] == old["public_key"]           # the installed key still works
     assert moved["verified_at"] is None                       # re-test once
+    assert moved["engine_paths"]["orca"].startswith("/u/local/apps/orca/6.1.1/")
     assert isinstance(after.executor_for("alice"), SlurmRemoteExecutor)
     assert after.get_compute_profile(keep["id"], "bob")["host"] == "hoffman2.idre.ucla.edu"
     assert isinstance(after.executor_for("bob"), SGEExecutor)
