@@ -60,6 +60,11 @@ addopts = ["--strict-markers", "--strict-config"]
 # third-party deprecation noise is not.
 filterwarnings = ["ignore::DeprecationWarning:(?!autoqchem_plus)"]
 
+[tool.uv]
+# One resolver version everywhere: CI's setup-uv reads this, and a different local
+# uv refuses to run, so the lock file regenerates identically on any machine.
+required-version = "==0.13.15"
+
 [tool.ruff]
 target-version = "py310"
 extend-exclude = ["build", "morfeus_ml", "test_usage", "xtb_sp-1", "src/autoqchem_plus/api/static"]
