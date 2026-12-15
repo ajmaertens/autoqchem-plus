@@ -163,7 +163,7 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
     step 1 becomes a plain population SP -- no Opt, and no Freq, which is only
     meaningful at a stationary point."""
     def hdr():
-        return [f"%chk=mol.chk", f"%mem={mem}", f"%nprocshared={nproc}"]
+        return ["%chk=mol.chk", f"%mem={mem}", f"%nprocshared={nproc}"]
     # Gaussian's own keyword spellings. This is the path production actually uses --
     # normalising only build_route left the chained job emitting "def2-SVP", which
     # Gaussian rejects with "A syntax error was detected in the input line".

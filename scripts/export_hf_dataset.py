@@ -185,12 +185,12 @@ def main():
     print(f"  descriptors.parquet  {len(desc):>7,} rows  x {desc.shape[1]} cols "
           f"({os.path.getsize(desc_path)/1e3:.0f} KB)")
     print(f"  molecules.parquet    {len(mol):>7,} rows  x {mol.shape[1]} cols")
-    print(f"  README.md            dataset card")
+    print("  README.md            dataset card")
     print(f"\n  workflows: {sorted(desc.workflow.unique())}")
-    print(f"  descriptors/workflow: "
+    print("  descriptors/workflow: "
           + ", ".join(f"{w}={desc[desc.workflow==w].descriptor.nunique()}"
                       for w in sorted(desc.workflow.unique())))
-    print(f"\nNext (after `hf auth login`):")
+    print("\nNext (after `hf auth login`):")
     print(f"  hf upload {args.repo} {args.out} . --repo-type=dataset")
 
 

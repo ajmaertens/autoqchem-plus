@@ -250,7 +250,6 @@ def _seed_dataset(services: Services, n: int) -> None:
 
     from ..engines import smiles_to_xyz
     from ..engines.inputs import parse_xyz_conformers
-    from ..execute import JobRecord, JobSpec, JobStatus
 
     def globals_of(m):
         return {"mol_weight": Descriptors.MolWt(m), "logp": Descriptors.MolLogP(m),

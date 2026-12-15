@@ -1597,7 +1597,6 @@ class Services:
         from collections import Counter
         from datetime import datetime
 
-        from ..execute import JobStatus
         camp = self._campaigns.get(camp_id)
         if camp is None:
             raise KeyError(camp_id)

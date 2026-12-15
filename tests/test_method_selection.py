@@ -2,7 +2,6 @@
 geometry), separate optimization / property basis sets, and solvation -- the same
 choices for a single molecule, a batch and a project run, and recorded honestly.
 """
-import os
 import sys
 
 import pytest

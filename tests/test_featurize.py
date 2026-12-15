@@ -3,7 +3,6 @@
 The descriptor math is tested on plain numpy arrays; the end-to-end path is
 tested on a synthetic cclib ``ccData`` object, so no real QM log file is needed.
 """
-import math
 
 import numpy as np
 import pytest
@@ -309,7 +308,7 @@ def test_gaussian_log_chelpg_nmr_fallback():
 # --- geometric descriptors via morféus (Phase pre-D) ---
 
 def test_geometric_descriptors_vbur():
-    morfeus = pytest.importorskip("morfeus")
+    pytest.importorskip("morfeus")
     import numpy as np
     from autoqchem_plus.featurize.geometry import buried_volumes, sterimol, geometric_descriptors
     sym = ["C", "H", "H", "H", "H"]
