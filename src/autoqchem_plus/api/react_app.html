@@ -1246,7 +1246,8 @@ function App(){
   // single, batch and project forms share them. Unset fields fall back to the
   // engine's own defaults from /methods (what would actually run).
   const [methodCat,setMethodCat]=useState({}); const [meth,setMeth]=useState({});
-  const [appVer,setAppVer]=useState(null);   // {version, commit, built_at, dirty} from /health
+  const [appVer,setAppVer]=useState(null);
+  const [xyzConfs,setXyzConfs]=useState('all');   // structure export: all conformers | lowest   // {version, commit, built_at, dirty} from /health
   const [calcs,setCalcs]=useState([]); const [sel,setSel]=useState(null);
   const [calcSummary,setCalcSummary]=useState({total:0,done:0,counts:{}});   // the viewer's own queue totals
   const [corpusSummary,setCorpusSummary]=useState({total:0,done:0,counts:{}}); // completed public runs (dashboard)
@@ -1599,6 +1600,10 @@ function App(){
   const exportUrl=()=>{const p=query();p.set('preset',preset);p.set('aggregation',agg);
     if(exportCore)p.set('include_core','true');
     return '/export/descriptors.csv?'+p.toString();};
+  // the same selection's 3D structures (zip of multi-frame XYZ + manifest)
+  const structuresUrl=()=>{const p=query();p.set('conformers',xyzConfs);
+    if(dsScope==='mine')p.set('scope','mine');
+    return '/export/structures.zip?'+p.toString();};
 
   const setToken=(t,u)=>{authToken=t;localStorage.setItem('aqp_token',t);setUser(u);loadProjects();loadProfiles();loadSubmissions();
     api('/auth/me').then(m=>{setIsAdmin(!!m.is_admin);if(m.needs_terms)setTermsAsk({version:m.terms_version});})
@@ -2298,7 +2303,7 @@ function App(){
       ${dsCursor?html`<div style=${{textAlign:'center',marginTop:'14px'}}><button className="sec" style=${{width:'auto'}} disabled=${dsMore} onClick=${loadMore}>${dsMore?'Loading…':`Load more (${dataset.length} of ${dsTotal})`}</button></div>`:''}
       ${commonCoreCard}
       <div className="divide">
-        <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export molecular descriptor table</div>
+        <div className="mut" style=${{marginBottom:'8px',fontWeight:600}}>Export descriptors ${'&'} structures</div>
         <div className="row" style=${{alignItems:'flex-end'}}>
           <div><label>Preset</label><select value=${preset} onChange=${e=>setPreset(e.target.value)}><option>min_max</option><option>global</option><option>all</option></select></div>
           <div><label>Conformer aggregation</label><select value=${agg} onChange=${e=>setAgg(e.target.value)}>
@@ -2311,6 +2316,16 @@ function App(){
             ${(exportMax&&dsTotal>exportMax)
               ?html`<span className="dl dl-off" title=${`Limited to ${exportMax.toLocaleString()} molecules per export`}>⬇ Download CSV</span>`
               :html`<a className="dl" href=${exportUrl()} download>⬇ Download CSV</a>`}
+          </div>
+        </div>
+        <div className="row xyz-row" style=${{alignItems:'flex-end',marginTop:'4px'}}>
+          <div><label>Structures (XYZ)</label><select value=${xyzConfs} onChange=${e=>setXyzConfs(e.target.value)}>
+            <option value="all">All conformers</option><option value="lowest">Lowest-energy conformer only</option></select></div>
+          <div style=${{flex:'0 0 auto',display:'flex',alignItems:'flex-end'}}>
+            ${(exportMax&&dsTotal>exportMax)
+              ?html`<span className="dl dl-off" title=${`Limited to ${exportMax.toLocaleString()} molecules per export`}>⬇ Download structures</span>`
+              :html`<a className="dl" href=${structuresUrl()} download
+                  title="A zip with one multi-frame .xyz per molecule, a manifest.csv and a README — from the same run as each molecule's CSV row">⬇ Download structures</a>`}
           </div>
         </div>
         ${dsMethods&&dsMethods.n_no_result?html`<div className="hint">

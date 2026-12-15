@@ -3,6 +3,12 @@
 Auto-QChem+ uses [semantic versioning](https://semver.org): the version in the sidebar
 is the release you are using, followed by the exact build (commit) it was deployed from.
 
+## 1.2.0 — 2026-09-25
+
+- **Download structures** on the Dataset page: the selection's 3D geometries as a zip of
+  multi-frame XYZ files (all conformers or the lowest-energy one), with a manifest, from
+  the same run per molecule as the descriptor CSV.
+
 ## 1.1.0 — 2026-09-25
 
 From a round of user testing.

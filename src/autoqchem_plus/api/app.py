@@ -13,7 +13,7 @@ from typing import List, Optional
 import os
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from .. import __version__
 from ..build_info import build_info
@@ -905,6 +905,52 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{fname}"',
                                  # rows with no values: no completed run
                                  "X-AQP-Molecules-Without-Result": str(len(stats.get("skipped", [])))})
+
+    @app.get("/export/structures.zip")
+    def export_structures(tag: Optional[str] = None, substructure: Optional[str] = None,
+                          smiles: Optional[str] = None, q: Optional[str] = None,
+                          level_of_theory: Optional[str] = None,
+                          conformer_source: Optional[str] = None,
+                          conformers: str = "all", scope: str = "public",
+                          user: Optional[str] = Depends(current_user)):
+        """The selection's 3D structures as a zip: one multi-frame XYZ per molecule
+        (``conformers=all`` or ``lowest``), a manifest and a README. Same selection
+        rules -- and the same run per molecule -- as the descriptor CSV."""
+        if conformers not in ("all", "lowest"):
+            raise HTTPException(status_code=400, detail="conformers must be 'all' or 'lowest'")
+        viewer = user if scope == "mine" else None
+        try:
+            mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles, q=q,
+                                             viewer=viewer, level_of_theory=level_of_theory,
+                                             conformer_source=conformer_source)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if len(mols) > MAX_EXPORT_MOLECULES:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"this selection has {len(mols):,} molecules; one export is limited to "
+                        f"{MAX_EXPORT_MOLECULES:,}. Narrow it with a tag or substructure filter."))
+        sel = ", ".join(f"{k}={v}" for k, v in (("tag", tag), ("substructure", substructure),
+                                                ("q", q), ("level_of_theory", level_of_theory),
+                                                ("conformer_source", conformer_source)) if v)
+        buf, stats = services.export_structures(mols, level_of_theory=level_of_theory,
+                                                conformer_source=conformer_source,
+                                                conformers=conformers, selection=sel)
+
+        def chunks():
+            try:
+                while True:
+                    block = buf.read(1 << 20)
+                    if not block:
+                        break
+                    yield block
+            finally:
+                buf.close()
+        stem = "_".join(x for x in (tag or "structures", conformers) if x)
+        stem = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in stem)
+        return StreamingResponse(chunks(), media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{stem}.zip"',
+            "X-AQP-Molecules-Without-Result": str(len(stats["without"]))})
 
     @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
     def molecule_svg(inchikey: str, user: Optional[str] = Depends(current_user)):

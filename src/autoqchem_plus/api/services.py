@@ -2511,6 +2511,135 @@ class Services:
                 columns = columns + subcols
         return columns, rows
 
+    # --- batch structure export -------------------------------------------------
+    def _geometries_for(self, calc_ids: "List[str]") -> "Dict[str, list]":
+        """Conformer geometries for many calcs: resident ones from memory, the rest in
+        batched store queries (lazy corpus) -- NOT through the LRU, so a large export
+        can't evict the working set."""
+        out, missing = {}, []
+        for cid in calc_ids:
+            if cid in self._conformers:
+                out[cid] = self._conformers[cid]
+            else:
+                missing.append(cid)
+        if missing and self.store is not None and hasattr(self.store, "calc_geometries_batch"):
+            try:
+                out.update(self.store.calc_geometries_batch(missing))
+            except Exception:
+                for cid in missing:                    # fall back to per-calc loads
+                    out[cid] = self._conformers_for(cid)
+        return out
+
+    @staticmethod
+    def _xyz_frame(xyz: str, comment: str) -> Optional[str]:
+        """One XYZ frame with our provenance on its comment line."""
+        lines = (xyz or "").strip("\n").splitlines()
+        if len(lines) < 2:
+            return None
+        try:
+            n = int(lines[0].split()[0])
+        except (ValueError, IndexError):
+            return None
+        atoms = lines[2:2 + n]
+        if len(atoms) != n:
+            return None
+        return "\n".join([str(n), comment, *atoms]) + "\n"
+
+    def export_structures(self, molecules: list, level_of_theory: Optional[str] = None,
+                          conformer_source: Optional[str] = None,
+                          conformers: str = "all", selection: str = "") -> "tuple":
+        """A zip of the selection's 3D structures: ``structures/<inchikey>.xyz`` (every
+        conformer as a frame, or the lowest-energy one), ``manifest.csv`` and a
+        README. Per molecule it uses the same run the descriptor export does -- one
+        method, the newest completed run -- so structures and descriptors line up.
+        Molecules with no completed run are listed in the manifest, without a file.
+        Returns (spooled file positioned at 0, stats)."""
+        import csv
+        import io
+        import tempfile
+        import zipfile
+        from datetime import datetime, timezone
+
+        from .. import __version__
+        lowest = conformers == "lowest"
+        chosen = {}                                    # inchikey -> calc id
+        for m in molecules:
+            cids = self.feature_calc_ids(m["inchikey"], level_of_theory, conformer_source)
+            if not cids:
+                # a completed run whose descriptors never landed still has a geometry
+                cids = [c for c in self._calc_ids_for_method(m["inchikey"], level_of_theory,
+                                                             conformer_source)
+                        if self._jobs.get(c) is not None and self._is_success(self._jobs.get(c))]
+            if cids:
+                chosen[m["inchikey"]] = cids[-1]       # newest (ids are in run order)
+        geoms: dict = {}
+        ids = list(chosen.values())
+        for i in range(0, len(ids), 500):             # bound each batch
+            geoms.update(self._geometries_for(ids[i:i + 500]))
+
+        buf = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
+        manifest = io.StringIO()
+        mw = csv.writer(manifest)
+        mw.writerow(["molecule", "smiles", "status", "calc_id", "level_of_theory",
+                     "conformer_source", "n_conformers", "lowest_energy_h", "file"])
+        n_files = n_frames = 0
+        without = []
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for m in molecules:
+                ik, smi = m["inchikey"], m.get("canonical_smiles") or ""
+                cid = chosen.get(ik)
+                rec = self._jobs.get(cid) if cid else None
+                confs = [c for c in (geoms.get(cid) or []) if c.get("xyz")] if cid else []
+                if not confs:
+                    recs = [self._jobs.get(c) for c in self._calc_ids_for_method(
+                        ik, level_of_theory, conformer_source)]
+                    status = ("failed" if any(r is not None and not self._is_success(r) for r in recs)
+                              else "no result" if not cid else "no geometry")
+                    without.append(ik)
+                    mw.writerow([ik, smi, status, cid or "", "", "", 0, "", ""])
+                    continue
+                energies = [c.get("energy_h") for c in confs]
+                known = [e for e in energies if e is not None]
+                if lowest and known:
+                    confs = [confs[energies.index(min(known))]]
+                elif lowest:
+                    confs = confs[:1]
+                lot, conf_src = self._method_key(rec) if rec is not None else (None, None)
+                frames = []
+                for i, c in enumerate(confs):
+                    e = c.get("energy_h")
+                    comment = (f"{ik} {cid} conf={c.get('conf_index', i)}"
+                               + (f" E={e:.8f} Eh" if e is not None else "")
+                               + (f" | {lot}" if lot else ""))
+                    fr = self._xyz_frame(c["xyz"], comment)
+                    if fr:
+                        frames.append(fr)
+                if not frames:
+                    without.append(ik)
+                    mw.writerow([ik, smi, "no geometry", cid, lot or "", conf_src or "", 0, "", ""])
+                    continue
+                name = f"structures/{ik}.xyz"
+                zf.writestr(name, "".join(frames))
+                n_files += 1
+                n_frames += len(frames)
+                mw.writerow([ik, smi, "ok", cid, lot or "", conf_src or "", len(frames),
+                             f"{min(known):.8f}" if known else "", name])
+            zf.writestr("manifest.csv", manifest.getvalue())
+            zf.writestr("README.txt", (
+                "Auto-QChem+ structure export\n"
+                f"version {__version__}, exported {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n"
+                f"selection: {selection or '(whole corpus)'}\n\n"
+                f"{n_files} molecules, {n_frames} conformer geometries "
+                f"({'lowest-energy conformer only' if lowest else 'all conformers'}).\n\n"
+                "structures/<InChIKey>.xyz  one multi-frame XYZ per molecule, in Angstrom. Each\n"
+                "  frame's comment line: <InChIKey> <calc id> conf=<i> E=<energy> Eh | <level of theory>\n"
+                "manifest.csv  every molecule in the selection, the run its structures came from,\n"
+                "  and why a molecule has no file (status failed / no result / no geometry).\n\n"
+                "Each molecule's structures come from one run at one level of theory -- the same\n"
+                "run as that molecule's row in the descriptor CSV export.\n"))
+        buf.seek(0)
+        return buf, {"n_files": n_files, "n_frames": n_frames, "without": without}
+
     #: cap on core internal coordinates, so a large core cannot explode the matrix
     CORE_GEOM_CAP = int(os.environ.get("AQP_CORE_GEOM_CAP", "60"))
 

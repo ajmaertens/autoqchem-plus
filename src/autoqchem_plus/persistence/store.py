@@ -463,6 +463,28 @@ class SqlStore:
                          "atom_label": atom_label, "value": value, "units": units})
         return out
 
+    def calc_geometries_batch(self, external_ids: "List[str]") -> "Dict[str, list]":
+        """Conformer geometries for many calcs in a fixed number of queries --
+        ``[{conf_index, energy_h, xyz}]`` per external id, in conformer order. The
+        batch structure export's counterpart to calc_descriptors_batch: no
+        descriptor rows, and no per-calc session."""
+        out: "Dict[str, list]" = {}
+        ids = [i for i in dict.fromkeys(external_ids) if i]
+        if not ids:
+            return out
+        with Session(self.engine) as s:
+            for chunk in (ids[i:i + 500] for i in range(0, len(ids), 500)):
+                rows = s.execute(
+                    select(Calculation.external_id, Conformer.conf_index, Conformer.energy,
+                           Conformer.geometry_xyz)
+                    .join(Conformer, Conformer.calculation_id == Calculation.id)
+                    .where(Calculation.external_id.in_(chunk))
+                    .where(Conformer.geometry_xyz.is_not(None))
+                    .order_by(Calculation.external_id, Conformer.conf_index)).all()
+                for ext, ix, energy, xyz in rows:
+                    out.setdefault(ext, []).append({"conf_index": ix, "energy_h": energy, "xyz": xyz})
+        return out
+
     # --- small key/JSON app state (users, projects) ---
     def get_state(self, key: str):
         with Session(self.engine) as s:
