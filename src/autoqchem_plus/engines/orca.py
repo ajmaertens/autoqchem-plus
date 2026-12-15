@@ -21,10 +21,27 @@ FINAL_SP_RE = re.compile(
 )
 
 
+_TDDFT_DE_RE = re.compile(r"DE\(CIS\)\s*=\s*(-?\d+\.\d+)\s*Eh")
+
+
 def parse_energy(stdout: str) -> Optional[float]:
-    """Last 'FINAL SINGLE POINT ENERGY' value (Hartree) from ORCA stdout."""
+    """Ground-state energy (Hartree) from ORCA stdout: the last 'FINAL SINGLE POINT ENERGY'.
+
+    After a CIS/TD-DFT step ORCA reports the *excited* root's total energy there
+    (E(SCF) + DE(CIS), plus any dispersion), so that step's excitation energy is
+    subtracted. Otherwise every run whose last step was TD-DFT stored the first
+    excited state's energy, several eV too high.
+    """
     matches = list(FINAL_SP_RE.finditer(stdout))
-    return float(matches[-1].group(1)) if matches else None
+    if not matches:
+        return None
+    last = matches[-1]
+    start = matches[-2].end() if len(matches) > 1 else 0
+    energy = float(last.group(1))
+    excitations = list(_TDDFT_DE_RE.finditer(stdout, start, last.start()))
+    if excitations:
+        energy -= float(excitations[-1].group(1))
+    return energy
 
 
 #: ORCA's non-local (VV10) correlation functionals. ORCA 6 has no ANALYTIC

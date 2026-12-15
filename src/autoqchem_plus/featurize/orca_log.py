@@ -21,7 +21,6 @@ from .descriptors import (
     electronic_descriptors,
 )
 
-_SCF = re.compile(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)")
 _DIPOLE = re.compile(r"Magnitude \(Debye\)\s*:\s*(-?\d+\.\d+)")
 _ZPE = re.compile(r"Zero point energy.*?(-?\d+\.\d+)\s*Eh")
 _ENTHALPY = re.compile(r"Total enthalpy.*?(-?\d+\.\d+)\s*Eh")
@@ -125,7 +124,8 @@ def descriptors_from_orca_text(text: str) -> List[Descriptor]:
             out.append(Descriptor(name, "global", float(value),
                                   units=units or DESCRIPTOR_UNITS.get(name, "")))
 
-    scf = _last(_SCF, text)
+    from ..engines.orca import parse_energy   # ground state, not a TD-DFT root
+    scf = parse_energy(text)
     g("scf_energy", scf * EV_PER_HARTREE if scf is not None else None, "eV")
     homo, lumo = parse_homo_lumo(text)
     for k, v in electronic_descriptors(homo, lumo).items():
