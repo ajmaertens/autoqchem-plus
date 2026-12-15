@@ -29,7 +29,11 @@ from .services import Services
 
 def _cluster_engines() -> dict:
     """The QM engine set + Hoffman2 invocation details (ORCA full path, g16 module)."""
-    orca_bin = os.environ.get("AQP_ORCA_BIN", "/u/local/apps/orca/6.0.0/openmpi-4.1.6/orca")
+    # A bare name, resolved to a full path inside the job (from the connection's
+    # modules / engine location). The old default was Hoffman2's Grid Engine ORCA
+    # install, which no longer exists on its Slurm nodes -- and was one cluster's
+    # path imposed on every user's cluster.
+    orca_bin = os.environ.get("AQP_ORCA_BIN", "orca")
     # NOT a personal path by default: the previous default pointed into one user's
     # Hoffman2 home directory, so CREST conformer generation could only work for
     # that account. A bare command resolves through the cluster's own modules/PATH;

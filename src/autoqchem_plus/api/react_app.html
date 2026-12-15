@@ -1170,6 +1170,29 @@ function Pick({value,options,onChange,placeholder,disabled}){
       disabled=${disabled} onInput=${e=>onChange(e.target.value)}/>`:''}
   </div>`;
 }
+// Where a connection finds engines the cluster does not provide as modules (on
+// Slurm Hoffman2: ORCA, xtb, CREST), and the Slurm account to charge. Saved on the
+// connection; the next Test checks each engine the way a job will see it.
+const ENGINE_LABELS={orca:'ORCA',xtb:'xtb',crest:'CREST',gaussian:'Gaussian (g16)'};
+function EngineSettings({profile,onSaved,toast}){
+  const [paths,setPaths]=useState({...(profile.engine_paths||{})});
+  const [account,setAccount]=useState((profile.defaults||{}).account||'');
+  const [busy,setBusy]=useState(false);
+  const save=async()=>{setBusy(true);
+    try{const defaults={...(profile.defaults||{})};if(account.trim())defaults.account=account.trim();else delete defaults.account;
+      await api('/compute/profiles/'+profile.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({engine_paths:paths,defaults})});
+      onSaved();toast('Saved — press Test to check the engines','ok');}
+    catch(e){toast(e.message);}finally{setBusy(false);}};
+  return html`<div style=${{marginTop:'8px'}}>
+    <p className="mut" style=${{fontSize:'12px',margin:'0 0 8px'}}>For an engine your cluster has no module for, give the directory it is installed in (or the program itself). Leave blank to use the cluster's module.</p>
+    <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(240px,1fr))',gap:'8px'}}>
+      ${Object.keys(ENGINE_LABELS).map(e=>html`<div key=${e}><label>${ENGINE_LABELS[e]}</label>
+        <input className="mono" value=${paths[e]||''} onInput=${ev=>setPaths({...paths,[e]:ev.target.value})} placeholder=${'/u/home/…/'+e}/></div>`)}
+      ${profile.scheduler==='slurm'?html`<div><label>Slurm account</label><input value=${account} onInput=${ev=>setAccount(ev.target.value)} placeholder="e.g. pi_mylab"/></div>`:''}
+    </div>
+    <button className="sec" style=${{width:'auto',padding:'6px 12px'}} disabled=${busy} onClick=${save}>${busy?'Saving…':'Save'}</button>
+  </div>`;
+}
 // Installing the app's public key on a cluster: the exact commands, key filled in,
 // one click to copy. A bare key with "add it to authorized_keys" left people
 // hand-editing the file (wrong permissions -> sshd silently ignores it).
@@ -1636,7 +1659,8 @@ function App(){
   const loadPresets=()=>api('/compute/presets').then(setPresets).catch(()=>{});
   const loadProfiles=()=>{if(!authToken){setProfiles([]);return;}api('/compute/profiles').then(setProfiles).catch(()=>setProfiles([]));};
   const createProfile=async()=>{if(!user)return toast('Log in to connect a cluster','warn');setCpBusy(true);
-    try{const p=await api('/compute/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cpForm)});
+    try{const {account,partition,...rest}=cpForm;const defaults={};if((account||'').trim())defaults.account=account.trim();if((partition||'').trim())defaults.partition=partition.trim();
+      const p=await api('/compute/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...rest,defaults})});
       setCpNew(p);setCpForm({...cpForm,username:'',label:'',host:''});loadProfiles();}
     catch(e){toast('Create failed: '+e.message);}finally{setCpBusy(false);}};
   const testProfile=async id=>{setCpTest(t=>({...t,[id]:'testing'}));
@@ -2637,6 +2661,9 @@ function App(){
           <div><label>Host</label><input value=${cpForm.host} onInput=${e=>setCpForm({...cpForm,host:e.target.value})} placeholder="login.mycluster.edu"/></div>
           <div><label>Label</label><input value=${cpForm.label} onInput=${e=>setCpForm({...cpForm,label:e.target.value})} placeholder="my lab cluster"/></div></div>`:'';})()}
         <label>Scratch directory (optional)</label><input value=${cpForm.scratch_base} onInput=${e=>setCpForm({...cpForm,scratch_base:e.target.value})} placeholder="/scratch/<user>/aqp"/>
+        ${(()=>{const pr=presets.find(p=>p.name===cpForm.preset);return pr&&pr.scheduler==='slurm'?html`<div className="row">
+          <div><label>Slurm account (optional)</label><input value=${cpForm.account||''} onInput=${e=>setCpForm({...cpForm,account:e.target.value})} placeholder="needed if you have more than one"/></div>
+          ${pr.host?'':html`<div><label>Partition (optional)</label><input value=${cpForm.partition||''} onInput=${e=>setCpForm({...cpForm,partition:e.target.value})} placeholder="e.g. standard"/></div>`}</div>`:'';})()}
         <button disabled=${cpBusy} onClick=${createProfile}>${cpBusy?'Creating…':'Create connection'}</button>
         ${cpNew?html`<div className="hint" style=${{marginTop:'12px'}}><b>Almost there.</b> Authorize this app on <b>${cpNew.host}</b>:
           <${KeySetup} publicKey=${cpNew.public_key} host=${cpNew.host} username=${cpNew.username}/></div>`:''}
@@ -2647,8 +2674,8 @@ function App(){
           <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:'10px'}}>
             <div><b>${p.label}</b> ${p.is_default?html`<span className="chip">default</span>`:''} <span className="mut mono" style=${{fontSize:'12px'}}>${p.username}@${p.host} · ${p.scheduler.toUpperCase()}</span>
               <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>${p.verified_at?html`<span className="energy">✓ verified</span>`:'not verified yet'}${t&&t!=='testing'&&t.ok?html` · ${t.hostname}${(t.engines||[]).length
-                ?html` · engines on PATH: ${(t.engines||[]).join(', ')}`
-                :html` · <span title="Clusters that expose software through environment modules show nothing on the bare login PATH. Jobs load the modules they need, so this does not mean the engines are missing.">no engines on the login PATH — normal for module-based clusters</span>`}`:''}</div>
+                ?html` · engines found: ${(t.engines||[]).join(', ')}`
+                :html` · no engines found`}${(()=>{const miss=['xtb','orca','gaussian','crest'].filter(e=>!(t.engines||[]).includes(e));return miss.length?html` · <span title="Checked with the same modules and engine locations a job uses. Give a location under Engines & account to fix it.">not found: ${miss.join(', ')}</span>`:'';})()}`:''}</div>
             <div style=${{display:'flex',gap:'6px',flexWrap:'wrap'}}>
               <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>testProfile(p.id)}>${t==='testing'?'Testing…':'Test'}</button>
               ${!p.is_default?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>setDefaultProfile(p.id)}>Make default</button>`:''}
@@ -2657,6 +2684,8 @@ function App(){
           ${p.public_key&&(!cpNew||cpNew.id!==p.id)?html`<details className="ks-wrap" open=${!p.verified_at}>
             <summary>${p.verified_at?'SSH key for this cluster':'Set up the SSH key — not verified yet'}</summary>
             <${KeySetup} publicKey=${p.public_key} host=${p.host} username=${p.username}/></details>`:''}
+          <details className="ks-wrap"><summary>Engines & account</summary>
+            <${EngineSettings} key=${p.id+JSON.stringify(p.engine_paths||{})} profile=${p} onSaved=${loadProfiles} toast=${toast}/></details>
           </div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
       </section>
     </div>`,

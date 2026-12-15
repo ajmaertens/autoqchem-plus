@@ -20,11 +20,20 @@ Go to **Compute** and add a cluster. Supported schedulers:
 
 | Preset | Scheduler | Host |
 |---|---|---|
-| Hoffman2 (UCLA) | SGE/UGE | `hoffman2.idre.ucla.edu` |
+| Hoffman2 (UCLA) | Slurm | `hoffman2.oarc.ucla.edu` |
+| Hoffman2 legacy Grid Engine (UCLA) | SGE/UGE | `hoffman2.idre.ucla.edu` |
 | Other SGE/UGE cluster | SGE/UGE | you supply |
 | SLURM cluster | SLURM | you supply |
 
-You provide your **username on that cluster** and, optionally, a scratch directory.
+You provide your **username on that cluster** and, optionally, a scratch directory. On a
+Slurm cluster you can also give the **Slurm account** to charge (`--account`). Some clusters
+require it on every job; Hoffman2 needs it only if you belong to more than one account.
+
+> **Hoffman2 moved to Slurm in 2026.** New work goes to `hoffman2.oarc.ucla.edu`; the old
+> host is the legacy Grid Engine partition, where OARC accepts new `qsub` jobs only from
+> groups with an exception (use the *legacy* preset only then). Connections saved before the
+> move are switched to the new host automatically. Your home and scratch directories are
+> shared between the two, so the key you installed keeps working: press **Test** once.
 
 Auto-QChem+ then generates an SSH keypair and shows you the **public** key. Log in to your
 cluster as you normally do and add it to `~/.ssh/authorized_keys`. The Compute page gives
@@ -47,6 +56,34 @@ private key is encrypted at rest and never leaves the server.
 > sensible default.
 
 **Test connection** verifies SSH before you submit anything real.
+
+### Engines your cluster doesn't provide
+
+Jobs load each engine the way your cluster provides it: as an environment module, or
+from a directory you installed it in. Open **Engines & account** on your connection
+and give the install directory (or the program itself) for any engine the cluster
+has no module for. Then press **Test**: it checks each engine with the same modules
+and locations a job uses, and lists any it could not find.
+
+On **Hoffman2** (Slurm), Gaussian is a module, but ORCA, xtb and CREST are not:
+
+| Engine | Where to point |
+|---|---|
+| Gaussian | nothing to set (module `gaussian/g16c02_avx`; needs Gaussian access in SIM) |
+| ORCA | `/u/local/apps/orca/6.1.1/shared_openmpi418` (OARC's build; `openmpi/4.1.8` is loaded for it) |
+| xtb | your own install, e.g. the official release unpacked to `~/bin/xtb/bin` |
+| CREST | your own install, e.g. `~/bin/crest` |
+
+Choosing **CREST** as the conformer source runs a CREST search on your cluster first,
+then computes on its lowest-energy conformers, so CREST must be available.
+
+> **Your cluster must accept SSH keys from outside its network.** Auto-QChem+ logs in
+> non-interactively with the key it generated, from the internet. A cluster that requires
+> a password plus two-factor approval for every login, or only accepts logins from its
+> campus network or VPN, cannot be connected this way. For example, University of
+> Michigan's Great Lakes documents that key-based login is not available, and that ARC
+> services require the U-M VPN. Ask your cluster's support team whether a key-based or
+> automated route exists for your account.
 
 ## 3. Submit
 

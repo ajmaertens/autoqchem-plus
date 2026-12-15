@@ -136,7 +136,9 @@ def test_slurm_remote_submit_stages_and_parses_job_id(workdir):
     job_sh = open(os.path.join(workdir, "job.sh")).read()
     inner = open(os.path.join(workdir, "run_inner.sh")).read()
     assert "#SBATCH --time=" in job_sh and "#SBATCH --job-name=xtb_sp" in job_sh
-    assert "#SBATCH --ntasks=4" in job_sh and "#SBATCH --partition=batch" in job_sh
+    # `cores` are threads of one process: one task, 4 cpus (not 4 MPI tasks)
+    assert "#SBATCH --cpus-per-task=4" in job_sh and "#SBATCH --ntasks=1" in job_sh
+    assert "#SBATCH --partition=batch" in job_sh
     assert "bash -l" in job_sh
     assert "module load xtb/6.4.1" in inner
     assert "xtb mol.xyz --sp" in inner            # local path -> basename
@@ -184,3 +186,77 @@ def test_slurm_remote_poll_many_one_squeue(workdir):
     states = ex.poll_many([h5, h9])
     assert states[h5] is JobStatus.RUNNING
     assert states[h9] is JobStatus.DONE
+
+
+def test_slurm_multicore_engine_job_maps_grid_engine_resources(workdir):
+    """Engines ask for cores as `pe_shared` and memory per slot (Grid Engine terms).
+    On Slurm that must be one task with N cpus and --mem-per-cpu -- not 1 core with
+    the per-slot memory as the whole job's -- plus the account, and the job id read
+    from `sbatch --parsable`."""
+    remote = StubRemote([("sbatch", (0, "4242;hoffman2\n", ""))])
+    ex = SlurmRemoteExecutor(remote, "/u/scratch/a/alice/aqp", account="pi_gobruin",
+                             qos="highp", module_map={"gaussian": "gaussian/g16c02_avx"})
+    spec = JobSpec(name="g16_linked", command=["g16", "mol.gjf"], workdir=workdir,
+                   resources={"pe_shared": 4, "mem": "6G", "walltime": "24:00:00"},
+                   metadata={"engine": "gaussian"})
+    h = ex.submit(spec)
+    assert h.job_id == "4242"
+    assert any("sbatch --parsable" in r for r in remote.runs)
+    job_sh = open(os.path.join(workdir, "job.sh")).read()
+    inner = open(os.path.join(workdir, "run_inner.sh")).read()
+    for d in ("--ntasks=1", "--cpus-per-task=4", "--nodes=1", "--mem-per-cpu=6G",
+              "--time=24:00:00", "--account=pi_gobruin", "--qos=highp"):
+        assert f"#SBATCH {d}" in job_sh, d
+    assert "#SBATCH --mem=" not in job_sh and "--partition" not in job_sh
+    assert "#SBATCH --output=/u/scratch/a/alice/aqp/" in job_sh     # absolute path
+    assert "export OMP_NUM_THREADS=4" in inner
+    assert "module load gaussian/g16c02_avx" in inner
+
+
+def test_slurm_mpi_engine_gets_one_task_per_core(workdir):
+    """ORCA runs N MPI ranks via mpirun, which counts Slurm TASKS: 1 task x 4 cpus
+    gave 'not enough slots' on Hoffman2 and ORCA never ran."""
+    remote = StubRemote([("sbatch", (0, "77\n", ""))])
+    ex = SlurmRemoteExecutor(remote, "/scratch", module_map={})
+    ex.submit(JobSpec(name="orca_linked", command=["bash", "orca_run.sh"], workdir=workdir,
+                      resources={"pe_shared": 4, "mpi": True, "mem": "6G"},
+                      metadata={"engine": "orca"}))
+    job_sh = open(os.path.join(workdir, "job.sh")).read()
+    inner = open(os.path.join(workdir, "run_inner.sh")).read()
+    assert "#SBATCH --nodes=1" in job_sh and "#SBATCH --ntasks=4" in job_sh
+    assert "--cpus-per-task" not in job_sh and "#SBATCH --mem-per-cpu=6G" in job_sh
+    assert "export OMP_NUM_THREADS=1" in inner
+
+
+def test_engine_location_puts_the_engine_on_path(tmp_path):
+    """The engine_paths lines, run in a real bash: a directory or the executable
+    itself both put the engine on PATH and its libraries on LD_LIBRARY_PATH."""
+    import subprocess
+    from autoqchem_plus.execute.remote import engine_env_lines
+    d = tmp_path / "orca 6"                                # a space must survive quoting
+    d.mkdir()
+    exe = d / "orca"
+    exe.write_text("#!/bin/sh\necho ORCA-OK\n")
+    exe.chmod(0o755)
+    for given in (str(d), str(exe)):
+        script = engine_env_lines("orca", engine_paths={"orca": given}) + \
+            'orca; case ":$LD_LIBRARY_PATH:" in *":' + str(d) + ':"*) echo LIB-OK;; esac\n'
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout
+        assert "ORCA-OK" in out and "LIB-OK" in out, (given, out)
+
+
+def test_orca_run_script_resolves_a_bare_binary_to_its_full_path(tmp_path):
+    """Parallel ORCA must be started by its full path; a bare `orca` is resolved on
+    the node, after the job's modules / engine location are on PATH."""
+    import subprocess
+    from autoqchem_plus.engines.orca import write_orca_run_script
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = bindir / "orca"
+    exe.write_text('#!/bin/sh\necho "ARGV0=$0" > job.out\n')
+    exe.chmod(0o755)
+    run = tmp_path / "orca_run.sh"
+    write_orca_run_script(str(run), "orca")
+    env = {"PATH": f"{bindir}:/usr/bin:/bin"}
+    subprocess.run(["bash", str(run)], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert f"ARGV0={exe}" in (tmp_path / "job.out").read_text()

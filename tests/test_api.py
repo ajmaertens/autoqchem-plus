@@ -1144,8 +1144,10 @@ def test_compute_preset_applied(monkeypatch):
     monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
     services = Services()
     prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice"})
-    assert prof["scheduler"] == "sge"
-    assert prof["host"] == "hoffman2.idre.ucla.edu"
+    assert prof["scheduler"] == "slurm"                 # Hoffman2 moved to Slurm in 2026
+    assert prof["engine_paths"] == {"orca": "/u/local/apps/orca/6.1.1/shared_openmpi418"}
+    assert prof["module_map"]["orca"] == "openmpi/4.1.8"
+    assert prof["host"] == "hoffman2.oarc.ucla.edu"
     assert prof["module_init"] and "modules.sh" in prof["module_init"]
     assert prof["label"] == "Hoffman2 (UCLA)"
     # scratch defaults to the preset's SHARED scratch (not node-local /tmp), with
@@ -2256,3 +2258,172 @@ def test_the_atom_map_does_not_stack_methyl_hydrogens():
     pts = [(a["x"], a["y"]) for a in dep["atoms"]]
     assert len(pts) == m.GetNumAtoms()
     assert min(math.dist(a, b) for a, b in itertools.combinations(pts, 2)) > 3.0   # px
+
+
+def test_hoffman2_grid_engine_profiles_move_to_slurm(monkeypatch, tmp_path):
+    """A connection saved for Hoffman2's Grid Engine host is switched to its Slurm host
+    on the next start (same key, same scratch); one made with the legacy preset is not."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.execute.remote import SGEExecutor, SlurmRemoteExecutor
+    from autoqchem_plus.persistence.store import SqlStore
+    url = f"sqlite:///{tmp_path/'cp.db'}"
+    before = Services(store=SqlStore(url))
+    old = before.create_compute_profile("alice", {"label": "H2", "scheduler": "sge",
+                                                  "host": "hoffman2.idre.ucla.edu",
+                                                  "username": "alice"})
+    keep = before.create_compute_profile("bob", {"preset": "hoffman2_legacy", "username": "bob"})
+    assert keep["scheduler"] == "sge" and keep["host"] == "hoffman2.idre.ucla.edu"
+    before._compute_profiles[old["id"]]["verified_at"] = "2026-01-01T00:00:00"
+    before._persist_compute_profiles()
+
+    after = Services(store=SqlStore(url))
+    moved = after.get_compute_profile(old["id"], "alice")
+    assert moved["host"] == "hoffman2.oarc.ucla.edu" and moved["scheduler"] == "slurm"
+    assert moved["public_key"] == old["public_key"]           # the installed key still works
+    assert moved["verified_at"] is None                       # re-test once
+    assert moved["engine_paths"]["orca"].startswith("/u/local/apps/orca/6.1.1/")
+    assert isinstance(after.executor_for("alice"), SlurmRemoteExecutor)
+    assert after.get_compute_profile(keep["id"], "bob")["host"] == "hoffman2.idre.ucla.edu"
+    assert isinstance(after.executor_for("bob"), SGEExecutor)
+
+
+def test_slurm_account_and_scheduler_are_settable(monkeypatch):
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    services = Services()
+    prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice",
+                                                     "defaults": {"account": "pi_gobruin"}})
+    ex = services.executor_for("alice")
+    assert ex.account == "pi_gobruin" and ex.partition is None
+    services.update_compute_profile(prof["id"], "alice", {"scheduler": "sge"})
+    assert services.get_compute_profile(prof["id"], "alice")["scheduler"] == "sge"
+    import pytest
+    with pytest.raises(ValueError):
+        services.update_compute_profile(prof["id"], "alice", {"scheduler": "pbs"})
+
+
+def _crest_and_dft_stubs(ensemble_src):
+    """A CREST stub that 'finds' ``ensemble_src`` (None -> finds nothing) and a DFT-ish
+    stub that records every geometry it is asked to compute."""
+    import os, sys
+    from autoqchem_plus.execute import JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class StubCrest(Engine):
+        name, descriptor_log = "crest", None
+        runs = 0
+        def build_jobspec(self, input_xyz, workdir, **o):
+            StubCrest.runs += 1
+            dst = os.path.join(workdir, "crest_conformers.xyz")
+            code = (f"import shutil; shutil.copy({ensemble_src!r}, {dst!r})"
+                    if ensemble_src else "pass")
+            return JobSpec(name="crest", workdir=workdir, metadata={"engine": "crest"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            p = os.path.join(workdir, "crest_conformers.xyz")
+            if not os.path.isfile(p):
+                p = os.path.join(os.path.dirname(workdir), "crest_conformers.xyz")
+            return EngineOutput(engine="crest", ensemble_path=p if os.path.isfile(p) else None)
+
+    class StubDFT(Engine):
+        name, descriptor_log, kind = "orca", None, "dft"
+        seen: list = []
+        def build_jobspec(self, input_xyz, workdir, **o):
+            StubDFT.seen.append(open(input_xyz).read())
+            return JobSpec(name="dft", workdir=workdir, metadata={"engine": "orca"},
+                           command=[sys.executable, "-c", "pass"])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="orca", energy_h=-100.0 - len(StubDFT.seen))
+
+    StubDFT.seen = []
+    return StubCrest, StubDFT
+
+
+def test_crest_conformer_source_really_runs_crest(tmp_path):
+    """Choosing CREST as the conformer source runs the CREST search and computes on
+    its lowest-energy conformers -- it used to run one RDKit conformer under a
+    '//GFN2-xTB' label without CREST ever running."""
+    import os, time
+    from autoqchem_plus.execute import LocalExecutor
+    ensemble = os.path.join(os.path.dirname(__file__), "..", "src", "autoqchem_plus",
+                            "api", "samples", "crest_ensemble.xyz")
+    StubCrest, StubDFT = _crest_and_dft_stubs(ensemble)
+    services = Services(known_engines=("orca",), executor=LocalExecutor(),
+                        engines={"crest": StubCrest(), "orca": StubDFT()},
+                        run_root=str(tmp_path))
+    services.add_molecule({"canonical_smiles": "CCCCO"})
+    ik = services.list_molecules()[0]["inchikey"]
+    rec = services.submit_calculation(ik, "orca", "linked", conformer_source="crest",
+                                      options={"n_conformers": 2})
+    for _ in range(800):                       # 3 jobs; the worker polls every 3 s
+        if rec.status.value in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert rec.status.value == "done", rec.detail
+    assert StubCrest.runs == 1
+    assert len(StubDFT.seen) == 2                         # the 2 lowest CREST conformers
+    crest_blocks = open(ensemble).read()
+    assert all(g.splitlines()[2] in crest_blocks for g in StubDFT.seen)   # CREST geometry
+    assert "2 conformers" in (rec.detail or "")
+
+
+def test_crest_conformer_source_fails_loudly_when_crest_finds_nothing(tmp_path):
+    import time
+    from autoqchem_plus.execute import LocalExecutor
+    StubCrest, StubDFT = _crest_and_dft_stubs(None)
+    services = Services(known_engines=("orca",), executor=LocalExecutor(),
+                        engines={"crest": StubCrest(), "orca": StubDFT()},
+                        run_root=str(tmp_path))
+    services.add_molecule({"canonical_smiles": "CCCCO"})
+    ik = services.list_molecules()[0]["inchikey"]
+    rec = services.submit_calculation(ik, "orca", "linked", conformer_source="crest")
+    for _ in range(200):
+        if rec.status.value in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert rec.status.value == "failed"
+    assert "CREST conformer search failed" in (rec.detail or "")
+    assert StubDFT.seen == []                             # no DFT on a made-up geometry
+
+
+def test_single_conformer_dft_run_without_energy_is_failed(tmp_path):
+    """A DFT run whose engine produced no energy (ORCA's MPI launch failed on Slurm
+    and it exited 0) was recorded DONE with only geometric descriptors."""
+    import sys, time
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class SilentDFT(Engine):
+        name, descriptor_log, kind = "orca", None, "dft"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="dft", workdir=workdir, metadata={"engine": "orca"},
+                           command=[sys.executable, "-c", "pass"])     # exits 0, no output
+        def parse(self, result, workdir):
+            return EngineOutput(engine="orca", energy_h=None)
+
+    services = Services(known_engines=("orca",), executor=LocalExecutor(),
+                        engines={"orca": SilentDFT()}, run_root=str(tmp_path))
+    services.add_molecule({"canonical_smiles": "CO"})
+    ik = services.list_molecules()[0]["inchikey"]
+    rec = services.submit_calculation(ik, "orca", "linked", options={"n_conformers": 1})
+    for _ in range(400):
+        if rec.status.value in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert rec.status.value == "failed"
+    assert "no energy" in (rec.detail or "")
+
+
+def test_xtb_runs_yield_xtb_descriptors():
+    """A real xtb 6.7.1 output (methanol, GFN2, from Hoffman2): the app extracts
+    frontier orbitals, gap, dipole, energy and per-atom charges. It used to run
+    cclib on it, which can't read xtb, and keep only the energy."""
+    import os
+    from autoqchem_plus.engines import XTBEngine
+    out = os.path.join(os.path.dirname(__file__), "fixtures", "xtb_methanol")
+    rows = Services._extract_descriptors(XTBEngine(), out)
+    by = {r["name"]: r for r in rows if r["scope"] == "global"}
+    assert by["electronic_energy"]["value"] == pytest.approx(-8.224316, abs=1e-6)
+    assert by["homo_lumo_gap"]["value"] == pytest.approx(12.744, abs=1e-3)
+    assert by["dipole"]["units"] == "Debye"
+    charges = [r for r in rows if r["name"] == "mulliken_charge"]
+    assert [c["atom_label"] for c in charges] == ["C", "O", "H", "H", "H", "H"]

@@ -200,6 +200,28 @@ def _field_matches(value, want) -> bool:
     return value == want
 
 
+def _clean_engine_paths(raw) -> Optional[dict]:
+    """{engine: absolute path} for self-installed engines; blanks dropped. Only known
+    engines and absolute paths without shell metacharacters are accepted, since the
+    value is written into a job script."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("engine_paths must be an object of engine -> path")
+    out = {}
+    for eng, path in raw.items():
+        path = (path or "").strip()
+        if not path:
+            continue
+        if eng not in ("xtb", "orca", "gaussian", "crest"):
+            raise ValueError(f"unknown engine {eng!r} in engine_paths")
+        if not path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9_./+@-]+", path):
+            raise ValueError(f"engine path for {eng} must be an absolute path "
+                             "(letters, digits, / . _ - + @)")
+        out[eng] = path
+    return out or None
+
+
 @dataclass
 class Services:
     api_key: Optional[str] = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
@@ -406,6 +428,33 @@ class Services:
         if (cp := self.store.get_state("compute_profiles")):
             self._compute_profiles = cp.get("profiles", {})
             self._compute_counter = cp.get("counter", 0)
+            self._migrate_hoffman2_profiles()
+
+    #: Hoffman2 moved from Grid Engine to Slurm in 2026 on a new login host; the old
+    #: host is the legacy Grid Engine partition, where OARC allows no new qsub jobs
+    #: without an exception. $HOME and $SCRATCH are shared between the two, so the
+    #: installed key and the scratch path keep working on the new host.
+    _HOFFMAN2_LEGACY_HOST = "hoffman2.idre.ucla.edu"
+    _HOFFMAN2_HOST = "hoffman2.oarc.ucla.edu"
+
+    def _migrate_hoffman2_profiles(self) -> None:
+        """Move saved Hoffman2 Grid Engine profiles to Hoffman2's Slurm (once: a
+        profile someone deliberately made with the legacy preset is marked
+        ``legacy_ok`` and left alone)."""
+        changed = False
+        for p in self._compute_profiles.values():
+            if (p.get("host") == self._HOFFMAN2_LEGACY_HOST and p.get("scheduler") == "sge"
+                    and not p.get("legacy_ok")):
+                p.update(host=self._HOFFMAN2_HOST, scheduler="slurm", verified_at=None)
+                from . import compute
+                h2 = compute.PRESETS["hoffman2"]
+                if not p.get("module_map"):            # the old modules are gone
+                    p["module_map"] = dict(h2["module_map"])
+                p["engine_paths"] = {**h2["engine_paths"], **(p.get("engine_paths") or {})}
+                self._executors.pop(p["id"], None)
+                changed = True
+        if changed:
+            self._persist_compute_profiles()
 
     def _persist_compute_profiles(self) -> None:
         if self.store is not None:
@@ -419,7 +468,7 @@ class Services:
     # --- per-user HPC compute profiles ------------------------------------------
     _CP_PUBLIC = ("id", "owner", "label", "scheduler", "host", "port", "username",
                   "auth_mode", "public_key", "scratch_base", "module_init",
-                  "module_map", "defaults", "is_default", "verified_at")
+                  "module_map", "engine_paths", "defaults", "is_default", "verified_at")
 
     @staticmethod
     def _public_profile(p: dict) -> dict:
@@ -434,10 +483,16 @@ class Services:
         from . import compute
         preset = compute.PRESETS.get(payload.get("preset") or "")
         if preset:                                     # preset fills cluster-specifics
-            payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init")
+            user_paths = payload.get("engine_paths") or {}
+            payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init",
+                                                 "module_map")
                           if preset.get(k)},
                        "label": preset["label"],
                        **{k: v for k, v in payload.items() if v}}
+            # the preset's engine locations, with the user's taking precedence
+            if preset.get("engine_paths") or user_paths:
+                payload["engine_paths"] = {**(preset.get("engine_paths") or {}),
+                                           **user_paths}
         label = (payload.get("label") or "").strip()
         scheduler = (payload.get("scheduler") or "sge").strip().lower()
         host = (payload.get("host") or "").strip()
@@ -474,7 +529,11 @@ class Services:
             "scratch_base": payload.get("scratch_base") or scratch_default,
             "module_init": payload.get("module_init"),
             "module_map": payload.get("module_map"),
+            "engine_paths": _clean_engine_paths(payload.get("engine_paths")),
             "defaults": payload.get("defaults") or {}, "verified_at": None,
+            # made on purpose with the legacy Grid Engine preset -> never migrated
+            "legacy_ok": (payload.get("preset") == "hoffman2_legacy"
+                          or (preset or {}).get("name") == "hoffman2_legacy"),
             "is_default": not any(p["owner"] == owner for p in self._compute_profiles.values()),
         }
         self._compute_profiles[pid] = prof
@@ -500,6 +559,13 @@ class Services:
                   "module_map", "defaults"):
             if payload.get(k) is not None:
                 p[k] = payload[k]
+        if payload.get("engine_paths") is not None:
+            p["engine_paths"] = _clean_engine_paths(payload["engine_paths"])
+        if payload.get("scheduler"):                   # e.g. Hoffman2: sge -> slurm
+            scheduler = str(payload["scheduler"]).strip().lower()
+            if scheduler not in ("sge", "slurm"):
+                raise ValueError("scheduler must be 'sge' or 'slurm'")
+            p["scheduler"] = scheduler
         if payload.get("port"):
             p["port"] = int(payload["port"])
         p["verified_at"] = None                        # config changed -> re-verify
@@ -538,12 +604,19 @@ class Services:
         from datetime import datetime
         prof = self._owned_profile(pid, owner)
         try:
-            remote = self._build_executor(prof).remote
+            ex = self._build_executor(prof)
+            remote = ex.remote
         except Exception as exc:
             return {"ok": False, "error": f"could not build transport: {exc}"[:200]}
-        engines = ["xtb", "orca", "gaussian", "crest"]
-        probe = "hostname; for e in " + " ".join(engines) + \
-                "; do command -v $e >/dev/null 2>&1 && echo ENGINE:$e; done"
+        # Each engine is looked for in the environment a JOB gets (its modules and
+        # engine location), by the command the engine actually runs -- Gaussian's
+        # is g16, which the old bare `command -v gaussian` could never find.
+        commands = {"xtb": "xtb", "orca": "orca", "gaussian": "g16", "crest": "crest"}
+        probe = "hostname\n"
+        for eng, cmd in commands.items():
+            env = ex.env_lines(eng) if hasattr(ex, "env_lines") else ""
+            probe += (f"( {env.strip().replace(chr(10), '; ')}{'; ' if env.strip() else ''}"
+                      f"command -v {cmd} ) >/dev/null 2>&1 && echo ENGINE:{eng}\n")
         try:
             rc, out, err = remote.run(probe)
         except Exception as exc:
@@ -598,14 +671,16 @@ class Services:
                            port=int(prof.get("port") or 22),
                            identity_file=self._materialize_key(prof))
         d = prof.get("defaults") or {}
-        common = {"module_map": prof.get("module_map") or None}
+        common = {"module_map": prof.get("module_map") or None,
+                  "engine_paths": prof.get("engine_paths") or None}
         for k in ("walltime", "mem"):
             if d.get(k):
                 common[k] = d[k]
         scratch = prof.get("scratch_base") or "/tmp/aqp"
         if prof.get("scheduler") == "slurm":
             ex = SlurmRemoteExecutor(remote, scratch, module_init=prof.get("module_init"),
-                                     partition=d.get("partition"), **common)
+                                     partition=d.get("partition"), account=d.get("account"),
+                                     qos=d.get("qos"), **common)
         elif prof.get("module_init"):
             ex = SGEExecutor(remote, scratch, module_init=prof["module_init"], **common)
         else:
@@ -1684,6 +1759,36 @@ class Services:
         out_dir = result.output_dir or os.path.join(workdir, "out")
         return engine_obj.parse(result, out_dir), out_dir, result
 
+    def _crest_ensemble(self, calc_id: str, smiles: str, workdir: str, n_conf: int,
+                        record, executor, progress) -> list:
+        """Run a CREST conformer search on the cluster; return its ``n_conf``
+        lowest-energy conformers as ``[(xyz_text, energy_h), ...]``. Raises when
+        CREST is not configured or finds nothing, so the run fails with that reason
+        instead of quietly falling back to RDKit under a CREST label."""
+        import os
+
+        from ..engines import smiles_to_xyz
+        from ..engines.inputs import parse_xyz_conformers
+        from ..execute import JobStatus as _JS
+
+        crest = (self._engines or {}).get("crest")
+        if crest is None:
+            raise RuntimeError("CREST is not available on this server")
+        progress("conformers", 0.05, "Searching conformers with CREST")
+        cdir = os.path.join(workdir, "crest")
+        os.makedirs(cdir, exist_ok=True)
+        seed = os.path.join(cdir, "seed.xyz")
+        smiles_to_xyz(smiles, seed, calc_id)
+        out, _out_dir, result = self._run_geometry(crest, cdir, seed, {}, record, executor)
+        confs = parse_xyz_conformers(out.ensemble_path) if out.ensemble_path else []
+        if result.status is not _JS.DONE or not confs:
+            raise RuntimeError(
+                "the CREST conformer search failed"
+                + (f" (exit code {result.exit_code})" if result.exit_code not in (None, 0) else "")
+                + " -- check that CREST is installed and set under Compute > Engines")
+        confs.sort(key=lambda c: c["energy_h"] if c.get("energy_h") is not None else 0.0)
+        return [(c["xyz"], c.get("energy_h")) for c in confs[:n_conf]]
+
     def _run_calc(self, calc_id: str, inchikey: str, engine: str, executor=None) -> None:
         """Background: prep geometry(ies), run the engine, parse. With
         ``n_conformers > 1`` it runs the engine per RDKit conformer and
@@ -1741,10 +1846,18 @@ class Services:
             # seed, so the RDKit-ensemble path doesn't apply there.
             conformer_source = record.spec.metadata.get("conformer_source", "rdkit")
             n_conf = max(1, int(opts.get("n_conformers", 5) or 5))
-            if engine == "crest" or conformer_source == "crest":
+            # CREST as the conformer source: actually run the CREST search on the
+            # cluster and compute on its lowest-energy conformers. Before, this
+            # branch only forced a single RDKit conformer -- CREST never ran, yet
+            # the run was recorded at "...//GFN2-xTB".
+            ensemble = None
+            if conformer_source == "crest" and engine != "crest":
+                ensemble = self._crest_ensemble(calc_id, smiles, workdir, n_conf,
+                                                record, executor, _prog)
+            elif engine == "crest":
                 n_conf = 1
 
-            if n_conf <= 1:
+            if n_conf <= 1 and ensemble is None:
                 _prog("geometry", 0.2, "Optimizing geometry")
                 record.status = _JS.RUNNING          # now it really is on the cluster
                 xyz = os.path.join(workdir, "mol.xyz")
@@ -1760,8 +1873,9 @@ class Services:
                 self._conformers[calc_id] = confs
                 failure_kind, status = result.failure_kind, result.status
             else:
-                _prog("conformers", 0.08, f"Generating {n_conf} conformers")
-                ensemble = generate_conformers(smiles, n_conformers=n_conf, name=calc_id)
+                if ensemble is None:
+                    _prog("conformers", 0.08, f"Generating {n_conf} conformers")
+                    ensemble = generate_conformers(smiles, n_conformers=n_conf, name=calc_id)
                 n_ens = len(ensemble) or 1
                 per_conf_rows, energies, geoms = [], [], []
                 failure_kind, status = None, _JS.DONE
@@ -1790,16 +1904,20 @@ class Services:
                 have = [e for e in energies if e is not None]
                 self._energy[calc_id] = min(have) if have else None
                 record.detail = f"Boltzmann-averaged over {len(ensemble)} conformers"
-                # A QM job that finished without a single energy did not really run.
-                # The geometric descriptors (SASA, buried volume) come from the RDKit
-                # conformer, not the QM output, so they are present either way -- which
-                # is how a whole ORCA campaign was recorded DONE with no energies and
-                # no QM descriptors at all. Refuse to call that a success.
-                if not have and getattr(engine_obj, "kind", "dft") == "dft":
-                    status = _JS.FAILED
-                    failure_kind = _FK.MISSING_OUTPUT
-                    record.detail = ("the run produced no energy — the engine likely never "
-                                     "executed (is it on the PATH / loaded by a module?)")
+
+            # A QM job that finished without a single energy did not really run. The
+            # geometric descriptors (SASA, buried volume) come from the input
+            # conformer, not the QM output, so they are present either way -- which is
+            # how a whole ORCA campaign was recorded DONE with no energies and no QM
+            # descriptors at all. Refuse to call that a success -- for one conformer
+            # as well as for an ensemble (the single-conformer path never checked, so
+            # an ORCA run whose MPI launch failed on Slurm came back "done").
+            if (self._energy.get(calc_id) is None and status is _JS.DONE
+                    and getattr(engine_obj, "kind", "dft") == "dft"):
+                status = _JS.FAILED
+                failure_kind = _FK.MISSING_OUTPUT
+                record.detail = ("the run produced no energy — the engine did not finish "
+                                 "(not found, or it stopped with an error: see its output)")
 
             self._archive_outputs(calc_id, workdir, executor or self.executor)
             if self.store is not None:            # durable record of the finished calc
@@ -1993,6 +2111,16 @@ class Services:
         import logging
         import os
 
+        if getattr(engine, "name", None) == "xtb":
+            # xtb's output is not a format cclib reads: its own parser takes the
+            # stdout (frontier orbitals, gap, dipole, energy) plus the `charges`
+            # file. Before, every xtb run came back with an energy and no xtb
+            # descriptors at all.
+            from ..featurize.xtb_log import descriptors_from_xtb
+            try:
+                return descriptors_from_xtb(out_dir, geom_name="mol.xyz")
+            except Exception:
+                return []
         log_name = getattr(engine, "descriptor_log", None)
         if not log_name:
             return []

@@ -349,6 +349,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             return services.update_compute_profile(pid, user, body)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"profile {pid} not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.delete("/compute/profiles/{pid}")
     def delete_compute_profile(pid: str, user: str = Depends(require_user)):

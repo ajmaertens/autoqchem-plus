@@ -16,14 +16,38 @@ import os
 # Cluster presets: pre-fill the cluster-specific bits so a user only supplies their
 # username (+ installs the shown public key). `engines` is informational for the UI.
 PRESETS = {
+    # Hoffman2 moved from Grid Engine to Slurm in 2026, on a new login host. The
+    # old host is the "legacy" Grid Engine partition: OARC asks that no new qsub
+    # jobs go there without a granted exception. $HOME and $SCRATCH are shared, so
+    # an authorized_keys entry and the scratch path carry over between the two.
     "hoffman2": {
-        "name": "hoffman2", "label": "Hoffman2 (UCLA)", "scheduler": "sge",
-        "host": "hoffman2.idre.ucla.edu",
+        "name": "hoffman2", "label": "Hoffman2 (UCLA)", "scheduler": "slurm",
+        "host": "hoffman2.oarc.ucla.edu",
         "module_init": "/u/local/Modules/default/init/modules.sh",
+        # Slurm Hoffman2 provides Gaussian as a module, but no longer ORCA, xtb or
+        # CREST: install those yourself and give their location (engine_paths).
+        # ORCA 6.1 is built against OpenMPI 4.1.8, which IS a module.
+        "module_map": {"gaussian": "gaussian/g16c02_avx", "orca": "openmpi/4.1.8"},
+        # OARC's ORCA 6.1.1 build is still installed, just not offered as a module.
+        "engine_paths": {"orca": "/u/local/apps/orca/6.1.1/shared_openmpi418"},
         "scratch_hint": "/u/scratch/<u>/<user>/aqp",
         "engines": ["xtb", "orca", "gaussian", "crest"],
         "notes": "Enter your Hoffman2 username, then add the generated public key to "
-                 "~/.ssh/authorized_keys on Hoffman2.",
+                 "~/.ssh/authorized_keys on Hoffman2. If you belong to more than one "
+                 "Slurm account, set it under advanced options (account); use "
+                 "QOS highp only to run on your group's own nodes. Do not set a "
+                 "partition: Hoffman2 picks it from the account. ORCA, xtb and "
+                 "CREST are no longer cluster modules: install them in your home "
+                 "or project directory and give their locations.",
+    },
+    "hoffman2_legacy": {
+        "name": "hoffman2_legacy", "label": "Hoffman2 legacy Grid Engine (UCLA)",
+        "scheduler": "sge", "host": "hoffman2.idre.ucla.edu",
+        "module_init": "/u/local/Modules/default/init/modules.sh",
+        "scratch_hint": "/u/scratch/<u>/<user>/aqp",
+        "engines": ["xtb", "orca", "gaussian", "crest"],
+        "notes": "Only if your group has an exception to keep using Grid Engine "
+                 "(qsub). Everyone else: use the Hoffman2 (Slurm) preset.",
     },
     "generic_sge": {
         "name": "generic_sge", "label": "Other SGE/UGE cluster", "scheduler": "sge",
@@ -35,7 +59,8 @@ PRESETS = {
         "name": "generic_slurm", "label": "SLURM cluster", "scheduler": "slurm",
         "host": "", "module_init": None, "scratch_hint": "/scratch/<user>/aqp",
         "engines": ["xtb", "orca", "gaussian", "crest"],
-        "notes": "Point at any SLURM cluster; set a partition in advanced options.",
+        "notes": "Point at any SLURM cluster; set the account, partition or QOS your "
+                 "cluster needs in advanced options.",
     },
 }
 

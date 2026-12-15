@@ -21,10 +21,27 @@ FINAL_SP_RE = re.compile(
 )
 
 
+_TDDFT_DE_RE = re.compile(r"DE\(CIS\)\s*=\s*(-?\d+\.\d+)\s*Eh")
+
+
 def parse_energy(stdout: str) -> Optional[float]:
-    """Last 'FINAL SINGLE POINT ENERGY' value (Hartree) from ORCA stdout."""
+    """Ground-state energy (Hartree) from ORCA stdout: the last 'FINAL SINGLE POINT ENERGY'.
+
+    After a CIS/TD-DFT step ORCA reports the *excited* root's total energy there
+    (E(SCF) + DE(CIS), plus any dispersion), so that step's excitation energy is
+    subtracted. Otherwise every run whose last step was TD-DFT stored the first
+    excited state's energy, several eV too high.
+    """
     matches = list(FINAL_SP_RE.finditer(stdout))
-    return float(matches[-1].group(1)) if matches else None
+    if not matches:
+        return None
+    last = matches[-1]
+    start = matches[-2].end() if len(matches) > 1 else 0
+    energy = float(last.group(1))
+    excitations = list(_TDDFT_DE_RE.finditer(stdout, start, last.start()))
+    if excitations:
+        energy -= float(excitations[-1].group(1))
+    return energy
 
 
 #: ORCA's non-local (VV10) correlation functionals. ORCA 6 has no ANALYTIC
@@ -144,6 +161,11 @@ def write_orca_run_script(path: str, binary: str) -> None:
     both to this script's stdout so the executor captures the full descriptor text.
     The property input is named ``job.inp`` so ORCA writes the optimized geometry to
     ``job.xyz`` -- the file the linked SP/TD-DFT steps and the NMR job read back."""
+    # Parallel ORCA must be started by its FULL path (it re-launches itself via
+    # mpirun), so a bare name is resolved on the node, where the job's modules and
+    # engine location are already on PATH.
+    if "/" not in binary:
+        binary = f'"$(command -v {binary} || echo {binary})"'
     with open(path, "w") as f:
         # The script's exit status MUST be ORCA's, not `cat`'s. As written before,
         # `cat` ran last and always succeeded, so a run that never executed at all
@@ -266,7 +288,9 @@ class ORCAEngine(Engine):
             write_orca_run_script(os.path.join(workdir, "orca_run.sh"), self.binary)
             return JobSpec(name=f"orca_{workflow}", command=["bash", "orca_run.sh"], workdir=workdir,
                            metadata={"engine": self.name, "method": m, "workflow": workflow},
-                           resources={"pe_shared": self.nprocs, "mem": self.slot_mem,
+                           # ORCA parallelizes with MPI (one process per core), not
+                           # threads: a scheduler must give it nprocs TASKS
+                           resources={"pe_shared": self.nprocs, "mpi": True, "mem": self.slot_mem,
                                       "walltime": self.walltime})
         write_orca_input(os.path.join(workdir, "job.inp"), atoms, m, basis, charge, mult)
         return JobSpec(name="orca_sp", command=[self.binary, "job.inp"], workdir=workdir,

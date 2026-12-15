@@ -1,8 +1,10 @@
-"""Remote execution over SSH + SGE/UGE (e.g. UCLA Hoffman2).
+"""Remote execution over SSH + SGE/UGE or Slurm (e.g. UCLA Hoffman2).
 
 Fills the gap the SlurmExecutor left: actually *staging* a job to a remote
-cluster, submitting it through the scheduler, and pulling results back. Built
-and validated against Hoffman2 (SGE/UGE, `qsub`), where the working recipe is:
+cluster, submitting it through the scheduler, and pulling results back. First
+built against Hoffman2's Grid Engine (`qsub`); Hoffman2 moved to Slurm in 2026
+(login host ``hoffman2.oarc.ucla.edu``; Grid Engine lives on as the legacy
+``hoffman2.idre.ucla.edu``), which ``SlurmRemoteExecutor`` drives. The recipe is:
 
   * stage the job's workdir into the user's scratch,
   * run the payload in a **login shell** (`bash -l`) so `module load` can find
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import uuid
 from typing import Callable, Dict, Optional
@@ -35,6 +38,8 @@ Runner = Callable[[list, Optional[str]], "tuple[int, str, str]"]
 
 _SUBMITTED_RE = re.compile(r"Your job (\d+)")
 _SLURM_SUBMITTED_RE = re.compile(r"Submitted batch job (\d+)")
+# `sbatch --parsable` prints "<jobid>" or "<jobid>;<cluster>"
+_SLURM_PARSABLE_RE = re.compile(r"^\s*(\d+)(?:;\S+)?\s*$", re.M)
 _EXIT_RE = re.compile(r"EXIT_CODE=(-?\d+)")
 
 # Hoffman2 default module names per engine (override via SGEExecutor(module_map=...))
@@ -44,6 +49,31 @@ DEFAULT_MODULE_MAP = {
     "gaussian": "gaussian/g16c02_avx",
     "crest": "crest",
 }
+
+
+def engine_env_lines(engine: str, *, module_init: Optional[str] = None,
+                     module_map: Optional[Dict[str, str]] = None,
+                     engine_paths: Optional[Dict[str, str]] = None) -> str:
+    """Shell lines that make ``engine`` runnable in a job (and in the Test probe):
+    source the module system, load the engine's module(s), and put a self-installed
+    engine's directory on PATH / LD_LIBRARY_PATH.
+
+    ``engine_paths`` is for engines the cluster no longer provides as a module (on
+    Hoffman2's Slurm: ORCA, xtb, CREST). A value may be the install directory or
+    the executable itself; ``module_map`` can still load what it needs alongside
+    (e.g. ``openmpi/4.1.8`` for a parallel ORCA)."""
+    out = ""
+    if module_init:
+        out += f"source {module_init}\n"
+    module = (module_map or {}).get(engine)
+    if module:
+        out += f"module load {module}\n"
+    path = (engine_paths or {}).get(engine)
+    if path:
+        q = shlex.quote(path)
+        out += (f"_d={q}; [ -d \"$_d\" ] || _d=$(dirname \"$_d\")\n"
+                'export PATH="$_d:$PATH" LD_LIBRARY_PATH="$_d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n')
+    return out
 
 
 def _subprocess_runner(argv, input_text=None):
@@ -154,6 +184,7 @@ class SGEExecutor(Executor):
         walltime: str = "00:30:00",
         mem: str = "4G",
         module_init: str = "/u/local/Modules/default/init/modules.sh",
+        engine_paths: Optional[Dict[str, str]] = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -161,6 +192,7 @@ class SGEExecutor(Executor):
         self.walltime = walltime
         self.mem = mem
         self.module_init = module_init
+        self.engine_paths = dict(engine_paths or {})
         self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
         self._counter = 0
 
@@ -172,9 +204,13 @@ class SGEExecutor(Executor):
             tokens.append(os.path.basename(tok) if os.path.isfile(tok) else tok)
         return " ".join(tokens)
 
+    def env_lines(self, engine: str) -> str:
+        """Environment setup for ``engine`` -- shared by the job and the Test probe."""
+        return engine_env_lines(engine, module_init=self.module_init,
+                                module_map=self.module_map, engine_paths=self.engine_paths)
+
     def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
         engine = str(spec.metadata.get("engine", spec.command[0]))
-        module = self.module_map.get(engine)
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
         pe_shared = spec.resources.get("pe_shared")     # multi-core (e.g. CREST)
@@ -190,11 +226,9 @@ class SGEExecutor(Executor):
         )
         # run_inner runs as a login shell so `module load` resolves modulefiles;
         # $? is captured literally here (no nested-quote expansion problems).
-        load = f"module load {module}\n" if module else ""
         omp = f"export OMP_NUM_THREADS={pe_shared}\n" if pe_shared else ""
         inner = (
-            f"source {self.module_init}\n"
-            f"{load}"
+            f"{self.env_lines(engine)}"
             f"{omp}"
             f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
             f"cd {rundir}\n"
@@ -344,6 +378,9 @@ class SlurmRemoteExecutor(Executor):
         mem: str = "4G",
         partition: Optional[str] = None,
         module_init: Optional[str] = None,
+        account: Optional[str] = None,
+        qos: Optional[str] = None,
+        engine_paths: Optional[Dict[str, str]] = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -351,9 +388,15 @@ class SlurmRemoteExecutor(Executor):
         self.walltime = walltime
         self.mem = mem
         self.partition = partition
+        # Slurm account (-A) and QOS: Hoffman2 routes a job to a partition from its
+        # account (pass -A when you belong to several; --qos=highp for your group's
+        # own nodes); Great Lakes-style clusters need --account on every job.
+        self.account = account
+        self.qos = qos
         # SLURM clusters usually put `module` on PATH via /etc/profile (login
         # shell), so no explicit modules.sh source is needed by default.
         self.module_init = module_init
+        self.engine_paths = dict(engine_paths or {})
         self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
         self._counter = 0
 
@@ -364,35 +407,61 @@ class SlurmRemoteExecutor(Executor):
             os.path.basename(t) if os.path.isfile(t) else t for t in spec.command
         )
 
+    def env_lines(self, engine: str) -> str:
+        """Environment setup for ``engine`` -- shared by the job and the Test probe."""
+        return engine_env_lines(engine, module_init=self.module_init,
+                                module_map=self.module_map, engine_paths=self.engine_paths)
+
     def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
         engine = str(spec.metadata.get("engine", spec.command[0]))
-        module = self.module_map.get(engine)
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
         partition = spec.resources.get("partition", self.partition)
-        ntasks = spec.resources.get("ntasks", spec.resources.get("cores"))
+        account = spec.resources.get("account", self.account)
+        qos = spec.resources.get("qos", self.qos)
+        # The engines describe a multi-core job in Grid Engine terms: `pe_shared` N
+        # slots on one node, `mem` per slot (h_data). In Slurm that is ONE task with
+        # N cpus and --mem-per-cpu (Hoffman2's own UGE->Slurm table). Reading only
+        # ntasks/--mem here used to give Gaussian/ORCA/CREST 1 core and the per-core
+        # memory as the whole job's memory. Explicit `ntasks` is an MPI-style request.
+        cpus = spec.resources.get("pe_shared") or spec.resources.get("cpus_per_task") \
+            or spec.resources.get("cores")
+        ntasks = spec.resources.get("ntasks")
 
         directives = [
             f"#SBATCH --job-name={spec.name}",
             f"#SBATCH --time={walltime}",
-            f"#SBATCH --mem={mem}",
+            # always set memory: on Hoffman2 a job without it is given whole nodes
+            f"#SBATCH --mem-per-cpu={mem}",
             f"#SBATCH --chdir={rundir}",
-            "#SBATCH --output=job.slurm.out",
+            f"#SBATCH --output={rundir}/job.slurm.out",   # #SBATCH paths: absolute
         ]
+        mpi = bool(spec.resources.get("mpi"))
+        if mpi and cpus and not ntasks:
+            # An MPI engine (ORCA) starts one process per core through mpirun, which
+            # takes its slot count from Slurm's TASKS: with 1 task x N cpus Open MPI
+            # sees one slot and refuses to start N ranks ("not enough slots").
+            ntasks, cpus = cpus, None
+            directives.append("#SBATCH --nodes=1")
         if ntasks:
             directives.append(f"#SBATCH --ntasks={ntasks}")
+        elif cpus:
+            directives += ["#SBATCH --nodes=1", "#SBATCH --ntasks=1",
+                           f"#SBATCH --cpus-per-task={cpus}"]
+        if account:
+            directives.append(f"#SBATCH --account={account}")
         if partition:
             directives.append(f"#SBATCH --partition={partition}")
+        if qos:
+            directives.append(f"#SBATCH --qos={qos}")
         job_sh = "#!/bin/bash\n" + "\n".join(directives) + \
             f"\nbash -l {rundir}/run_inner.sh\n"
 
         # run_inner runs as a login shell so `module load` resolves modulefiles.
-        source = f"source {self.module_init}\n" if self.module_init else ""
-        load = f"module load {module}\n" if module else ""
-        omp = f"export OMP_NUM_THREADS={ntasks}\n" if ntasks else ""
+        threads = 1 if mpi else (cpus or ntasks)   # MPI ranks are single-threaded
+        omp = f"export OMP_NUM_THREADS={threads}\n" if threads else ""
         inner = (
-            f"{source}"
-            f"{load}"
+            f"{self.env_lines(engine)}"
             f"{omp}"
             f"export GAUSS_SCRDIR={rundir}\n"     # Gaussian scratch (harmless for others)
             f"cd {rundir}\n"
@@ -417,8 +486,8 @@ class SlurmRemoteExecutor(Executor):
 
         self.remote.run(f"mkdir -p {rundir}")
         self.remote.put_dir(spec.workdir, rundir)
-        rc, out, err = self.remote.run(f"cd {rundir} && sbatch job.sh")
-        m = _SLURM_SUBMITTED_RE.search(out)
+        rc, out, err = self.remote.run(f"cd {rundir} && sbatch --parsable job.sh")
+        m = _SLURM_PARSABLE_RE.search(out) or _SLURM_SUBMITTED_RE.search(out)
         if rc != 0 or not m:
             raise RuntimeError(f"sbatch failed: {err.strip() or out.strip()}")
         job_id = m.group(1)

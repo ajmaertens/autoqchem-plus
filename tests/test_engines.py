@@ -525,3 +525,28 @@ def test_dft_walltime_default_is_12h_and_reaches_the_scheduler(tmp_path):
     src = inspect.getsource(SGEExecutor)
     assert 'walltime = spec.resources.get("walltime"' in src
     assert "h_rt={walltime}" in src
+
+
+def test_orca_energy_after_tddft_is_the_ground_state():
+    """ORCA's FINAL SINGLE POINT ENERGY after a TD-DFT step is the excited root's
+    total energy. The parser must report the ground state. The excerpt is from a
+    real ORCA 6.1.1 opt/freq/SP/TD-DFT chain for methanol on Hoffman2."""
+    from autoqchem_plus.engines.orca import parse_energy
+    from autoqchem_plus.featurize.orca_log import descriptors_from_orca_text
+    out = """
+FINAL SINGLE POINT ENERGY      -115.565752484832
+$new_job
+Total Energy       :       -115.56575227934923 Eh           -3144.70399 eV
+           *** ORCA-CIS/TD-DFT FINISHED WITHOUT ERROR ***
+CIS/TD-DFT TOTAL ENERGY
+    E(SCF)  =   -115.565752279 Eh
+    DE(CIS) =      0.265939602 Eh (Root  1)
+    ----------------------------- ---------
+    E(tot)  =   -115.299812677 Eh
+FINAL SINGLE POINT ENERGY      -115.299812677328
+"""
+    assert parse_energy(out) == pytest.approx(-115.565752279, abs=1e-8)
+    scf = {d.name: d.value for d in descriptors_from_orca_text(out)}["scf_energy"]
+    assert scf / 27.211386 == pytest.approx(-115.565752279, abs=1e-4)
+    # without TD-DFT the last value stands as it is
+    assert parse_energy("FINAL SINGLE POINT ENERGY  -1.5\nFINAL SINGLE POINT ENERGY  -2.25") == -2.25
