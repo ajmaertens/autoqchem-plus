@@ -271,7 +271,9 @@ class ORCAEngine(Engine):
             write_orca_run_script(os.path.join(workdir, "orca_run.sh"), self.binary)
             return JobSpec(name=f"orca_{workflow}", command=["bash", "orca_run.sh"], workdir=workdir,
                            metadata={"engine": self.name, "method": m, "workflow": workflow},
-                           resources={"pe_shared": self.nprocs, "mem": self.slot_mem,
+                           # ORCA parallelizes with MPI (one process per core), not
+                           # threads: a scheduler must give it nprocs TASKS
+                           resources={"pe_shared": self.nprocs, "mpi": True, "mem": self.slot_mem,
                                       "walltime": self.walltime})
         write_orca_input(os.path.join(workdir, "job.inp"), atoms, m, basis, charge, mult)
         return JobSpec(name="orca_sp", command=[self.binary, "job.inp"], workdir=workdir,

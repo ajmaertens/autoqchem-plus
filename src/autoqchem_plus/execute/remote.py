@@ -436,6 +436,13 @@ class SlurmRemoteExecutor(Executor):
             f"#SBATCH --chdir={rundir}",
             f"#SBATCH --output={rundir}/job.slurm.out",   # #SBATCH paths: absolute
         ]
+        mpi = bool(spec.resources.get("mpi"))
+        if mpi and cpus and not ntasks:
+            # An MPI engine (ORCA) starts one process per core through mpirun, which
+            # takes its slot count from Slurm's TASKS: with 1 task x N cpus Open MPI
+            # sees one slot and refuses to start N ranks ("not enough slots").
+            ntasks, cpus = cpus, None
+            directives.append("#SBATCH --nodes=1")
         if ntasks:
             directives.append(f"#SBATCH --ntasks={ntasks}")
         elif cpus:
@@ -451,7 +458,7 @@ class SlurmRemoteExecutor(Executor):
             f"\nbash -l {rundir}/run_inner.sh\n"
 
         # run_inner runs as a login shell so `module load` resolves modulefiles.
-        threads = cpus or ntasks
+        threads = 1 if mpi else (cpus or ntasks)   # MPI ranks are single-threaded
         omp = f"export OMP_NUM_THREADS={threads}\n" if threads else ""
         inner = (
             f"{self.env_lines(engine)}"

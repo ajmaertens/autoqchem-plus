@@ -2380,3 +2380,31 @@ def test_crest_conformer_source_fails_loudly_when_crest_finds_nothing(tmp_path):
     assert rec.status.value == "failed"
     assert "CREST conformer search failed" in (rec.detail or "")
     assert StubDFT.seen == []                             # no DFT on a made-up geometry
+
+
+def test_single_conformer_dft_run_without_energy_is_failed(tmp_path):
+    """A DFT run whose engine produced no energy (ORCA's MPI launch failed on Slurm
+    and it exited 0) was recorded DONE with only geometric descriptors."""
+    import sys, time
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class SilentDFT(Engine):
+        name, descriptor_log, kind = "orca", None, "dft"
+        def build_jobspec(self, input_xyz, workdir, **o):
+            return JobSpec(name="dft", workdir=workdir, metadata={"engine": "orca"},
+                           command=[sys.executable, "-c", "pass"])     # exits 0, no output
+        def parse(self, result, workdir):
+            return EngineOutput(engine="orca", energy_h=None)
+
+    services = Services(known_engines=("orca",), executor=LocalExecutor(),
+                        engines={"orca": SilentDFT()}, run_root=str(tmp_path))
+    services.add_molecule({"canonical_smiles": "CO"})
+    ik = services.list_molecules()[0]["inchikey"]
+    rec = services.submit_calculation(ik, "orca", "linked", options={"n_conformers": 1})
+    for _ in range(400):
+        if rec.status.value in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert rec.status.value == "failed"
+    assert "no energy" in (rec.detail or "")

@@ -1897,16 +1897,20 @@ class Services:
                 have = [e for e in energies if e is not None]
                 self._energy[calc_id] = min(have) if have else None
                 record.detail = f"Boltzmann-averaged over {len(ensemble)} conformers"
-                # A QM job that finished without a single energy did not really run.
-                # The geometric descriptors (SASA, buried volume) come from the RDKit
-                # conformer, not the QM output, so they are present either way -- which
-                # is how a whole ORCA campaign was recorded DONE with no energies and
-                # no QM descriptors at all. Refuse to call that a success.
-                if not have and getattr(engine_obj, "kind", "dft") == "dft":
-                    status = _JS.FAILED
-                    failure_kind = _FK.MISSING_OUTPUT
-                    record.detail = ("the run produced no energy — the engine likely never "
-                                     "executed (is it on the PATH / loaded by a module?)")
+
+            # A QM job that finished without a single energy did not really run. The
+            # geometric descriptors (SASA, buried volume) come from the input
+            # conformer, not the QM output, so they are present either way -- which is
+            # how a whole ORCA campaign was recorded DONE with no energies and no QM
+            # descriptors at all. Refuse to call that a success -- for one conformer
+            # as well as for an ensemble (the single-conformer path never checked, so
+            # an ORCA run whose MPI launch failed on Slurm came back "done").
+            if (self._energy.get(calc_id) is None and status is _JS.DONE
+                    and getattr(engine_obj, "kind", "dft") == "dft"):
+                status = _JS.FAILED
+                failure_kind = _FK.MISSING_OUTPUT
+                record.detail = ("the run produced no energy — the engine did not finish "
+                                 "(not found, or it stopped with an error: see its output)")
 
             self._archive_outputs(calc_id, workdir, executor or self.executor)
             if self.store is not None:            # durable record of the finished calc
