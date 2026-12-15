@@ -232,6 +232,7 @@ def test_engine_location_puts_the_engine_on_path(tmp_path):
     """The engine_paths lines, run in a real bash: a directory or the executable
     itself both put the engine on PATH and its libraries on LD_LIBRARY_PATH."""
     import subprocess
+
     from autoqchem_plus.execute.remote import engine_env_lines
     d = tmp_path / "orca 6"                                # a space must survive quoting
     d.mkdir()
@@ -249,6 +250,7 @@ def test_orca_run_script_resolves_a_bare_binary_to_its_full_path(tmp_path):
     """Parallel ORCA must be started by its full path; a bare `orca` is resolved on
     the node, after the job's modules / engine location are on PATH."""
     import subprocess
+
     from autoqchem_plus.engines.orca import write_orca_run_script
     bindir = tmp_path / "bin"
     bindir.mkdir()

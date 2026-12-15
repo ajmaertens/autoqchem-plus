@@ -2321,9 +2321,11 @@ def test_slurm_account_and_scheduler_are_settable(monkeypatch):
 def _crest_and_dft_stubs(ensemble_src):
     """A CREST stub that 'finds' ``ensemble_src`` (None -> finds nothing) and a DFT-ish
     stub that records every geometry it is asked to compute."""
-    import os, sys
-    from autoqchem_plus.execute import JobSpec
+    import os
+    import sys
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec
 
     class StubCrest(Engine):
         name, descriptor_log = "crest", None
@@ -2359,7 +2361,9 @@ def test_crest_conformer_source_really_runs_crest(tmp_path):
     """Choosing CREST as the conformer source runs the CREST search and computes on
     its lowest-energy conformers -- it used to run one RDKit conformer under a
     '//GFN2-xTB' label without CREST ever running."""
-    import os, time
+    import os
+    import time
+
     from autoqchem_plus.execute import LocalExecutor
     ensemble = os.path.join(os.path.dirname(__file__), "..", "src", "autoqchem_plus",
                             "api", "samples", "crest_ensemble.xyz")
@@ -2385,6 +2389,7 @@ def test_crest_conformer_source_really_runs_crest(tmp_path):
 
 def test_crest_conformer_source_fails_loudly_when_crest_finds_nothing(tmp_path):
     import time
+
     from autoqchem_plus.execute import LocalExecutor
     StubCrest, StubDFT = _crest_and_dft_stubs(None)
     services = Services(known_engines=("orca",), executor=LocalExecutor(),
@@ -2405,9 +2410,11 @@ def test_crest_conformer_source_fails_loudly_when_crest_finds_nothing(tmp_path):
 def test_single_conformer_dft_run_without_energy_is_failed(tmp_path):
     """A DFT run whose engine produced no energy (ORCA's MPI launch failed on Slurm
     and it exited 0) was recorded DONE with only geometric descriptors."""
-    import sys, time
-    from autoqchem_plus.execute import JobSpec, LocalExecutor
+    import sys
+    import time
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
 
     class SilentDFT(Engine):
         name, descriptor_log, kind = "orca", None, "dft"
