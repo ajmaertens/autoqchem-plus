@@ -2296,3 +2296,87 @@ def test_slurm_account_and_scheduler_are_settable(monkeypatch):
     import pytest
     with pytest.raises(ValueError):
         services.update_compute_profile(prof["id"], "alice", {"scheduler": "pbs"})
+
+
+def _crest_and_dft_stubs(ensemble_src):
+    """A CREST stub that 'finds' ``ensemble_src`` (None -> finds nothing) and a DFT-ish
+    stub that records every geometry it is asked to compute."""
+    import os, sys
+    from autoqchem_plus.execute import JobSpec
+    from autoqchem_plus.engines.base import Engine, EngineOutput
+
+    class StubCrest(Engine):
+        name, descriptor_log = "crest", None
+        runs = 0
+        def build_jobspec(self, input_xyz, workdir, **o):
+            StubCrest.runs += 1
+            dst = os.path.join(workdir, "crest_conformers.xyz")
+            code = (f"import shutil; shutil.copy({ensemble_src!r}, {dst!r})"
+                    if ensemble_src else "pass")
+            return JobSpec(name="crest", workdir=workdir, metadata={"engine": "crest"},
+                           command=[sys.executable, "-c", code])
+        def parse(self, result, workdir):
+            p = os.path.join(workdir, "crest_conformers.xyz")
+            if not os.path.isfile(p):
+                p = os.path.join(os.path.dirname(workdir), "crest_conformers.xyz")
+            return EngineOutput(engine="crest", ensemble_path=p if os.path.isfile(p) else None)
+
+    class StubDFT(Engine):
+        name, descriptor_log, kind = "orca", None, "dft"
+        seen: list = []
+        def build_jobspec(self, input_xyz, workdir, **o):
+            StubDFT.seen.append(open(input_xyz).read())
+            return JobSpec(name="dft", workdir=workdir, metadata={"engine": "orca"},
+                           command=[sys.executable, "-c", "pass"])
+        def parse(self, result, workdir):
+            return EngineOutput(engine="orca", energy_h=-100.0 - len(StubDFT.seen))
+
+    StubDFT.seen = []
+    return StubCrest, StubDFT
+
+
+def test_crest_conformer_source_really_runs_crest(tmp_path):
+    """Choosing CREST as the conformer source runs the CREST search and computes on
+    its lowest-energy conformers -- it used to run one RDKit conformer under a
+    '//GFN2-xTB' label without CREST ever running."""
+    import os, time
+    from autoqchem_plus.execute import LocalExecutor
+    ensemble = os.path.join(os.path.dirname(__file__), "..", "src", "autoqchem_plus",
+                            "api", "samples", "crest_ensemble.xyz")
+    StubCrest, StubDFT = _crest_and_dft_stubs(ensemble)
+    services = Services(known_engines=("orca",), executor=LocalExecutor(),
+                        engines={"crest": StubCrest(), "orca": StubDFT()},
+                        run_root=str(tmp_path))
+    services.add_molecule({"canonical_smiles": "CCCCO"})
+    ik = services.list_molecules()[0]["inchikey"]
+    rec = services.submit_calculation(ik, "orca", "linked", conformer_source="crest",
+                                      options={"n_conformers": 2})
+    for _ in range(800):                       # 3 jobs; the worker polls every 3 s
+        if rec.status.value in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert rec.status.value == "done", rec.detail
+    assert StubCrest.runs == 1
+    assert len(StubDFT.seen) == 2                         # the 2 lowest CREST conformers
+    crest_blocks = open(ensemble).read()
+    assert all(g.splitlines()[2] in crest_blocks for g in StubDFT.seen)   # CREST geometry
+    assert "2 conformers" in (rec.detail or "")
+
+
+def test_crest_conformer_source_fails_loudly_when_crest_finds_nothing(tmp_path):
+    import time
+    from autoqchem_plus.execute import LocalExecutor
+    StubCrest, StubDFT = _crest_and_dft_stubs(None)
+    services = Services(known_engines=("orca",), executor=LocalExecutor(),
+                        engines={"crest": StubCrest(), "orca": StubDFT()},
+                        run_root=str(tmp_path))
+    services.add_molecule({"canonical_smiles": "CCCCO"})
+    ik = services.list_molecules()[0]["inchikey"]
+    rec = services.submit_calculation(ik, "orca", "linked", conformer_source="crest")
+    for _ in range(200):
+        if rec.status.value in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert rec.status.value == "failed"
+    assert "CREST conformer search failed" in (rec.detail or "")
+    assert StubDFT.seen == []                             # no DFT on a made-up geometry
