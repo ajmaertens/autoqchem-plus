@@ -3,7 +3,9 @@
 Auto-QChem+ uses [semantic versioning](https://semver.org): the version in the sidebar
 is the release you are using, followed by the exact build (commit) it was deployed from.
 
-## 1.2.0 — 2026-09-25
+## 1.2.0 — 2026-12-14
+
+**New**
 
 - **Download structures** on the Dataset page: the selection's 3D geometries as a zip of
   multi-frame XYZ files (all conformers or the lowest-energy one), with a manifest, from
@@ -14,6 +16,29 @@ is the release you are using, followed by the exact build (commit) it was deploy
   (**Outputs**), or a whole selection's from the Dataset page (**Download outputs**).
   Public runs' outputs are open to everyone, like their descriptors. Runs from before
   1.2.0 have none.
+
+**Clusters**
+
+- **Hoffman2 moved to Slurm.** OARC replaced Grid Engine with Slurm on a new login host,
+  `hoffman2.oarc.ucla.edu`. The Hoffman2 preset now uses it, and saved Hoffman2
+  connections move over on their own (same key and scratch). A *legacy* Grid Engine
+  preset remains for groups with an exception from OARC.
+- **Engines your cluster doesn't provide.** Under Compute → *Engines & account*, point a
+  connection at an engine you installed yourself (on Hoffman2, xtb and CREST). Set the
+  Slurm account there too. **Test** now checks each engine the way a job will see it.
+- Multi-core jobs on Slurm clusters get the cores they ask for: threads for Gaussian
+  and CREST, MPI ranks for ORCA. Before, they got one core, and ORCA could not start.
+
+**Fixes that change results**
+
+- **ORCA energies.** After the TD-DFT step, ORCA reports the excited state's energy as
+  its final energy, and the app stored that, several eV too high. ORCA runs from before
+  1.2.0 carry that energy.
+- **CREST as the conformer source now runs CREST.** Before, it optimized one RDKit
+  conformer under a CREST label.
+- **xtb runs get xtb descriptors**: HOMO, LUMO, gap, dipole and atomic charges, not only
+  the energy.
+- A DFT run that produced no energy is now marked failed instead of done.
 
 ## 1.1.0 — 2026-09-25
 
