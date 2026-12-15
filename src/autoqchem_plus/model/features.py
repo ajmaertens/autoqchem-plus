@@ -8,8 +8,8 @@ are mean-imputed. This is the "DB is the feature store" step of §5.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -19,23 +19,23 @@ from ..featurize.descriptors import Descriptor
 @dataclass
 class FeatureMatrix:
     X: np.ndarray                 # (n_molecules, n_features), imputed
-    feature_names: List[str]
-    molecule_ids: List[object]
+    feature_names: list[str]
+    molecule_ids: list[object]
 
-    def as_dict(self) -> Dict[object, Dict[str, float]]:
+    def as_dict(self) -> dict[object, dict[str, float]]:
         return {
             mid: dict(zip(self.feature_names, row))
             for mid, row in zip(self.molecule_ids, self.X)
         }
 
 
-def molecule_features(descriptors: Sequence[Descriptor]) -> Dict[str, float]:
+def molecule_features(descriptors: Sequence[Descriptor]) -> dict[str, float]:
     """Collapse one molecule's descriptors to a flat {feature: value} dict.
 
     Global -> the name itself; atomic -> name_min / name_max / name_mean.
     """
-    feats: Dict[str, float] = {}
-    atomic: Dict[str, List[float]] = {}
+    feats: dict[str, float] = {}
+    atomic: dict[str, list[float]] = {}
     for d in descriptors:
         if d.value is None:
             continue
@@ -52,7 +52,7 @@ def molecule_features(descriptors: Sequence[Descriptor]) -> Dict[str, float]:
 
 
 def build_feature_matrix(
-    molecules: Sequence[Tuple[object, Sequence[Descriptor]]],
+    molecules: Sequence[tuple[object, Sequence[Descriptor]]],
 ) -> FeatureMatrix:
     """Build a dense, mean-imputed feature matrix from per-molecule descriptors.
 

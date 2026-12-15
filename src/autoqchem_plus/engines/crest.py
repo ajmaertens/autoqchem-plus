@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import re
-from typing import List, Optional
 
 from ..execute import JobResult, JobSpec
 from .base import Engine, EngineOutput
@@ -21,10 +20,10 @@ FINAL_EH_RE = re.compile(
 )
 
 
-def parse_ensemble_energies(xyz_path: str) -> List[float]:
+def parse_ensemble_energies(xyz_path: str) -> list[float]:
     """Absolute energies (Hartree) from an .xyz ensemble's per-conformer comment
     lines (line 2 of each ``natoms``/comment/coords block)."""
-    energies: List[float] = []
+    energies: list[float] = []
     if not os.path.isfile(xyz_path):
         return energies
     with open(xyz_path) as f:
@@ -46,7 +45,7 @@ def parse_ensemble_energies(xyz_path: str) -> List[float]:
     return energies
 
 
-def parse_crest_energies(workdir: str) -> List[float]:
+def parse_crest_energies(workdir: str) -> list[float]:
     """Conformer energies (Hartree) from CREST output.
 
     Primary: the ensemble file's comment-line energies (absolute Hartree).
@@ -58,7 +57,7 @@ def parse_crest_energies(workdir: str) -> List[float]:
 
     cout = os.path.join(workdir, "crest.out")
     if os.path.isfile(cout):
-        last: Optional[float] = None
+        last: float | None = None
         with open(cout) as f:
             for line in f:
                 m = FINAL_EH_RE.search(line)

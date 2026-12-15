@@ -16,7 +16,6 @@ Bundle shape::
 from __future__ import annotations
 
 import json
-from typing import Optional
 
 
 def seed_services_from_bundle(services, path: str) -> int:
@@ -53,6 +52,6 @@ def seed_services_from_data(services, data: dict) -> int:
     return loaded
 
 
-def write_bundle(molecules: list, path: str, meta: Optional[dict] = None) -> None:
+def write_bundle(molecules: list, path: str, meta: dict | None = None) -> None:
     with open(path, "w") as f:
         json.dump({"meta": meta or {}, "molecules": molecules}, f)

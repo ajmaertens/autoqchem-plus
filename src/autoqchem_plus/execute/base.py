@@ -9,9 +9,9 @@ multi-user, machine-independent) instead of the legacy per-laptop pickle cache.
 from __future__ import annotations
 
 import abc
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Mapping, Optional
 
 
 class JobStatus(str, Enum):
@@ -57,9 +57,9 @@ class JobSpec:
 
     name: str
     command: list[str]                                    # argv to execute
-    workdir: Optional[str] = None
+    workdir: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
-    timeout_s: Optional[float] = None                     # wall clock; None = unbounded
+    timeout_s: float | None = None                     # wall clock; None = unbounded
     resources: Mapping[str, object] = field(default_factory=dict)  # cores/mem/walltime/partition
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -81,13 +81,13 @@ class JobResult:
     """Terminal outcome of a job."""
 
     status: JobStatus
-    failure_kind: Optional[FailureKind] = None
-    exit_code: Optional[int] = None
-    stdout_path: Optional[str] = None
-    stderr_path: Optional[str] = None
+    failure_kind: FailureKind | None = None
+    exit_code: int | None = None
+    stdout_path: str | None = None
+    stderr_path: str | None = None
     #: local directory holding the job's output files (where it ran, or where a
     #: remote executor fetched results to) -- engines read output files from here
-    output_dir: Optional[str] = None
+    output_dir: str | None = None
     detail: str = ""
 
 
@@ -106,8 +106,9 @@ class Executor(abc.ABC):
         """Cheap status check; advances internal state (e.g. enforces timeout)."""
 
     @abc.abstractmethod
-    def result(self, handle: JobHandle) -> JobResult:
-        """Full terminal result (reads outputs, classifies failure)."""
+    def result(self, handle: JobHandle, local_dir: str | None = None) -> JobResult:
+        """Full terminal result (reads outputs, classifies failure). Remote executors
+        fetch the job's directory into ``local_dir``; local ones may ignore it."""
 
     def cancel(self, handle: JobHandle) -> None:
         """Best-effort cancellation. Optional; default is unsupported."""

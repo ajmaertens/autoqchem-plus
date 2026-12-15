@@ -15,13 +15,12 @@ db/schema/001_core_schema.sql, so extraction feeds straight into the DB layer.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
 
 import numpy as np
 
 from .descriptors import (
-    Descriptor,
     DESCRIPTOR_UNITS,
+    Descriptor,
     dipole_magnitude,
     electronic_descriptors,
     frontier_orbitals,
@@ -40,7 +39,7 @@ _CHARGE_SCHEMES = {
 }
 
 
-def _scalar(data, attr) -> Optional[float]:
+def _scalar(data, attr) -> float | None:
     """A float ccData attribute (thermo etc.), or None if absent/non-numeric."""
     v = getattr(data, attr, None)
     try:
@@ -49,7 +48,7 @@ def _scalar(data, attr) -> Optional[float]:
         return None
 
 
-def _isotropic_shielding(entry) -> Optional[float]:
+def _isotropic_shielding(entry) -> float | None:
     """Isotropic NMR shielding (ppm) from a cclib nmrtensors entry.
 
     Accepts either an object exposing ``.isotropic`` or a 3x3 tensor (isotropic
@@ -69,11 +68,11 @@ def _isotropic_shielding(entry) -> Optional[float]:
 class ExtractionResult:
     """Everything pulled from one calculation output."""
 
-    engine: Optional[str] = None
-    engine_version: Optional[str] = None
-    charge: Optional[int] = None
-    multiplicity: Optional[int] = None
-    n_atoms: Optional[int] = None
+    engine: str | None = None
+    engine_version: str | None = None
+    charge: int | None = None
+    multiplicity: int | None = None
+    n_atoms: int | None = None
     descriptors: list[Descriptor] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -94,7 +93,7 @@ def _element_symbols(atomnos) -> list[str]:
         from cclib.parser.utils import PeriodicTable
 
         pt = PeriodicTable()
-        return [pt.element[int(z)] for z in atomnos]
+        return [str(pt.element[int(z)]) for z in atomnos]
     except Exception:
         return [str(int(z)) for z in atomnos]
 
@@ -118,7 +117,7 @@ def descriptors_from_ccdata(data) -> ExtractionResult:
     labels = _element_symbols(atomnos) if atomnos is not None else []
     result.n_atoms = len(labels) if labels else None
 
-    def add_global(name: str, value: Optional[float]) -> None:
+    def add_global(name: str, value: float | None) -> None:
         # A tidy/long descriptor store should hold values, not NULL rows: a
         # missing descriptor is simply absent (and warned about), never stored.
         if value is None:

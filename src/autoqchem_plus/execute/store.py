@@ -10,7 +10,7 @@ and users (the whole reason job state moves server-side).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from .base import FailureKind, JobHandle, JobSpec, JobStatus
 
@@ -20,12 +20,12 @@ class JobRecord:
     """One job's durable state. Mirrors a ``calculation`` row."""
 
     spec: JobSpec
-    handle: Optional[JobHandle] = None
+    handle: JobHandle | None = None
     status: JobStatus = JobStatus.CREATED
-    failure_kind: Optional[FailureKind] = None
+    failure_kind: FailureKind | None = None
     n_submissions: int = 0
-    executor: Optional[str] = None
-    remote_job_id: Optional[str] = None
+    executor: str | None = None
+    remote_job_id: str | None = None
     detail: str = ""
 
 
@@ -34,7 +34,7 @@ class JobStore(Protocol):
     """Persistence boundary. Swap in-memory for Postgres without touching callers."""
 
     def put(self, key: str, record: JobRecord) -> None: ...
-    def get(self, key: str) -> Optional[JobRecord]: ...
+    def get(self, key: str) -> JobRecord | None: ...
     def by_status(self, status: JobStatus) -> dict[str, JobRecord]: ...
     def all(self) -> dict[str, JobRecord]: ...
     def remove(self, key: str) -> None: ...
@@ -49,7 +49,7 @@ class InMemoryJobStore:
     def put(self, key: str, record: JobRecord) -> None:
         self._records[key] = record
 
-    def get(self, key: str) -> Optional[JobRecord]:
+    def get(self, key: str) -> JobRecord | None:
         return self._records.get(key)
 
     def by_status(self, status: JobStatus) -> dict[str, JobRecord]:

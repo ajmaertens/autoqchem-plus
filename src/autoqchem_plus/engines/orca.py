@@ -8,13 +8,10 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Optional
 
 from ..execute import JobResult, JobSpec
-from .base import Engine, EngineOutput
+from .base import DFT_WALLTIME, Engine, EngineOutput
 from .inputs import read_xyz
-
-from .base import DFT_WALLTIME
 
 FINAL_SP_RE = re.compile(
     r"FINAL\s+SINGLE\s+POINT\s+ENERGY\s+(-?\d+\.\d+(?:[Ee][+-]?\d+)?)", re.IGNORECASE
@@ -24,7 +21,7 @@ FINAL_SP_RE = re.compile(
 _TDDFT_DE_RE = re.compile(r"DE\(CIS\)\s*=\s*(-?\d+\.\d+)\s*Eh")
 
 
-def parse_energy(stdout: str) -> Optional[float]:
+def parse_energy(stdout: str) -> float | None:
     """Ground-state energy (Hartree) from ORCA stdout: the last 'FINAL SINGLE POINT ENERGY'.
 
     After a CIS/TD-DFT step ORCA reports the *excited* root's total energy there
@@ -52,18 +49,18 @@ def parse_energy(stdout: str) -> Optional[float]:
 _ORCA_NL_FUNCTIONALS = {"WB97M-V", "WB97X-V", "B97M-V", "B97-V"}
 
 
-def orca_is_nl_functional(method: Optional[str]) -> bool:
+def orca_is_nl_functional(method: str | None) -> bool:
     """True for a VV10 / DFT-NL functional, whose Hessian ORCA can only do numerically."""
     m = (method or "").strip().upper()
     return m in _ORCA_NL_FUNCTIONALS or m.endswith("-V")
 
 
-def orca_freq_keyword(method: Optional[str]) -> str:
+def orca_freq_keyword(method: str | None) -> str:
     """`Freq`, or `NumFreq` when ORCA cannot do an analytic Hessian for `method`."""
     return "NumFreq" if orca_is_nl_functional(method) else "Freq"
 
 
-def orca_supports_tddft(method: Optional[str]) -> bool:
+def orca_supports_tddft(method: str | None) -> bool:
     """ORCA 6 refuses TD-DFT on a DFT-NL functional outright:
 
         WARNING: DFT-NL dispersion correction is not yet possible with TDDFT.
@@ -78,7 +75,7 @@ def orca_supports_tddft(method: Optional[str]) -> bool:
     return not orca_is_nl_functional(method)
 
 
-def _orca_solv(solvent: Optional[str], solvation: Optional[str]) -> str:
+def _orca_solv(solvent: str | None, solvation: str | None) -> str:
     """ORCA implicit-solvation keyword, e.g. ' CPCM(Water)'. SMD uses the CPCM
     cavity with the SMD non-electrostatic terms toggled on via a ``%cpcm`` block
     (see ``_orca_smd_block``)."""
@@ -88,14 +85,14 @@ def _orca_solv(solvent: Optional[str], solvation: Optional[str]) -> str:
     return f" CPCM({solvent})" if model == "SMD" else f" {model}({solvent})"
 
 
-def _orca_smd_block(solvent: Optional[str], solvation: Optional[str]) -> str:
+def _orca_smd_block(solvent: str | None, solvation: str | None) -> str:
     """`%cpcm smd true` block that turns a CPCM job into a proper SMD one."""
     if solvent and (solvation or "").upper() == "SMD":
         return f'%cpcm smd true SMDsolvent "{solvent}" end'
     return ""
 
 
-def write_orca_input(inp_path: str, atoms, method: str, basis: Optional[str],
+def write_orca_input(inp_path: str, atoms, method: str, basis: str | None,
                      charge: int = 0, mult: int = 1) -> None:
     header = f"! {method} {basis} SP" if basis else f"! {method} SP"
     lines = [header, f"* xyz {charge} {mult}"]
@@ -109,7 +106,7 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
                             opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVP",
                             charge: int = 0, mult: int = 1, nprocs: int = 4, tddft: bool = True,
                             nroots: int = 10, extra: str = "",
-                            solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
+                            solvent: str | None = None, solvation: str | None = None) -> None:
     """A chained ORCA job (`$new_job` steps) mirroring the Gaussian workflow:
 
     1. Opt + Freq at ``opt_basis`` (+ CHELPG / Hirshfeld charges);
@@ -141,8 +138,8 @@ def write_orca_linked_input(inp_path: str, atoms, *, method: str = "PBE0",
 
 def write_orca_nmr_input(inp_path: str, geom_lines, *, sp_basis: str = "def2-TZVPP",
                          nmr_method: str = "PBE0", charge: int = 0, mult: int = 1,
-                         nprocs: int = 4, solvent: Optional[str] = None,
-                         solvation: Optional[str] = None) -> None:
+                         nprocs: int = 4, solvent: str | None = None,
+                         solvation: str | None = None) -> None:
     """Standalone GIAO NMR job at ``nmr_method`` (a GIAO-capable hybrid; composite/
     range-separated functionals can't form the GIAO XC terms). ``geom_lines`` is the
     geometry block -- inline ``* xyz ... *`` for a fixed geometry, or a single
@@ -203,7 +200,7 @@ def write_orca_sp_properties_input(inp_path, atoms, *, method: str = "wB97X-D3",
                                    sp_basis: str = "def2-TZVPP", charge: int = 0, mult: int = 1,
                                    nprocs: int = 4, tddft: bool = True, nroots: int = 10,
                                    extra: str = "",
-                                   solvent: Optional[str] = None, solvation: Optional[str] = None) -> None:
+                                   solvent: str | None = None, solvation: str | None = None) -> None:
     """Descriptor single-point on a **fixed** geometry (for MLIP-opt //-composite
     workflows): charges + orbital energies + dipole, then TD-DFT. No Opt/Freq, so it
     reads the given (e.g. MLIP-optimized) geometry inline and never moves it. NMR is
@@ -229,7 +226,7 @@ class ORCAEngine(Engine):
 
     def __init__(self, binary: str = "orca", method: str = "wB97X-D3",
                  opt_basis: str = "def2-SVP", sp_basis: str = "def2-TZVPP",
-                 solvent: Optional[str] = "CH2Cl2", solvation: Optional[str] = "SMD",
+                 solvent: str | None = "CH2Cl2", solvation: str | None = "SMD",
                  nprocs: int = 4, tddft: bool = True, linked: bool = False,
                  properties: bool = False, sp_properties: bool = False,
                  slot_mem: str = "6G", walltime: str = DFT_WALLTIME):
@@ -248,11 +245,11 @@ class ORCAEngine(Engine):
         self.slot_mem = slot_mem
         self.walltime = walltime
 
-    def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
-                      basis: Optional[str] = None, charge: int = 0, mult: int = 1,
-                      solvent: Optional[str] = None, solvation: Optional[str] = None,
-                      extra: str = "", sp_basis: Optional[str] = None,
-                      optimize: Optional[bool] = None, **_) -> JobSpec:
+    def build_jobspec(self, input_xyz: str, workdir: str, *, method: str | None = None,
+                      basis: str | None = None, charge: int = 0, mult: int = 1,
+                      solvent: str | None = None, solvation: str | None = None,
+                      extra: str = "", sp_basis: str | None = None,
+                      optimize: bool | None = None, **_) -> JobSpec:
         """Per-run ``sp_basis`` / ``optimize`` override the engine's defaults for this
         job only (the engine instance is shared by every concurrent run):
         ``optimize=False`` runs the property single point on the input geometry. An

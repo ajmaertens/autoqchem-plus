@@ -12,7 +12,7 @@ empty result if it isn't installed, while the pure-numpy internal coordinates
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -34,7 +34,7 @@ def _morfeus_available() -> bool:
         return False
 
 
-def xyz_to_symbols_coords(xyz_text: str) -> "Tuple[List[str], np.ndarray]":
+def xyz_to_symbols_coords(xyz_text: str) -> tuple[list[str], np.ndarray]:
     """Parse an .xyz block (``natoms`` / comment / ``sym x y z`` lines)."""
     lines = [ln for ln in xyz_text.splitlines() if ln.strip()]
     try:
@@ -52,7 +52,7 @@ def xyz_to_symbols_coords(xyz_text: str) -> "Tuple[List[str], np.ndarray]":
     return symbols, np.asarray(coords, dtype=float)
 
 
-def _neighbor_counts(symbols: Sequence[str], coords: np.ndarray, scale: float = 1.3) -> List[int]:
+def _neighbor_counts(symbols: Sequence[str], coords: np.ndarray, scale: float = 1.3) -> list[int]:
     """Bonded-neighbour count per atom (covalent-radius distance criterion)."""
     coords = np.asarray(coords, dtype=float)
     n = len(symbols)
@@ -70,13 +70,13 @@ def _neighbor_counts(symbols: Sequence[str], coords: np.ndarray, scale: float = 
 # --------------------------------------------------------------------------- #
 # morféus-derived descriptors
 # --------------------------------------------------------------------------- #
-def buried_volumes(symbols: Sequence[str], coords, radius: float = 3.5) -> List[Descriptor]:
+def buried_volumes(symbols: Sequence[str], coords, radius: float = 3.5) -> list[Descriptor]:
     """%V_bur around every atom (atomic descriptors). morféus uses 1-based indices."""
     if not _morfeus_available():
         return []
     from morfeus import BuriedVolume
 
-    out: List[Descriptor] = []
+    out: list[Descriptor] = []
     for i, sym in enumerate(symbols):
         try:
             bv = BuriedVolume(list(symbols), coords, i + 1, radius=radius)
@@ -88,7 +88,7 @@ def buried_volumes(symbols: Sequence[str], coords, radius: float = 3.5) -> List[
     return out
 
 
-def sasa(symbols: Sequence[str], coords) -> List[Descriptor]:
+def sasa(symbols: Sequence[str], coords) -> list[Descriptor]:
     """Molecular solvent-accessible surface area, enclosed volume, and sphericity.
 
     Sphericity ψ = π^(1/3)·(6V)^(2/3) / A (1 for a perfect sphere)."""
@@ -109,14 +109,14 @@ def sasa(symbols: Sequence[str], coords) -> List[Descriptor]:
     ]
 
 
-def pyramidalization(symbols: Sequence[str], coords) -> List[Descriptor]:
+def pyramidalization(symbols: Sequence[str], coords) -> list[Descriptor]:
     """Pyramidalization P and P_angle at each 3-coordinate heavy atom."""
     if not _morfeus_available():
         return []
     from morfeus import Pyramidalization
 
     counts = _neighbor_counts(symbols, coords)
-    out: List[Descriptor] = []
+    out: list[Descriptor] = []
     for i, sym in enumerate(symbols):
         if sym == "H" or counts[i] < 3:
             continue
@@ -188,7 +188,7 @@ def dihedral(coords, i: int, j: int, k: int, l: int) -> float:
 
 
 def measure(symbols: Sequence[str], coords, kind: str, atoms: Sequence[int],
-            radius: Optional[float] = None) -> dict:
+            radius: float | None = None) -> dict:
     """Dispatch a single user-specified geometric measurement (0-based atom indices)."""
     kind = kind.lower()
     if kind in ("distance", "bond"):
@@ -221,7 +221,7 @@ def measure(symbols: Sequence[str], coords, kind: str, atoms: Sequence[int],
     raise ValueError(f"unknown measurement kind: {kind!r}")
 
 
-def geometric_descriptors(symbols: Sequence[str], coords) -> List[Descriptor]:
+def geometric_descriptors(symbols: Sequence[str], coords) -> list[Descriptor]:
     """Auto geometric descriptors from a geometry: %V_bur per atom, molecular SASA
     (area / volume / sphericity), and pyramidalization at 3-coordinate centres.
 
@@ -229,7 +229,7 @@ def geometric_descriptors(symbols: Sequence[str], coords) -> List[Descriptor]:
     indices, so they are provided on demand (``sterimol`` / ``buried_volume_scan``
     / ``measure``) rather than run automatically."""
     coords = np.asarray(coords, dtype=float)
-    out: List[Descriptor] = []
+    out: list[Descriptor] = []
     out += buried_volumes(symbols, coords)
     out += sasa(symbols, coords)
     out += pyramidalization(symbols, coords)

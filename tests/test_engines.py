@@ -18,7 +18,8 @@ from autoqchem_plus.engines import (
     run_engine,
 )
 from autoqchem_plus.engines.crest import parse_crest_energies
-from autoqchem_plus.engines.orca import parse_energy as orca_energy, write_orca_input
+from autoqchem_plus.engines.orca import parse_energy as orca_energy
+from autoqchem_plus.engines.orca import write_orca_input
 from autoqchem_plus.engines.xtb import parse_energy as xtb_energy
 from autoqchem_plus.execute import JobSpec, JobStatus, LocalExecutor
 
@@ -296,8 +297,10 @@ def test_mlip_model_override(tmp_path):
 
 
 def test_parse_xyz_conformers_multi():
+    import os
+    import tempfile
+
     from autoqchem_plus.engines.inputs import parse_xyz_conformers
-    import tempfile, os
     text = ("2\n      -10.5\nH 0 0 0\nH 0 0 1\n"
             "2\n      -10.4\nH 0 0 0\nH 0 0 1.1\n")
     p = os.path.join(tempfile.mkdtemp(), "e.xyz"); open(p, "w").write(text)
@@ -366,8 +369,11 @@ def test_no_gaussian_route_line_uses_a_hyphenated_def2_basis(tmp_path):
 
     Covers every writer, so a new route site cannot reintroduce it.
     """
-    from autoqchem_plus.engines.gaussian import (build_route, write_gaussian_input,
-                                                 write_linked_gaussian_input)
+    from autoqchem_plus.engines.gaussian import (
+        build_route,
+        write_gaussian_input,
+        write_linked_gaussian_input,
+    )
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)]
 
@@ -425,8 +431,11 @@ def test_orca_uses_numfreq_for_nl_functionals(tmp_path):
          Please use !NUMFREQ instead!"
     Every job in a campaign died at startup, so none produced an energy.
     """
-    from autoqchem_plus.engines.orca import (orca_freq_keyword, orca_is_nl_functional,
-                                             write_orca_linked_input)
+    from autoqchem_plus.engines.orca import (
+        orca_freq_keyword,
+        orca_is_nl_functional,
+        write_orca_linked_input,
+    )
     assert orca_is_nl_functional("wB97M-V") and orca_freq_keyword("wB97M-V") == "NumFreq"
     assert not orca_is_nl_functional("wB97X-D3") and orca_freq_keyword("wB97X-D3") == "Freq"
     assert orca_freq_keyword(None) == "Freq"

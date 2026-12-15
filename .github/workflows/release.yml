@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: requirements/ci.txt
       - name: Tag, pyproject and changelog agree; tag is on main
         env:
           TAG: ${{ github.ref_name }}
@@ -47,7 +47,8 @@ jobs:
             || { echo "::error::$TAG is not on main"; exit 1; }
       - run: |
           python -m pip install --upgrade pip
-          pip install -e ".[web,geom,db,export,test,docs]" build twine
+          pip install -r requirements/ci.txt build twine
+          pip install --no-deps -e .
       - run: pytest -q
       - run: python -m build && twine check --strict dist/*
       - name: Release notes from the changelog

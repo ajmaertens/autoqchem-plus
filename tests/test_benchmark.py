@@ -14,7 +14,6 @@ from autoqchem_plus.benchmark import (
 )
 from autoqchem_plus.featurize.descriptors import Descriptor
 
-
 # --- metrics --------------------------------------------------------------
 
 def test_parity_stats_perfect_agreement():

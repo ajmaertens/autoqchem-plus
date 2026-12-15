@@ -12,7 +12,9 @@ Strategy (safe, stageable -- NOT a flag day):
 This script does Phase B backfill for one collection pass. It is idempotent:
 re-running upserts by natural key (inchikey / config_hash / conf_index).
 """
-import argparse, hashlib, json
+import argparse
+import hashlib
+import json
 
 
 def config_hash(method: dict) -> str:
@@ -40,14 +42,15 @@ def map_metadata_to_method(metadata: dict) -> dict:
 
 
 def migrate(mongo_uri, pg_dsn, s3_bucket, limit=None, dry_run=True):
-    from pymongo import MongoClient
     import psycopg  # psycopg3
+    from pymongo import MongoClient
 
     src = MongoClient(mongo_uri, serverSelectionTimeoutMS=8000)["autoqchem"]
     # boto3 client only if not dry-run
     s3 = None
     if not dry_run:
-        import boto3; s3 = boto3.client("s3")
+        import boto3
+        s3 = boto3.client("s3")
         pg = psycopg.connect(pg_dsn)
 
     cur_mol = src["molecules"].find()

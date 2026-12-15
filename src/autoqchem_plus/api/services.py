@@ -12,11 +12,16 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import TYPE_CHECKING
 
 from ..execute import InMemoryJobStore, JobRecord, JobSpec, JobStatus
 from ..model import BootstrapEnsembleRegressor
 from ..model.registry import InMemoryModelRegistry, ModelRecord
+
+if TYPE_CHECKING:
+    from ..execute import Executor
+    from ..persistence.store import SqlStore
+
 
 
 class MoleculeNotFound(KeyError):
@@ -36,12 +41,12 @@ class ModelNotFound(KeyError):
 
 
 class MissingFeatures(ValueError):
-    def __init__(self, missing: List[str]):
+    def __init__(self, missing: list[str]):
         super().__init__(f"missing required features: {sorted(missing)}")
         self.missing = sorted(missing)
 
 
-def parse_smiles_csv(text: str) -> List[dict]:
+def parse_smiles_csv(text: str) -> list[dict]:
     """Parse a CSV / newline-delimited list into ``[{smiles, name?, tags?}]``.
 
     Accepts either a header row with a ``smiles`` column (plus optional ``name`` /
@@ -55,7 +60,7 @@ def parse_smiles_csv(text: str) -> List[dict]:
     if not records:
         return []
     header = [h.strip().lower() for h in records[0]]
-    rows: List[dict] = []
+    rows: list[dict] = []
     if "smiles" in header:
         si = header.index("smiles")
         ni = header.index("name") if "name" in header else None
@@ -79,7 +84,7 @@ def parse_smiles_csv(text: str) -> List[dict]:
 @dataclass
 class _FittedModel:
     model: BootstrapEnsembleRegressor
-    feature_names: List[str]
+    feature_names: list[str]
     record: ModelRecord
 
 
@@ -90,7 +95,7 @@ class _FittedModel:
 OPTIONAL_FEATURES = ("analysis", "predict")
 
 
-def _features_from_env() -> "FrozenSet[str]":
+def _features_from_env() -> frozenset[str]:
     raw = os.environ.get("AQP_FEATURES", "")
     return frozenset(f.strip().lower() for f in raw.split(",") if f.strip())
 
@@ -169,8 +174,8 @@ def _outputs_store_from_env():
     return None
 
 
-def scrub_output_text(text: str, *, user: Optional[str] = None, host: Optional[str] = None,
-                      paths: "tuple" = ()) -> str:
+def scrub_output_text(text: str, *, user: str | None = None, host: str | None = None,
+                      paths: tuple = ()) -> str:
     """Remove who ran a job and where: the cluster username (as a path segment or
     user@), the login host and the run's scratch paths. Public runs' logs are
     downloadable by anyone; the chemistry stays, the account details don't."""
@@ -200,7 +205,7 @@ def _field_matches(value, want) -> bool:
     return value == want
 
 
-def _clean_engine_paths(raw) -> Optional[dict]:
+def _clean_engine_paths(raw) -> dict | None:
     """{engine: absolute path} for self-installed engines; blanks dropped. Only known
     engines and absolute paths without shell metacharacters are accepted, since the
     value is written into a job script."""
@@ -224,18 +229,18 @@ def _clean_engine_paths(raw) -> Optional[dict]:
 
 @dataclass
 class Services:
-    api_key: Optional[str] = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
+    api_key: str | None = field(default_factory=lambda: os.environ.get("AUTOQCHEM_API_KEY"))
     #: enabled optional features (see OPTIONAL_FEATURES); empty = core app only
-    features: "FrozenSet[str]" = field(default_factory=_features_from_env)
-    known_engines: Tuple[str, ...] = ("xtb", "orca", "crest")
+    features: frozenset[str] = field(default_factory=_features_from_env)
+    known_engines: tuple[str, ...] = ("xtb", "orca", "crest")
     #: optional real execution backend; when set, submitted calcs actually run
-    executor: Optional[object] = None
-    engines: Optional[Dict[str, object]] = None      # engine name -> Engine instance
-    run_root: Optional[str] = None                   # local dir for job workdirs
-    store: Optional[object] = None                   # optional SqlStore for durability
+    executor: Executor | None = None
+    engines: dict[str, object] | None = None      # engine name -> Engine instance
+    run_root: str | None = None                   # local dir for job workdirs
+    store: SqlStore | None = None                 # optional, for durability
     #: where each finished run's engine outputs are archived (a BlobStore). None ->
     #: from the environment: AQP_OUTPUTS_BUCKET (S3), else AQP_OUTPUTS_DIR, else off
-    outputs: Optional[object] = None
+    outputs: object | None = None
 
     def has_feature(self, name: str) -> bool:
         """Whether an optional feature area is enabled on this deployment."""
@@ -244,14 +249,14 @@ class Services:
     def __post_init__(self) -> None:
         import tempfile
 
-        self._molecules: Dict[str, dict] = {}
+        self._molecules: dict[str, dict] = {}
         self._jobs = InMemoryJobStore()
         self._registry = InMemoryModelRegistry()
-        self._models: Dict[str, _FittedModel] = {}   # target -> fitted predictor
-        self._energy: Dict[str, Optional[float]] = {}
-        self._descriptors: Dict[str, list] = {}      # calc_id -> [descriptor row dicts]
-        self._conformers: Dict[str, list] = {}       # calc_id -> [{energy_h, xyz}]
-        self._svg_cache: Dict[str, str] = {}         # inchikey -> rendered 2D SVG (render-once)
+        self._models: dict[str, _FittedModel] = {}   # target -> fitted predictor
+        self._energy: dict[str, float | None] = {}
+        self._descriptors: dict[str, list] = {}      # calc_id -> [descriptor row dicts]
+        self._conformers: dict[str, list] = {}       # calc_id -> [{energy_h, xyz}]
+        self._svg_cache: dict[str, str] = {}         # inchikey -> rendered 2D SVG (render-once)
         # interactive analytics never process more than this many molecules -- a
         # deterministic sample is used above it, and results are cached by
         # (selection, params) so a standing dataset is computed once (scaling.md P3)
@@ -259,19 +264,19 @@ class Services:
         # the correlation heatmap shows at most this many features (the most
         # strongly correlated) -- a full p x p grid is unreadable past a few dozen
         self._heatmap_cap = int(os.environ.get("AQP_HEATMAP_CAP", "40"))
-        self._analytics_cache: Dict[str, dict] = {}
+        self._analytics_cache: dict[str, dict] = {}
         # MCS/common-substructure runs one on-demand descriptor fetch per molecule
         # (a DB round-trip each in the lazy corpus), so bound it to a small
         # representative sample and cache the result -- the core + per-position
         # mean/std are stable well under a hundred molecules.
         self._mcs_cap = int(os.environ.get("AQP_MCS_CAP", "150"))
-        self._mcs_cache: Dict[str, dict] = {}
+        self._mcs_cache: dict[str, dict] = {}
         # A substructure filter parses EVERY molecule's SMILES with RDKit, so the
         # whole corpus is rescanned on each request -- including every page of the
         # same query. Cache which inchikeys match a SMARTS, keyed by corpus version
         # so an add/delete invalidates it. Bounded: SMARTS come from user input.
-        self._failure_logs: Dict[str, dict] = {}
-        self._smarts_cache: "Dict[str, tuple]" = {}
+        self._failure_logs: dict[str, dict] = {}
+        self._smarts_cache: dict[str, tuple] = {}
         self._smarts_cache_max = int(os.environ.get("AQP_SMARTS_CACHE", "32"))
         self._corpus_version = 0
         # Deriving the descriptor VOCABULARY does not need the analytics sample:
@@ -292,33 +297,33 @@ class Services:
         #                                 every writer is treated as admin
         self._admin_users = {u.strip() for u in os.environ.get("AQP_ADMIN_USERS", "").split(",") if u.strip()}
         self._admin_mode = os.environ.get("AQP_ADMIN", "").strip().lower() in ("1", "true", "yes")
-        self._projects: Dict[str, dict] = {}         # project id -> project
+        self._projects: dict[str, dict] = {}         # project id -> project
         self._project_counter = 0
-        self._campaigns: Dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
+        self._campaigns: dict[str, dict] = {}        # campaign id -> {name, calc_ids, ...}
         self._campaign_counter = 0
         # moderation (moderation.md): a contributor's request to publish their staged
         # (private) molecules into the shared corpus -> admin approve/reject.
-        self._submissions: Dict[str, dict] = {}      # submission id -> record
+        self._submissions: dict[str, dict] = {}      # submission id -> record
         self._submission_counter = 0
 
         # per-user HPC (docs/modernization/per-user-hpc.md): each user's cluster
         # profile (encrypted key) + a cache of live executors/identity files so
         # ControlMaster stays warm across a campaign.
-        self._compute_profiles: Dict[str, dict] = {}  # profile id -> profile (private_key_enc)
+        self._compute_profiles: dict[str, dict] = {}  # profile id -> profile (private_key_enc)
         self._compute_counter = 0
-        self._executors: Dict[str, object] = {}       # profile id -> live Executor
-        self._profile_keyfiles: Dict[str, str] = {}   # profile id -> 0600 identity path
+        self._executors: dict[str, object] = {}       # profile id -> live Executor
+        self._profile_keyfiles: dict[str, str] = {}   # profile id -> 0600 identity path
 
         # Lazy corpus (scaling.md P4): keep the *light* working set resident
         # (molecule metadata + calc summaries) but load the *heavy* per-calc
         # descriptors/conformers on demand, bounding them with an LRU. Off by
         # default -> full hydration, unchanged. Only meaningful with a store.
         self._lazy = os.environ.get("AQP_LAZY_CORPUS", "").strip().lower() in ("1", "true", "yes")
-        self._calc_has_desc: Dict[str, bool] = {}    # calc_id -> has >=1 descriptor (light)
+        self._calc_has_desc: dict[str, bool] = {}    # calc_id -> has >=1 descriptor (light)
         # inchikey -> [calc_id]: keeps _calc_ids_for (hence every dataset-browser
         # row) O(1) instead of scanning all jobs per molecule -- without it, browse
         # is O(page x total_calcs) and stalls at 58k (scaling.md).
-        self._calc_ids_by_ik: Dict[str, List[str]] = {}
+        self._calc_ids_by_ik: dict[str, list[str]] = {}
         self._corpus_cache_cap = int(os.environ.get("AQP_CORPUS_CACHE", "4096"))
         self._lazy_lru: list = []                    # calc_ids with heavy data resident (LRU order)
 
@@ -629,7 +634,7 @@ class Services:
         self._persist_compute_profiles()
         return {"ok": True, "hostname": lines[0], "engines": found}
 
-    def default_compute_profile(self, owner: Optional[str]) -> Optional[dict]:
+    def default_compute_profile(self, owner: str | None) -> dict | None:
         if not owner:
             return None
         owned = [p for p in self._compute_profiles.values() if p["owner"] == owner]
@@ -638,7 +643,7 @@ class Services:
         return next((p for p in owned if p.get("is_default")), owned[0])
 
     # --- per-user executor resolution -------------------------------------------
-    def executor_for(self, user: Optional[str]):
+    def executor_for(self, user: str | None):
         """Executor to run a user's jobs on: their cluster if they have a profile,
         else the app-wide default (offline demo / dev). May be None in a public
         deployment with no default -> caller treats it as 'no compute configured'."""
@@ -707,12 +712,12 @@ class Services:
             pass
 
     def add_completed_calc(self, inchikey: str, engine: str, *, descriptors: list,
-                           conformers: list, energy_h: Optional[float] = None,
+                           conformers: list, energy_h: float | None = None,
                            workflow: str = "single_point",
-                           rmsd_vs_dft: Optional[float] = None,
-                           level_of_theory: Optional[str] = None,
-                           conformer_source: Optional[str] = None,
-                           mlip_model: Optional[str] = None) -> str:
+                           rmsd_vs_dft: float | None = None,
+                           level_of_theory: str | None = None,
+                           conformer_source: str | None = None,
+                           mlip_model: str | None = None) -> str:
         """Register a finished calculation (from a bundle / seed) in memory **and**
         the durable store, so it survives restarts. ``rmsd_vs_dft`` (Å), when given,
         is the cross-engine geometry agreement vs the DFT reference (benchmark);
@@ -749,10 +754,10 @@ class Services:
         return cid
 
     # --- molecules (read open / write gated) ---
-    def list_molecules(self, viewer: Optional[str] = None) -> List[dict]:
+    def list_molecules(self, viewer: str | None = None) -> list[dict]:
         return [m for m in self._molecules.values() if self._visible(m, viewer)]
 
-    def get_visible_molecule(self, inchikey: str, viewer: Optional[str]) -> dict:
+    def get_visible_molecule(self, inchikey: str, viewer: str | None) -> dict:
         """get_molecule, but a staged molecule the viewer can't see does not exist."""
         m = self.get_molecule(inchikey)
         if not self._visible(m, viewer):
@@ -770,7 +775,7 @@ class Services:
             raise MoleculeNotFound(inchikey)
         return m
 
-    def add_molecule(self, payload: dict, contributor: Optional[str] = None) -> dict:
+    def add_molecule(self, payload: dict, contributor: str | None = None) -> dict:
         # derive identity from SMILES when the caller only supplies structure
         if not payload.get("inchikey"):
             payload = {**payload, **self._identity_from_smiles(payload["canonical_smiles"])}
@@ -811,7 +816,7 @@ class Services:
     #: terminal states that mean a run actually produced a result worth keeping
     SUCCESS_STATUSES = ("done", "uploaded")
 
-    def successful_calc_ids(self, inchikey: str) -> List[str]:
+    def successful_calc_ids(self, inchikey: str) -> list[str]:
         """The molecule's calculations that COMPLETED. Deleting the molecule would
         destroy these, so the delete refuses while any remain (docs/moderation)."""
         out = []
@@ -830,7 +835,7 @@ class Services:
             raise KeyError(calc_id)
         return str(record.spec.metadata.get("inchikey", ""))
 
-    def can_delete_calculation(self, calc_id: str, user: Optional[str]) -> bool:
+    def can_delete_calculation(self, calc_id: str, user: str | None) -> bool:
         """Admin: any run. A contributor: any run inside their own private staging
         area. Anyone: their OWN run that did not complete (failed, inspect,
         incomplete, never finished) -- a failure is not corpus data. A completed run
@@ -902,7 +907,7 @@ class Services:
         self._persist_projects()
 
     # --- dataset browsing / query (Phase C) ---
-    def list_tags(self, viewer: Optional[str] = None) -> List[str]:
+    def list_tags(self, viewer: str | None = None) -> list[str]:
         """Tags the VIEWER can actually browse. Without the visibility filter the
         picker offered tags carried only by staged (private) molecules, so choosing
         one returned an empty dataset -- the tag existed, the molecules were hidden."""
@@ -910,17 +915,17 @@ class Services:
                        for t in (m.get("tags") or [])})
 
     @staticmethod
-    def _visible(m: dict, viewer: Optional[str]) -> bool:
+    def _visible(m: dict, viewer: str | None) -> bool:
         """Moderation visibility: the shared corpus is public; viewer also sees their
         own private molecules; viewer='*' sees all (admin/internal)."""
         if viewer == "*" or m.get("visibility", "public") == "public":
             return True
         return viewer is not None and m.get("contributor") == viewer
 
-    def browse_molecules(self, tag: Optional[str] = None, substructure: Optional[str] = None,
-                         smiles: Optional[str] = None, viewer: Optional[str] = None,
-                         q: Optional[str] = None, level_of_theory: Optional[str] = None,
-                         conformer_source: Optional[str] = None) -> List[dict]:
+    def browse_molecules(self, tag: str | None = None, substructure: str | None = None,
+                         smiles: str | None = None, viewer: str | None = None,
+                         q: str | None = None, level_of_theory: str | None = None,
+                         conformer_source: str | None = None) -> list[dict]:
         """Filtered, enriched molecule list for the dataset browser. ``viewer`` gates
         moderation visibility (None -> public-only shared corpus)."""
         matched = self._smarts_matches(substructure) if substructure else None
@@ -947,8 +952,8 @@ class Services:
             rows.append(self._dataset_row(ik, m, level_of_theory, conformer_source))
         return rows
 
-    def _calc_ids_for_method(self, inchikey: str, level_of_theory: Optional[str] = None,
-                             conformer_source: Optional[str] = None) -> "List[str]":
+    def _calc_ids_for_method(self, inchikey: str, level_of_theory: str | None = None,
+                             conformer_source: str | None = None) -> list[str]:
         """The molecule's calc ids, restricted to one method when asked.
 
         Narrowing the molecule LIST is not enough: a molecule can hold several
@@ -970,14 +975,14 @@ class Services:
         return keep
 
     @staticmethod
-    def _rec_matches_method(rec, level_of_theory: Optional[str],
-                            conformer_source: Optional[str]) -> bool:
+    def _rec_matches_method(rec, level_of_theory: str | None,
+                            conformer_source: str | None) -> bool:
         md = rec.spec.metadata
         return (_field_matches(md.get("level_of_theory"), level_of_theory)
                 and _field_matches(md.get("conformer_source"), conformer_source))
 
     @staticmethod
-    def _method_key(rec) -> "tuple":
+    def _method_key(rec) -> tuple:
         md = rec.spec.metadata
         return (md.get("level_of_theory"), md.get("conformer_source"))
 
@@ -985,8 +990,8 @@ class Services:
         """Light has-descriptors check: the lazy corpus' flag, or rows already resident."""
         return bool(self._calc_has_desc.get(cid) or self._descriptors.get(cid))
 
-    def representative_calc(self, inchikey: str, level_of_theory: Optional[str] = None,
-                            conformer_source: Optional[str] = None) -> Optional[str]:
+    def representative_calc(self, inchikey: str, level_of_theory: str | None = None,
+                            conformer_source: str | None = None) -> str | None:
         """The one calculation that stands for a molecule in the browser, the
         detail page and the feature matrix: the NEWEST successful run with
         descriptors (at the requested method, when one is), else the newest with
@@ -1007,8 +1012,8 @@ class Services:
                 return hit
         return newest_first[0]
 
-    def feature_calc_ids(self, inchikey: str, level_of_theory: Optional[str] = None,
-                         conformer_source: Optional[str] = None) -> "List[str]":
+    def feature_calc_ids(self, inchikey: str, level_of_theory: str | None = None,
+                         conformer_source: str | None = None) -> list[str]:
         """The calcs whose descriptors make up a molecule's feature row. Only ever
         ONE method: the requested one, or the representative calc's. Averaging
         across a molecule's calcs used to blend levels of theory -- and Boltzmann
@@ -1026,8 +1031,8 @@ class Services:
                 if self._has_desc(c) and self._jobs.get(c) is not None
                 and self._is_success(self._jobs.get(c))]
 
-    def _calc_matches_method(self, inchikey: str, level_of_theory: Optional[str],
-                             conformer_source: Optional[str]) -> bool:
+    def _calc_matches_method(self, inchikey: str, level_of_theory: str | None,
+                             conformer_source: str | None) -> bool:
         """Whether any of the molecule's calculations used this method. Narrowing a
         tag to one method is what turns a 'mixed' selection into a consistent one."""
         for cid in self._calc_ids_for(inchikey):
@@ -1036,7 +1041,7 @@ class Services:
                 return True
         return False
 
-    def _smarts_matches(self, substructure: str) -> "frozenset":
+    def _smarts_matches(self, substructure: str) -> frozenset:
         """Inchikeys whose structure contains ``substructure``, cached per corpus
         version. The scan itself is O(corpus) with an RDKit parse per molecule, so
         without this every page of one query pays the full cost again."""
@@ -1056,8 +1061,8 @@ class Services:
         self._smarts_cache[key] = (self._corpus_version, found)
         return found
 
-    def _dataset_row(self, ik: str, m: dict, level_of_theory: Optional[str] = None,
-                     conformer_source: Optional[str] = None) -> dict:
+    def _dataset_row(self, ik: str, m: dict, level_of_theory: str | None = None,
+                     conformer_source: str | None = None) -> dict:
         """One enriched dataset-browser row (calc count + representative calc, at
         the filtered method when there is one). Uses only the light has-descriptors
         map -- never loads heavy descriptor rows -- so browse stays cheap under the
@@ -1105,7 +1110,7 @@ class Services:
                 self._descriptors.pop(old, None)
                 self._conformers.pop(old, None)
 
-    def prefetch_descriptors(self, calc_ids: "List[str]") -> None:
+    def prefetch_descriptors(self, calc_ids: list[str]) -> None:
         """Warm the descriptor cache for many calcs in a fixed number of queries.
 
         Without this, iterating molecules costs one store round-trip each -- the
@@ -1128,21 +1133,21 @@ class Services:
                 self._descriptors.pop(old, None)
                 self._conformers.pop(old, None)
 
-    def _descriptors_for(self, cid: Optional[str]) -> list:
+    def _descriptors_for(self, cid: str | None) -> list:
         if cid is None:
             return []
         if cid not in self._descriptors and self._lazy:
             self._lazy_load_calc(cid)
         return self._descriptors.get(cid, [])
 
-    def _conformers_for(self, cid: Optional[str]) -> list:
+    def _conformers_for(self, cid: str | None) -> list:
         if cid is None:
             return []
         if cid not in self._conformers and self._lazy:
             self._lazy_load_calc(cid)
         return self._conformers.get(cid, [])
 
-    def _cap_selection(self, molecules: list, cap: Optional[int] = None) -> "tuple[list, Optional[dict]]":
+    def _cap_selection(self, molecules: list, cap: int | None = None) -> tuple[list, dict | None]:
         """Bound an interactive-analytics selection to ``cap`` (default
         AQP_ANALYTICS_CAP) molecules. Above the cap, take a deterministic
         inchikey-strided sample (representative + stable, so the cache key is
@@ -1156,11 +1161,11 @@ class Services:
         sampled = [ordered[int(i * step)] for i in range(cap)]
         return sampled, {"n": len(sampled), "of": n}
 
-    def browse_molecules_page(self, tag: Optional[str] = None, substructure: Optional[str] = None,
-                              smiles: Optional[str] = None, limit: int = 48,
-                              cursor: Optional[str] = None, viewer: Optional[str] = None,
-                              q: Optional[str] = None, level_of_theory: Optional[str] = None,
-                              conformer_source: Optional[str] = None) -> dict:
+    def browse_molecules_page(self, tag: str | None = None, substructure: str | None = None,
+                              smiles: str | None = None, limit: int = 48,
+                              cursor: str | None = None, viewer: str | None = None,
+                              q: str | None = None, level_of_theory: str | None = None,
+                              conformer_source: str | None = None) -> dict:
         """Keyset-paginated dataset page for the browser UI -- bounded work per
         request (see docs/modernization/scaling.md). Returns
         ``{items, next_cursor, total}``, ordered by inchikey. ``viewer`` gates
@@ -1259,8 +1264,8 @@ class Services:
         return sorted(self._submissions.values(),
                       key=lambda s: (order.get(s["status"], 9), s["created_at"]))
 
-    def approve_submission(self, sid: str, admin: str, tag: Optional[str] = None,
-                           note: Optional[str] = None) -> dict:
+    def approve_submission(self, sid: str, admin: str, tag: str | None = None,
+                           note: str | None = None) -> dict:
         """Promote a pending submission's molecules private -> public under a tag,
         stamping provenance. The ONLY path (besides seed/import) to public."""
         from datetime import datetime
@@ -1275,7 +1280,7 @@ class Services:
             if m is not None:
                 m["visibility"] = "public"
                 if final_tag:
-                    m["tags"] = sorted(set((m.get("tags") or [])) | {final_tag})
+                    m["tags"] = sorted(set(m.get("tags") or []) | {final_tag})
             if self.store is not None:
                 try:
                     self.store.set_public(ik, final_tag or None)
@@ -1286,7 +1291,7 @@ class Services:
         self._persist_submissions()
         return s
 
-    def reject_submission(self, sid: str, admin: str, note: Optional[str] = None) -> dict:
+    def reject_submission(self, sid: str, admin: str, note: str | None = None) -> dict:
         """Decline a submission -- the contributor's molecules stay private (nothing
         deleted); they see the note and can fix + resubmit."""
         from datetime import datetime
@@ -1300,7 +1305,7 @@ class Services:
         self._persist_submissions()
         return s
 
-    def can_delete_molecule(self, inchikey: str, user: Optional[str]) -> bool:
+    def can_delete_molecule(self, inchikey: str, user: str | None) -> bool:
         """Admin deletes anything. A PRIVATE molecule is deletable only by its own
         contributor (staging is yours alone). A PUBLIC molecule: a no-data mistake
         anyone may clean up, but one with data is admin-only (protect the corpus)."""
@@ -1332,7 +1337,7 @@ class Services:
             if cid not in lst:
                 lst.append(cid)
 
-    def _calc_ids_for(self, inchikey: str) -> List[str]:
+    def _calc_ids_for(self, inchikey: str) -> list[str]:
         return list(self._calc_ids_by_ik.get(inchikey, []))
 
     @staticmethod
@@ -1352,8 +1357,8 @@ class Services:
 
     # --- calculations ---
     def submit_calculation(self, inchikey: str, engine: str, workflow: str,
-                           conformer_source: str = "rdkit", options: Optional[dict] = None,
-                           user: Optional[str] = None) -> JobRecord:
+                           conformer_source: str = "rdkit", options: dict | None = None,
+                           user: str | None = None) -> JobRecord:
         if inchikey not in self._molecules:
             raise MoleculeNotFound(inchikey)
         if engine not in self.known_engines:
@@ -1475,7 +1480,7 @@ class Services:
             out[engine] = entry
         return out
 
-    def validate_method_options(self, engine: str, opts: Optional[dict]) -> dict:
+    def validate_method_options(self, engine: str, opts: dict | None) -> dict:
         """Refuse options that can't be right before anything is queued. Returns a
         cleaned copy. ValueError carries a message for the user."""
         opts = {k: ("" if v is None else str(v)).strip() for k, v in (opts or {}).items()}
@@ -1503,9 +1508,9 @@ class Services:
                 raise ValueError("number of conformers must be between 1 and 50")
         return opts
 
-    def campaign_preflight(self, rows: "List[dict]", engine: str,
+    def campaign_preflight(self, rows: list[dict], engine: str,
                            conformer_source: str = "rdkit",
-                           options: Optional[dict] = None) -> dict:
+                           options: dict | None = None) -> dict:
         """Validate + summarize a batch WITHOUT submitting: valid/invalid/duplicate
         counts, the level of theory, and estimated work. This is the review screen
         the audit asked for -- 'never wait until submission to tell the user
@@ -1552,9 +1557,9 @@ class Services:
             "warnings": warnings,
         }
 
-    def submit_campaign(self, name: str, rows: "List[dict]", engine: str,
+    def submit_campaign(self, name: str | None, rows: list[dict], engine: str,
                         workflow: str = "single_point", conformer_source: str = "rdkit",
-                        options: Optional[dict] = None, owner: Optional[str] = None,
+                        options: dict | None = None, owner: str | None = None,
                         stage_private: bool = False) -> dict:
         """Create a campaign from parsed CSV rows ({smiles, name?, tags?}) and submit a
         calculation per molecule. Returns the campaign summary. Invalid SMILES are
@@ -1644,7 +1649,7 @@ class Services:
         except Exception:
             pass
 
-    def can_see_campaign(self, camp_id: str, user: Optional[str]) -> bool:
+    def can_see_campaign(self, camp_id: str, user: str | None) -> bool:
         """A campaign is its owner's (and an admin's). Its name, its molecules' SMILES
         and its failures are nobody else's business."""
         camp = self._campaigns.get(camp_id)
@@ -1656,11 +1661,11 @@ class Services:
             return self.anonymous_compute
         return camp.get("owner") == user
 
-    def list_campaigns_for(self, user: Optional[str]) -> "List[dict]":
+    def list_campaigns_for(self, user: str | None) -> list[dict]:
         """The viewer's campaigns: their own, or all of them for an admin."""
         return [c for c in self.list_campaigns() if self.can_see_campaign(c["id"], user)]
 
-    def list_campaigns(self, owner: Optional[str] = None) -> "List[dict]":
+    def list_campaigns(self, owner: str | None = None) -> list[dict]:
         camps = [c for c in self._campaigns.values() if owner is None or c.get("owner") == owner]
         return [self.campaign_summary(c["id"], attention_limit=0) for c in
                 sorted(camps, key=lambda c: c.get("created_at", ""), reverse=True)]
@@ -1879,7 +1884,7 @@ class Services:
                 n_ens = len(ensemble) or 1
                 per_conf_rows, energies, geoms = [], [], []
                 failure_kind, status = None, _JS.DONE
-                for ci, (xyz_text, mmff_e) in enumerate(ensemble):
+                for ci, (xyz_text, _mmff_e) in enumerate(ensemble):
                     _prog("geometry", 0.1 + 0.78 * (ci / n_ens),
                           f"Optimizing conformer {ci + 1}/{n_ens}")
                     record.status = _JS.RUNNING     # keep the row "running" across the ensemble
@@ -2022,7 +2027,7 @@ class Services:
         except Exception as exc:
             rec.detail = ((rec.detail or "") + f" · outputs not archived: {exc}").strip(" ·")
 
-    def calc_outputs(self, calc_id: str) -> Optional[bytes]:
+    def calc_outputs(self, calc_id: str) -> bytes | None:
         """The run's archived outputs (.tar.gz bytes), or None if none were kept."""
         rec = self._jobs.get(calc_id)
         key = rec.spec.metadata.get("outputs_blob") if rec is not None else None
@@ -2098,7 +2103,7 @@ class Services:
         return {"calculation": calc_id, "status": rec.status.value,
                 "failure_kind": rec.failure_kind, **entry}
 
-    def calculation_energy(self, calc_id: str) -> Optional[float]:
+    def calculation_energy(self, calc_id: str) -> float | None:
         return self._energy.get(calc_id)
 
     @staticmethod
@@ -2164,7 +2169,10 @@ class Services:
         if not conformers:
             return []
         try:
-            from ..featurize.geometry import geometric_descriptors, xyz_to_symbols_coords
+            from ..featurize.geometry import (
+                geometric_descriptors,
+                xyz_to_symbols_coords,
+            )
             sym, coords = xyz_to_symbols_coords(conformers[0]["xyz"])
             if len(sym) < 2:
                 return []
@@ -2226,7 +2234,7 @@ class Services:
             raise KeyError(calc_id)
         return self._descriptors_for(calc_id)
 
-    def calc_depiction(self, calc_id: str) -> Optional[dict]:
+    def calc_depiction(self, calc_id: str) -> dict | None:
         """2D depiction of the calc's GEOMETRY (not its SMILES) with per-atom draw
         coordinates. Rendering from the geometry keeps the atom order identical to
         the descriptor rows' ``atom_index``, so the UI can overlay clickable atoms
@@ -2282,7 +2290,7 @@ class Services:
             writer.writerow(r)
         return buf.getvalue()
 
-    def retry_calculation(self, calc_id: str, user: Optional[str] = None) -> dict:
+    def retry_calculation(self, calc_id: str, user: str | None = None) -> dict:
         """Re-queue one failed/incomplete calculation: reset to CREATED, clear the
         failure, bump the attempt count, and run it again on the caller's cluster.
         Returns the refreshed status row. Raises ValueError if not retryable."""
@@ -2493,11 +2501,11 @@ class Services:
         deployment. Mirrors app._require_compute."""
         return self.executor is not None or not self.engines
 
-    def viewer_for(self, user: Optional[str]) -> Optional[str]:
+    def viewer_for(self, user: str | None) -> str | None:
         """The visibility principal for a user: '*' (sees everything) for an admin."""
         return "*" if self.is_admin(user) else user
 
-    def calc_owner(self, rec) -> Optional[str]:
+    def calc_owner(self, rec) -> str | None:
         """Who a job belongs to: whoever submitted it, or the owner of its campaign."""
         m = rec.spec.metadata
         if m.get("submitted_by"):
@@ -2505,7 +2513,7 @@ class Services:
         camp = self._campaigns.get(m.get("campaign_id")) if m.get("campaign_id") else None
         return (camp or {}).get("owner")
 
-    def owns_calc(self, rec, user: Optional[str]) -> bool:
+    def owns_calc(self, rec, user: str | None) -> bool:
         """The job is the user's own, or the user is an admin. A job nobody owns (an
         anonymous run, or an imported one) belongs to everyone only on a deployment
         with shared compute -- an open single-lab box, where anonymous users submit.
@@ -2517,7 +2525,7 @@ class Services:
             return self.anonymous_compute
         return owner == user
 
-    def calc_visible(self, calc_id: str, user: Optional[str]) -> bool:
+    def calc_visible(self, calc_id: str, user: str | None) -> bool:
         rec = self._jobs.get(calc_id)
         if rec is None:
             return False
@@ -2528,12 +2536,12 @@ class Services:
         m = self._molecules.get(rec.spec.metadata.get("inchikey"))
         return m is not None and self._visible(m, user)
 
-    def require_calc_visible(self, calc_id: str, user: Optional[str]) -> None:
+    def require_calc_visible(self, calc_id: str, user: str | None) -> None:
         """KeyError (-> 404) unless the user may see this calculation."""
         if not self.calc_visible(calc_id, user):
             raise KeyError(calc_id)
 
-    def _viewer_row(self, cid: str, rec, user: Optional[str]) -> dict:
+    def _viewer_row(self, cid: str, rec, user: str | None) -> dict:
         row = self._calc_row(cid, rec)
         row["can_delete"] = self.can_delete_calculation(cid, user)
         if not self.owns_calc(rec, user):
@@ -2541,9 +2549,9 @@ class Services:
                 row[k] = None
         return row
 
-    def list_calculations(self, limit: Optional[int] = None,
-                          inchikey: Optional[str] = None,
-                          user: Optional[str] = None) -> List[dict]:
+    def list_calculations(self, limit: int | None = None,
+                          inchikey: str | None = None,
+                          user: str | None = None) -> list[dict]:
         """Calculations, most recent first. Bounded by ``limit`` (the corpus holds
         tens of thousands of legacy calcs, so the job queue must never fetch them
         all -- see calculations_summary for totals).
@@ -2564,7 +2572,7 @@ class Services:
         return [{**self._calc_row(c, r), "can_delete": self.can_delete_calculation(c, user)}
                 for c, r in reversed(pairs)]
 
-    def calculation_row(self, calc_id: str, user: Optional[str] = None) -> dict:
+    def calculation_row(self, calc_id: str, user: str | None = None) -> dict:
         """One calc's serialized row (for opening a detail without the full list).
         KeyError if there is no such calc OR the user may not see it."""
         rec = self._jobs.get(calc_id)
@@ -2572,7 +2580,7 @@ class Services:
             raise KeyError(calc_id)
         return self._viewer_row(calc_id, rec, user)
 
-    def calculations_summary(self, user: Optional[str] = None, scope: str = "mine") -> dict:
+    def calculations_summary(self, user: str | None = None, scope: str = "mine") -> dict:
         """Cheap totals, counted without serializing every row.
 
         scope='mine' (the job queue): the user's own jobs, everyone's for an admin.
@@ -2595,7 +2603,7 @@ class Services:
         done = counts.get("done", 0) + counts.get("uploaded", 0)
         return {"total": total, "done": done, "counts": dict(counts)}
 
-    def render_smiles_svg(self, smiles: str, highlights: Optional[dict] = None) -> str:
+    def render_smiles_svg(self, smiles: str, highlights: dict | None = None) -> str:
         """2D depiction of an arbitrary (possibly not-yet-saved) SMILES -- powers
         the live structure preview as the user types, and the structural
         difference map (``highlights`` = {atom_index: (r,g,b) 0-1}). Returns a
@@ -2627,7 +2635,7 @@ class Services:
         '<text x="160" y="120" text-anchor="middle" dominant-baseline="middle" '
         'font-family="sans-serif" font-size="13" fill="#94a3b8">structure unavailable</text></svg>')
 
-    def _render_svg(self, smiles: str, highlights: Optional[dict] = None) -> str:
+    def _render_svg(self, smiles: str, highlights: dict | None = None) -> str:
         """RDKit 2D depiction, or a neutral placeholder if drawing is unavailable.
         rdMolDraw2D links libXrender/libXext at import -- if the host lacks them
         (or the SMILES won't parse) we degrade to a placeholder instead of 500ing
@@ -2661,8 +2669,8 @@ class Services:
 
     # --- descriptor-matrix export (preset x conformer aggregation) ---
     def _export_chunk(self, group: list, aggregation: str, preset: str,
-                      per_mol: list, cols: set, method: "tuple" = (None, None),
-                      skipped: Optional[list] = None) -> None:
+                      per_mol: list, cols: set, method: tuple = (None, None),
+                      skipped: list | None = None) -> None:
         """Feature rows for one already-prefetched chunk (see export_descriptor_matrix)."""
         from ..featurize.descriptors import Descriptor
         from ..model.features import molecule_features
@@ -2698,9 +2706,9 @@ class Services:
 
     def export_descriptor_matrix(self, molecules: list, preset: str = "min_max",
                                  aggregation: str = "boltzmann", include_substructure: bool = False,
-                                 level_of_theory: Optional[str] = None,
-                                 conformer_source: Optional[str] = None,
-                                 stats: Optional[dict] = None):
+                                 level_of_theory: str | None = None,
+                                 conformer_source: str | None = None,
+                                 stats: dict | None = None):
         """Assemble a molecules x descriptors matrix for the queried set.
 
         Every molecule gets a row. One with no completed run (at the method, when
@@ -2752,7 +2760,7 @@ class Services:
         return columns, rows
 
     # --- batch structure export -------------------------------------------------
-    def _geometries_for(self, calc_ids: "List[str]") -> "Dict[str, list]":
+    def _geometries_for(self, calc_ids: list[str]) -> dict[str, list]:
         """Conformer geometries for many calcs: resident ones from memory, the rest in
         batched store queries (lazy corpus) -- NOT through the LRU, so a large export
         can't evict the working set."""
@@ -2771,7 +2779,7 @@ class Services:
         return out
 
     @staticmethod
-    def _xyz_frame(xyz: str, comment: str) -> Optional[str]:
+    def _xyz_frame(xyz: str, comment: str) -> str | None:
         """One XYZ frame with our provenance on its comment line."""
         lines = (xyz or "").strip("\n").splitlines()
         if len(lines) < 2:
@@ -2785,8 +2793,8 @@ class Services:
             return None
         return "\n".join([str(n), comment, *atoms]) + "\n"
 
-    def _export_calcs(self, molecules: list, level_of_theory: Optional[str] = None,
-                      conformer_source: Optional[str] = None) -> "Dict[str, str]":
+    def _export_calcs(self, molecules: list, level_of_theory: str | None = None,
+                      conformer_source: str | None = None) -> dict[str, str]:
         """inchikey -> the one run a file export uses for it: the newest completed run
         at one method -- the same run as the molecule's descriptor-CSV row."""
         chosen = {}
@@ -2801,8 +2809,8 @@ class Services:
                 chosen[m["inchikey"]] = cids[-1]       # newest (ids are in run order)
         return chosen
 
-    def outputs_plan(self, molecules: list, level_of_theory: Optional[str] = None,
-                     conformer_source: Optional[str] = None) -> "List[dict]":
+    def outputs_plan(self, molecules: list, level_of_theory: str | None = None,
+                     conformer_source: str | None = None) -> list[dict]:
         """Per selected molecule: the run a batch outputs export would use, and
         whether (and how big) its outputs are stored."""
         chosen = self._export_calcs(molecules, level_of_theory, conformer_source)
@@ -2815,7 +2823,7 @@ class Services:
                          "outputs_bytes": md.get("outputs_bytes") if md.get("outputs_blob") else None})
         return plan
 
-    def export_outputs(self, plan: "List[dict]", selection: str = "") -> "tuple":
+    def export_outputs(self, plan: list[dict], selection: str = "") -> tuple:
         """A zip of the planned runs' archived outputs -- outputs/<InChIKey>/<calc>.tar.gz
         (stored, not recompressed) plus manifest.csv and a README. Returns (spooled
         file at 0, stats)."""
@@ -2859,9 +2867,9 @@ class Services:
         buf.seek(0)
         return buf, {"n_files": n}
 
-    def export_structures(self, molecules: list, level_of_theory: Optional[str] = None,
-                          conformer_source: Optional[str] = None,
-                          conformers: str = "all", selection: str = "") -> "tuple":
+    def export_structures(self, molecules: list, level_of_theory: str | None = None,
+                          conformer_source: str | None = None,
+                          conformers: str = "all", selection: str = "") -> tuple:
         """A zip of the selection's 3D structures: ``structures/<inchikey>.xyz`` (every
         conformer as a frame, or the lowest-energy one), ``manifest.csv`` and a
         README. Per molecule it uses the same run the descriptor export does -- one
@@ -2949,7 +2957,7 @@ class Services:
     CORE_GEOM_CAP = int(os.environ.get("AQP_CORE_GEOM_CAP", "60"))
 
     @staticmethod
-    def _core_internal_coordinates(query) -> "List[tuple]":
+    def _core_internal_coordinates(query) -> list[tuple]:
         """The core's own bond distances, angles and dihedrals, as index tuples.
 
         Derived from the CORE's bond graph, not from any one molecule, so the same
@@ -2958,7 +2966,7 @@ class Services:
         """
         nbrs = {a.GetIdx(): [n.GetIdx() for n in a.GetNeighbors()]
                 for a in query.GetAtoms()}
-        coords: "List[tuple]" = []
+        coords: list[tuple] = []
         bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in query.GetBonds()]
         for i, j in bonds:
             coords.append(("distance", (i, j)))
@@ -2999,12 +3007,12 @@ class Services:
         return out
 
     @staticmethod
-    def _linear_stats(values) -> "tuple":
+    def _linear_stats(values) -> tuple:
         import numpy as np
         return round(float(np.mean(values)), 4), round(float(np.std(values)), 4)
 
     @staticmethod
-    def _angular_stats(values_deg) -> "tuple":
+    def _angular_stats(values_deg) -> tuple:
         """Circular mean and standard deviation, in degrees.
 
         Dihedrals wrap at +/-180, so the arithmetic mean is wrong: +179 and -179 are
@@ -3020,7 +3028,7 @@ class Services:
         std = float(np.degrees((-2.0 * np.log(r)) ** 0.5)) if r > 1e-12 else 180.0
         return round(mean, 4), round(min(std, 180.0), 4)
 
-    def _core_geometry_for(self, cid: Optional[str]):
+    def _core_geometry_for(self, cid: str | None):
         """(symbols, coords) of a calc's first conformer, or None."""
         from ..featurize.geometry import xyz_to_symbols_coords
 
@@ -3122,8 +3130,8 @@ class Services:
             return {k: v for k, v in feats.items() if not k.endswith("_mean")}
         return dict(feats)   # 'all'
 
-    def dataset_methods(self, molecules: list, level_of_theory: Optional[str] = None,
-                        conformer_source: Optional[str] = None) -> dict:
+    def dataset_methods(self, molecules: list, level_of_theory: str | None = None,
+                        conformer_source: str | None = None) -> dict:
         """Distinct (level_of_theory, conformer_source) combinations across the
         selection's calculations -- powers the dataset-completeness indicator.
         A dataset is only sound for cross-molecule feature analysis when every
@@ -3172,9 +3180,9 @@ class Services:
                 "recorded": bool(lots or confs),
                 "complete": bool(lots) and len(lots) == 1 and len(confs) <= 1}
 
-    def substructure_features(self, molecules: list, smarts: Optional[str] = None,
-                              level_of_theory: Optional[str] = None,
-                              conformer_source: Optional[str] = None) -> dict:
+    def substructure_features(self, molecules: list, smarts: str | None = None,
+                              level_of_theory: str | None = None,
+                              conformer_source: str | None = None) -> dict:
         """Common-substructure atomic features (roadmap: MCS core + Get_Properties).
 
         Finds the dataset's maximum common substructure (or uses an explicit
@@ -3273,7 +3281,7 @@ class Services:
         self._mcs_cache[ckey] = out
         return out
 
-    def series_comparison(self, molecules: list, smarts: Optional[str] = None) -> dict:
+    def series_comparison(self, molecules: list, smarts: str | None = None) -> dict:
         """Per-molecule atomic descriptors aligned to the shared MCS core -- the
         data behind the molecular-series difference map.
 
@@ -3363,7 +3371,7 @@ class Services:
         self._mcs_cache[ckey] = out
         return out
 
-    def substructure_depiction(self, smarts: str) -> Optional[dict]:
+    def substructure_depiction(self, smarts: str) -> dict | None:
         """2D depiction of a core SMARTS with per-atom draw coordinates.
 
         The atom order of ``MolFromSmarts`` is the core-POSITION order used by
@@ -3417,7 +3425,7 @@ class Services:
 
     def analyze_dataset(self, molecules: list, preset: str = "all",
                         aggregation: str = "mean", corr_threshold: float = 0.95,
-                        n_neighbors: Optional[int] = None) -> dict:
+                        n_neighbors: int | None = None) -> dict:
         """Feature analytics over the queried molecules' descriptor matrix.
 
         Bounded + cached (scaling.md P3): above AQP_ANALYTICS_CAP molecules a
@@ -3425,6 +3433,7 @@ class Services:
         is memoized by (selection, params) so a standing dataset -- e.g. a tag on
         the 58k corpus -- is only computed once."""
         import hashlib
+
         import numpy as np
 
         from ..analytics import analyze_matrix
@@ -3489,7 +3498,7 @@ class Services:
         self._persist_users()
         return token
 
-    def needs_terms(self, username: Optional[str]) -> bool:
+    def needs_terms(self, username: str | None) -> bool:
         """A signed-in user who hasn't accepted the CURRENT agreement (an account from
         before it existed, or from before its last revision)."""
         return username is not None and self._users.exists(username) \
@@ -3501,7 +3510,7 @@ class Services:
         self._users.accept_terms(username, version)
         self._persist_users()
 
-    def terms_status(self, username: Optional[str]) -> dict:
+    def terms_status(self, username: str | None) -> dict:
         return {"terms_version": TERMS_VERSION,
                 "accepted_terms_version": self._users.terms_version(username),
                 "terms_accepted_at": self._users.terms_accepted_at(username),
@@ -3514,7 +3523,7 @@ class Services:
         for u in self._admin_users:
             self._users.set_admin(u, True)
 
-    def is_admin(self, username: Optional[str]) -> bool:
+    def is_admin(self, username: str | None) -> bool:
         """True if the deployment is in admin mode, or the user is a named admin."""
         return self._admin_mode or self._users.is_admin(username)
 
@@ -3523,7 +3532,7 @@ class Services:
         self._persist_users()
         return token
 
-    def user_for_token(self, token: Optional[str]) -> Optional[str]:
+    def user_for_token(self, token: str | None) -> str | None:
         return self._users.user_for_token(token)
 
     # --- projects / folders (owner + sharing + public) ---
@@ -3536,13 +3545,13 @@ class Services:
         self._persist_projects()
         return self._project_view(proj)
 
-    def _can_access(self, proj: dict, user: Optional[str]) -> bool:
+    def _can_access(self, proj: dict, user: str | None) -> bool:
         # an admin sees every project, private ones included (read, not write)
         return proj["is_public"] or (user is not None and (
             user == proj["owner"] or user in proj["shared_with"] or self.is_admin(user)))
 
     @staticmethod
-    def _can_write(proj: dict, user: Optional[str]) -> bool:
+    def _can_write(proj: dict, user: str | None) -> bool:
         return user is not None and (user == proj["owner"] or user in proj["shared_with"])
 
     def _project_view(self, proj: dict) -> dict:
@@ -3550,11 +3559,11 @@ class Services:
                 "is_public": proj["is_public"], "shared_with": sorted(proj["shared_with"]),
                 "molecules": sorted(proj["molecules"]), "n_molecules": len(proj["molecules"])}
 
-    def list_projects(self, user: Optional[str]) -> list:
+    def list_projects(self, user: str | None) -> list:
         return [self._project_view(p) for p in self._projects.values()
                 if self._can_access(p, user)]
 
-    def get_project(self, pid: str, user: Optional[str]) -> dict:
+    def get_project(self, pid: str, user: str | None) -> dict:
         proj = self._projects.get(pid)
         if proj is None or not self._can_access(proj, user):
             raise ProjectNotFound(pid)            # hide existence of inaccessible projects
@@ -3567,7 +3576,7 @@ class Services:
                                     and self._visible(self._molecules[ik], viewer)]
         return view
 
-    def add_molecules_to_project(self, pid: str, user: str, rows: "List[dict]") -> dict:
+    def add_molecules_to_project(self, pid: str, user: str, rows: list[dict]) -> dict:
         """Bulk-load a project from parsed CSV rows ({smiles, name?, tags?}).
         Molecules are created if new. Invalid SMILES are skipped and reported, so
         one bad row never loses the rest of the upload."""
@@ -3604,7 +3613,7 @@ class Services:
         proj = self._projects.get(pid)
         return bool(proj) and not proj["is_public"]
 
-    def project_campaign_rows(self, pid: str, user: Optional[str]) -> "List[dict]":
+    def project_campaign_rows(self, pid: str, user: str | None) -> list[dict]:
         """The project's molecules as campaign rows -- this is what makes
         'run a campaign from this project' just a campaign. Raises ProjectNotFound."""
         proj = self._projects.get(pid)
@@ -3658,7 +3667,7 @@ class Services:
         self._persist_campaigns()
         return {"deleted": camp_id, "name": camp.get("name"), "calculations": removed}
 
-    def can_delete_project(self, pid: str, user: Optional[str]) -> bool:
+    def can_delete_project(self, pid: str, user: str | None) -> bool:
         """Your own folder is yours to discard; an admin can clear any. Being
         shared with a project (or it being public) does not confer deletion."""
         proj = self._projects.get(pid)
@@ -3701,11 +3710,11 @@ class Services:
 
     # --- models / prediction ---
     def register_model(self, target: str, model: BootstrapEnsembleRegressor,
-                       feature_names: List[str], record: ModelRecord) -> None:
+                       feature_names: list[str], record: ModelRecord) -> None:
         self._registry.register(record)
         self._models[target] = _FittedModel(model, list(feature_names), record)
 
-    def predict(self, target: str, features: Dict[str, float]) -> Tuple[float, float, ModelRecord]:
+    def predict(self, target: str, features: dict[str, float]) -> tuple[float, float, ModelRecord]:
         fitted = self._models.get(target)
         if fitted is None:
             raise ModelNotFound(target)
@@ -3775,7 +3784,7 @@ class Services:
                             aggregation: str = "mean", split: str = "scaffold",
                             test_frac: float = 0.25, cv_folds: int = 5, alpha: float = 1.0,
                             n_estimators: int = 25, seed: int = 0,
-                            target_values: Optional[dict] = None) -> dict:
+                            target_values: dict | None = None) -> dict:
         """Train a property model on the dataset descriptor matrix.
 
         Target is either a descriptor column (learned from the other columns) or a

@@ -5,8 +5,8 @@ are unit-tested directly. Used by ``compare.py`` to assemble a benchmark report.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
 
 import numpy as np
 
@@ -16,11 +16,11 @@ class ParityStats:
     """Agreement between a reference series and a candidate series."""
 
     n: int
-    mae: Optional[float] = None          # mean absolute error
-    rmse: Optional[float] = None         # root-mean-square error
-    bias: Optional[float] = None         # mean signed error (candidate - reference)
-    max_abs_error: Optional[float] = None
-    pearson_r: Optional[float] = None     # linear correlation (None if n < 2 or degenerate)
+    mae: float | None = None          # mean absolute error
+    rmse: float | None = None         # root-mean-square error
+    bias: float | None = None         # mean signed error (candidate - reference)
+    max_abs_error: float | None = None
+    pearson_r: float | None = None     # linear correlation (None if n < 2 or degenerate)
 
 
 def parity_stats(reference: Sequence[float], candidate: Sequence[float]) -> ParityStats:
@@ -47,7 +47,7 @@ def parity_stats(reference: Sequence[float], candidate: Sequence[float]) -> Pari
     return stats
 
 
-def relative_to_min(values: Sequence[float]) -> List[float]:
+def relative_to_min(values: Sequence[float]) -> list[float]:
     """Shift a series so its minimum is 0 -- for comparing *relative* conformer
     energies across methods (absolute energies aren't comparable between DFT and
     an MLIP, but the spacing between conformers is what matters)."""

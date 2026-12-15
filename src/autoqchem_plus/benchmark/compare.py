@@ -18,8 +18,8 @@ Inputs are plain Descriptor objects / numpy arrays (from ``featurize`` and
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -34,7 +34,7 @@ class PromotionThresholds:
     r_min: float = 0.95            # minimum Pearson correlation vs DFT
     mae_max: float = float("inf")  # maximum mean-absolute error (units of the descriptor)
     #: optional per-descriptor-name overrides of mae_max
-    mae_max_by_name: Dict[str, float] = field(default_factory=dict)
+    mae_max_by_name: dict[str, float] = field(default_factory=dict)
 
     def passes(self, name: str, stats: ParityStats) -> bool:
         if stats.n < 2 or stats.pearson_r is None or stats.mae is None:
@@ -54,20 +54,20 @@ class DescriptorAgreement:
 @dataclass
 class GeometryParity:
     n: int
-    mean_rmsd: Optional[float] = None
-    median_rmsd: Optional[float] = None
-    max_rmsd: Optional[float] = None
+    mean_rmsd: float | None = None
+    median_rmsd: float | None = None
+    max_rmsd: float | None = None
 
 
 @dataclass
 class BenchmarkReport:
     reference_method: str
     candidate_method: str
-    geometry: Optional[GeometryParity] = None
-    energy: Optional[ParityStats] = None
-    descriptors: List[DescriptorAgreement] = field(default_factory=list)
+    geometry: GeometryParity | None = None
+    energy: ParityStats | None = None
+    descriptors: list[DescriptorAgreement] = field(default_factory=list)
 
-    def promoted_descriptors(self) -> List[str]:
+    def promoted_descriptors(self) -> list[str]:
         return [d.name for d in self.descriptors if d.promoted]
 
     def summary(self) -> dict:
@@ -84,14 +84,14 @@ class BenchmarkReport:
         }
 
 
-def _key(d: Descriptor) -> Tuple[str, str, Optional[int]]:
+def _key(d: Descriptor) -> tuple[str, str, int | None]:
     return (d.name, d.scope, d.atom_index)
 
 
 def compare_descriptors(
-    matched_pairs: Iterable[Tuple[List[Descriptor], List[Descriptor]]],
-    thresholds: Optional[PromotionThresholds] = None,
-) -> List[DescriptorAgreement]:
+    matched_pairs: Iterable[tuple[list[Descriptor], list[Descriptor]]],
+    thresholds: PromotionThresholds | None = None,
+) -> list[DescriptorAgreement]:
     """Per-descriptor-family agreement across matched (reference, candidate) sets.
 
     Each element of ``matched_pairs`` is one matched conformer: the reference
@@ -100,7 +100,7 @@ def compare_descriptors(
     pooled across all conformers per (name, scope).
     """
     thresholds = thresholds or PromotionThresholds()
-    pooled: Dict[Tuple[str, str], Tuple[List[float], List[float]]] = {}
+    pooled: dict[tuple[str, str], tuple[list[float], list[float]]] = {}
 
     for ref_list, cand_list in matched_pairs:
         rmap = {_key(d): d.value for d in ref_list if d.value is not None}
@@ -111,7 +111,7 @@ def compare_descriptors(
             refs.append(rmap[k])
             cands.append(cmap[k])
 
-    agreements: List[DescriptorAgreement] = []
+    agreements: list[DescriptorAgreement] = []
     for (name, scope), (refs, cands) in sorted(pooled.items()):
         stats = parity_stats(refs, cands)
         agreements.append(DescriptorAgreement(
@@ -122,7 +122,7 @@ def compare_descriptors(
 
 
 def geometry_parity(
-    matched_geometries: Iterable[Tuple[np.ndarray, np.ndarray]],
+    matched_geometries: Iterable[tuple[np.ndarray, np.ndarray]],
 ) -> GeometryParity:
     """Kabsch-RMSD summary over matched (reference, candidate) geometries."""
     rmsds = [kabsch_rmsd(ref, cand) for ref, cand in matched_geometries]
@@ -138,7 +138,7 @@ def geometry_parity(
 
 
 def energy_parity(
-    matched_energy_lists: Iterable[Tuple[List[float], List[float]]],
+    matched_energy_lists: Iterable[tuple[list[float], list[float]]],
 ) -> ParityStats:
     """Parity of *relative* conformer energies.
 
@@ -146,8 +146,8 @@ def energy_parity(
     conformer set (same ordering). Energies are made relative-to-min *within*
     each molecule (absolute DFT vs MLIP energies aren't comparable), then pooled.
     """
-    ref_all: List[float] = []
-    cand_all: List[float] = []
+    ref_all: list[float] = []
+    cand_all: list[float] = []
     for ref_energies, cand_energies in matched_energy_lists:
         if len(ref_energies) != len(cand_energies):
             raise ValueError("reference and candidate energy lists must align")
@@ -160,10 +160,10 @@ def build_report(
     reference_method: str,
     candidate_method: str,
     *,
-    matched_descriptors: Optional[Iterable[Tuple[List[Descriptor], List[Descriptor]]]] = None,
-    matched_geometries: Optional[Iterable[Tuple[np.ndarray, np.ndarray]]] = None,
-    matched_energies: Optional[Iterable[Tuple[List[float], List[float]]]] = None,
-    thresholds: Optional[PromotionThresholds] = None,
+    matched_descriptors: Iterable[tuple[list[Descriptor], list[Descriptor]]] | None = None,
+    matched_geometries: Iterable[tuple[np.ndarray, np.ndarray]] | None = None,
+    matched_energies: Iterable[tuple[list[float], list[float]]] | None = None,
+    thresholds: PromotionThresholds | None = None,
 ) -> BenchmarkReport:
     """One call to assemble the full DFT-vs-MLIP report from matched data."""
     report = BenchmarkReport(reference_method=reference_method,

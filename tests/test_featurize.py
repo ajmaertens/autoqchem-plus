@@ -14,7 +14,6 @@ from autoqchem_plus.featurize.descriptors import (
     frontier_orbitals,
 )
 
-
 # --- pure descriptor math -------------------------------------------------
 
 def test_frontier_orbitals_restricted():
@@ -206,7 +205,10 @@ def test_descriptors_electronic_spectroscopic_thermo():
 def test_gaussian_log_extended_descriptors():
     """auto-qchem parity: APT charges, NBO decomposition, NMR anisotropy."""
     from autoqchem_plus.featurize.gaussian_log import (
-        parse_apt_charges, parse_nmr_anisotropy, parse_npa_decomposition)
+        parse_apt_charges,
+        parse_nmr_anisotropy,
+        parse_npa_decomposition,
+    )
     apt = parse_apt_charges(" APT charges:\n               1\n"
                             "     1  C    0.500943\n     2  O   -0.584564\n")
     assert apt[0] == ("C", pytest.approx(0.500943))
@@ -225,6 +227,7 @@ def test_gaussian_log_extended_descriptors():
 def test_buried_sterimol_measure():
     pytest.importorskip("morfeus")
     import numpy as np
+
     from autoqchem_plus.featurize.geometry import measure
     sym = ["C", "C", "H", "H", "H", "H", "H", "H"]
     c = np.array([[0, 0, 0], [1.53, 0, 0], [-0.4, 1.0, 0], [-0.4, -0.5, 0.87],
@@ -236,6 +239,7 @@ def test_buried_sterimol_measure():
 
 def test_plane_angle_measurement():
     import numpy as np
+
     from autoqchem_plus.featurize.geometry import measure
     # xy-plane (0,1,2) vs xz-plane (3,4,5) -> 90 degrees
     coords = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0],
@@ -283,7 +287,9 @@ def test_orca_log_parser():
 def test_gaussian_log_chelpg_nmr_fallback():
     """CHelpG + GIAO NMR recovered by regex when cclib drops them (chained logs)."""
     from autoqchem_plus.featurize.gaussian_log import (
-        parse_chelpg_charges, parse_nmr_isotropic)
+        parse_chelpg_charges,
+        parse_nmr_isotropic,
+    )
     text = (
         " Charges from ESP fit, RMS=   0.00236 RRMS=   0.15394:\n"
         " ESP charges:\n"
@@ -310,7 +316,12 @@ def test_gaussian_log_chelpg_nmr_fallback():
 def test_geometric_descriptors_vbur():
     pytest.importorskip("morfeus")
     import numpy as np
-    from autoqchem_plus.featurize.geometry import buried_volumes, sterimol, geometric_descriptors
+
+    from autoqchem_plus.featurize.geometry import (
+        buried_volumes,
+        geometric_descriptors,
+        sterimol,
+    )
     sym = ["C", "H", "H", "H", "H"]
     coord = np.array([[0, 0, 0], [0.629, 0.629, 0.629], [-0.629, -0.629, 0.629],
                       [-0.629, 0.629, -0.629], [0.629, -0.629, -0.629]])
@@ -334,8 +345,13 @@ def test_geometric_descriptors_vbur():
 def test_internal_coordinates_and_measure():
     import numpy as np
     import pytest as _pytest
+
     from autoqchem_plus.featurize.geometry import (
-        bond_angle, bond_distance, dihedral, measure)
+        bond_angle,
+        bond_distance,
+        dihedral,
+        measure,
+    )
     coords = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]], dtype=float)
     assert abs(bond_distance(coords, 0, 1) - 1.0) < 1e-9
     assert abs(bond_angle(coords, 0, 1, 2) - 90.0) < 1e-6

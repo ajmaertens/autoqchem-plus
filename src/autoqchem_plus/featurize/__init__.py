@@ -8,7 +8,7 @@ Public API:
 See ``extractor.py`` for the cclib glue and ``descriptors.py`` for the
 (unit-tested, engine-independent) descriptor math.
 """
-from .descriptors import Descriptor, EV_PER_HARTREE
+from .descriptors import EV_PER_HARTREE, Descriptor
 from .extractor import ExtractionResult, descriptors_from_ccdata, extract
 
 __all__ = [

@@ -9,25 +9,23 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Optional
 
 from ..execute import JobResult, JobSpec
-from .base import Engine, EngineOutput
-from .inputs import read_xyz
 
 # "SCF Done:  E(RPBE1PBE) =  -76.3255743200     A.U. after ..."
-from .base import DFT_WALLTIME
+from .base import DFT_WALLTIME, Engine, EngineOutput
+from .inputs import read_xyz
 
 SCF_DONE_RE = re.compile(r"SCF Done:\s+E\(\S+\)\s*=\s*(-?\d+\.\d+)")
 
 
-def parse_energy(log_text: str) -> Optional[float]:
+def parse_energy(log_text: str) -> float | None:
     """Last 'SCF Done' energy (Hartree) from a Gaussian log, or None."""
     matches = list(SCF_DONE_RE.finditer(log_text))
     return float(matches[-1].group(1)) if matches else None
 
 
-def _scrf(solvent: Optional[str], solvation: Optional[str]) -> str:
+def _scrf(solvent: str | None, solvation: str | None) -> str:
     """SCRF keyword for implicit solvation, e.g. ' scrf=(SMD,solvent=Water)'."""
     if not solvent:
         return ""
@@ -62,7 +60,7 @@ _DISPLAY_SOLVENT = {"DICHLOROMETHANE": "DCM", "CH2CL2": "DCM", "DCM": "DCM",
                     "ACETONE": "acetone"}
 
 
-def _disp(tok: Optional[str], table: dict) -> Optional[str]:
+def _disp(tok: str | None, table: dict) -> str | None:
     return table.get(tok.upper(), tok) if tok else tok
 
 
@@ -78,14 +76,14 @@ _G16_METHOD = {"WB97-XD": "wB97XD", "WB97X-D": "wB97XD", "WB97X-D3": "wB97XD",
                "WB97XD": "wB97XD"}
 
 
-def to_gaussian_keywords(method: Optional[str], basis: Optional[str]) -> "tuple":
+def to_gaussian_keywords(method: str | None, basis: str | None) -> tuple:
     """Translate canonical method/basis spellings into Gaussian's own keywords."""
     return (_G16_METHOD.get((method or "").upper(), method),
             _G16_BASIS.get((basis or "").upper(), basis))
 
 
-def level_of_theory(method: str, opt_basis: str, *, sp_basis: Optional[str] = None,
-                    solvent: Optional[str] = None, solvation: Optional[str] = None,
+def level_of_theory(method: str, opt_basis: str, *, sp_basis: str | None = None,
+                    solvent: str | None = None, solvation: str | None = None,
                     linked: bool = False) -> str:
     """Human-readable level of theory, e.g. ``wB97-XD/def2-TZVPP/SMD(DCM)//wB97-XD/def2-SVP``.
 
@@ -104,8 +102,8 @@ def level_of_theory(method: str, opt_basis: str, *, sp_basis: Optional[str] = No
 
 
 def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = False,
-                nmr: bool = False, pop: Optional[str] = None,
-                solvent: Optional[str] = None, solvation: Optional[str] = None) -> str:
+                nmr: bool = False, pop: str | None = None,
+                solvent: str | None = None, solvation: str | None = None) -> str:
     """Gaussian route line. ``pop`` is a comma-list, e.g. 'nbo,chelpg,hirshfeld'.
 
     A property job is typically ``Opt Freq pop=(nbo,chelpg,hirshfeld)`` (optimized
@@ -128,8 +126,8 @@ def build_route(method: str, basis: str, *, opt: bool = False, freq: bool = Fals
 def write_gaussian_input(path: str, atoms, method: str, basis: str,
                          charge: int = 0, mult: int = 1, mem: str = "2GB", nproc: int = 1,
                          *, opt: bool = False, freq: bool = False, nmr: bool = False,
-                         pop: Optional[str] = None, solvent: Optional[str] = None,
-                         solvation: Optional[str] = None) -> None:
+                         pop: str | None = None, solvent: str | None = None,
+                         solvation: str | None = None) -> None:
     route = build_route(method, basis, opt=opt, freq=freq, nmr=nmr, pop=pop,
                         solvent=solvent, solvation=solvation)
     lines = [f"%mem={mem}", f"%nprocshared={nproc}", route,
@@ -145,7 +143,7 @@ def write_linked_gaussian_input(path: str, atoms, *, method: str = "PBE1PBE",
                                 charge: int = 0, mult: int = 1, mem: str = "4GB", nproc: int = 4,
                                 pop: str = "nbo,chelpg,hirshfeld", tddft: bool = True,
                                 nmr: bool = True, nstates: int = 10,
-                                solvent: Optional[str] = None, solvation: Optional[str] = None,
+                                solvent: str | None = None, solvation: str | None = None,
                                 optimize: bool = True) -> None:
     """A chained (``--Link1--``) Gaussian job, like the original auto-qchem workflow:
 
@@ -200,9 +198,9 @@ class GaussianEngine(Engine):
     def __init__(self, binary: str = "g16", method: str = "wB97XD",
                  basis: str = "def2SVP", mem: str = "2GB", nproc: int = 1,
                  opt: bool = False, freq: bool = False, nmr: bool = False,
-                 pop: Optional[str] = None, properties: bool = False,
+                 pop: str | None = None, properties: bool = False,
                  linked: bool = False, sp_basis: str = "def2TZVPP",
-                 solvent: Optional[str] = "dichloromethane", solvation: Optional[str] = "SMD",
+                 solvent: str | None = "dichloromethane", solvation: str | None = "SMD",
                  tddft: bool = True, slot_mem: str = "6G", walltime: str = DFT_WALLTIME):
         self.binary = binary
         self.method = method
@@ -227,12 +225,12 @@ class GaussianEngine(Engine):
         self.nmr = nmr
         self.pop = pop
 
-    def build_jobspec(self, input_xyz: str, workdir: str, *, method: Optional[str] = None,
-                      basis: Optional[str] = None, charge: int = 0, mult: int = 1,
-                      opt: Optional[bool] = None, freq: Optional[bool] = None,
-                      nmr: Optional[bool] = None, pop: Optional[str] = None,
-                      solvent: Optional[str] = None, solvation: Optional[str] = None,
-                      sp_basis: Optional[str] = None, optimize: Optional[bool] = None,
+    def build_jobspec(self, input_xyz: str, workdir: str, *, method: str | None = None,
+                      basis: str | None = None, charge: int = 0, mult: int = 1,
+                      opt: bool | None = None, freq: bool | None = None,
+                      nmr: bool | None = None, pop: str | None = None,
+                      solvent: str | None = None, solvation: str | None = None,
+                      sp_basis: str | None = None, optimize: bool | None = None,
                       **_) -> JobSpec:
         """Per-run ``sp_basis`` / ``optimize`` override the engine's defaults for this
         job only (the engine instance is shared by every concurrent run). An empty

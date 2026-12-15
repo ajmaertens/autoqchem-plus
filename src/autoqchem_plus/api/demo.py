@@ -223,7 +223,7 @@ def _default_store():
     for i in range(attempts):
         try:
             return SqlStore(url)
-        except Exception as exc:                        # noqa: BLE001 -- reported below
+        except Exception as exc:
             last = exc
             if i < attempts - 1:
                 time.sleep(min(2 ** i, 15))

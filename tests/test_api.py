@@ -7,13 +7,12 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from fastapi.testclient import TestClient      # noqa: E402
+from fastapi.testclient import TestClient
 
-from autoqchem_plus.api.app import create_app   # noqa: E402
-from autoqchem_plus.api.services import Services  # noqa: E402
-from autoqchem_plus.model import BootstrapEnsembleRegressor  # noqa: E402
-from autoqchem_plus.model.registry import ModelRecord         # noqa: E402
-
+from autoqchem_plus.api.app import create_app
+from autoqchem_plus.api.services import Services
+from autoqchem_plus.model import BootstrapEnsembleRegressor
+from autoqchem_plus.model.registry import ModelRecord
 
 #: analysis + property prediction are opt-in (services.OPTIONAL_FEATURES); tests that
 #: exercise them say so, which also keeps them running in CI while the UI is parked.
@@ -338,8 +337,9 @@ def test_common_substructure_features():
 
 
 def test_series_comparison_aligns_per_molecule_core_values():
-    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
     from rdkit import Chem
+
+    from autoqchem_plus.execute import JobRecord, JobSpec, JobStatus
     services = Services(features=OPT_FEATURES)
     # a small alcohol series sharing a C-C-O core; give each its own O charge
     data = [("CCO", -0.40), ("CCCO", -0.42), ("CCCCO", -0.41)]
@@ -491,7 +491,7 @@ def test_conformers_boltzmann_populations():
                                  {"energy_h": -154.095, "xyz": xyz}]
     client = TestClient(create_app(services))
     confs = client.get(f"/calculations/{cid}/conformers").json()["conformers"]
-    assert [c["rel_energy_kcal"] for c in confs][0] == 0.0          # lowest is the reference
+    assert next(c["rel_energy_kcal"] for c in confs) == 0.0          # lowest is the reference
     ws = [c["boltzmann_weight"] for c in confs]
     assert abs(sum(ws) - 1.0) < 0.01 and ws[0] > ws[1] > ws[2]      # ~1 (4-dp display rounding); lowest dominates
     # single conformer -> it IS the whole ensemble, so population 1.0 (it used
@@ -574,9 +574,12 @@ def test_predict_missing_model_404_and_missing_features_422():
 # --- execution wiring: submit -> run -> energy (no cluster; LocalExecutor + stub) ---
 
 def test_submit_runs_and_surfaces_energy_without_racing():
-    import sys, os, time
-    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    import os
+    import sys
+    import time
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
 
     class StubEngine(Engine):
         name = "xtb"
@@ -629,9 +632,12 @@ def test_list_calculations_and_molecule_svg():
 
 def test_descriptor_pipeline_end_to_end(tmp_path):
     """submit -> run (stub 'gaussian' that emits a real .log) -> descriptors served."""
-    import os, sys, time
-    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    import os
+    import sys
+    import time
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
 
     fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
 
@@ -682,9 +688,12 @@ def test_extract_descriptors_graceful_without_log():
 
 def test_conformers_endpoint_end_to_end():
     """A CREST-like stub emits the bundled ensemble -> /conformers returns them."""
-    import os, sys, time
-    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    import os
+    import sys
+    import time
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
 
     ensemble = os.path.join(os.path.dirname(__file__), "..", "src", "autoqchem_plus",
                             "api", "samples", "crest_ensemble.xyz")
@@ -735,9 +744,12 @@ def test_tags_and_dataset_query():
 
 
 def test_export_descriptor_matrix(tmp_path):
-    import os, sys, time
-    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    import os
+    import sys
+    import time
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
     fixture = os.path.join(os.path.dirname(__file__), "fixtures", "g16_water.log")
 
     class StubGaussian(Engine):
@@ -799,9 +811,11 @@ def test_services_with_sqlstore_persists_molecules(tmp_path):
 def test_campaign_batch_upload_and_progress():
     """CSV batch upload -> a campaign that submits one calc per molecule, tracks
     aggregate progress, and surfaces failed jobs for retry."""
-    import sys, time
-    from autoqchem_plus.execute import LocalExecutor, JobSpec
+    import sys
+    import time
+
     from autoqchem_plus.engines.base import Engine, EngineOutput
+    from autoqchem_plus.execute import JobSpec, LocalExecutor
 
     class StubMLIP(Engine):
         name, kind, descriptor_log = "mlip", "mlip", None
@@ -1114,6 +1128,7 @@ def test_executor_for_builds_per_user_cluster(monkeypatch):
     (right host/user/identity), cached so ControlMaster stays warm."""
     monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
     import os
+
     from autoqchem_plus.execute.remote import SGEExecutor
     services = Services()                                # no app-wide executor
     assert services.executor_for("nobody") is None       # no profile, no default -> None
@@ -1559,8 +1574,9 @@ def test_prefetch_descriptors_batches_and_keeps_conformers_loadable(tmp_path):
 
 def test_conformers_xyz_download():
     """The Molecule page offers XYZ (what QM tooling reads) instead of SDF."""
-    from autoqchem_plus.persistence.store import SqlStore
     import tempfile
+
+    from autoqchem_plus.persistence.store import SqlStore
 
     store = SqlStore(f"sqlite:///{tempfile.mkdtemp()}/x.db")
     store.upsert_molecule("IK1", "CCO", formula="C2H6O")
@@ -1997,7 +2013,7 @@ def test_calc_row_carries_its_provenance():
     ik = client.get("/molecules").json()[0]["inchikey"]
     services.submit_calculation(ik, "xtb", "single_point", user="alice")
     mine = {"Authorization": f"Bearer {atok}"}
-    row = [r for r in client.get("/calculations", headers=mine).json() if r["inchikey"] == ik][0]
+    row = next(r for r in client.get("/calculations", headers=mine).json() if r["inchikey"] == ik)
     assert row["submitted_by"] == "alice"
     assert row["campaign"] is None and row["campaign_id"] is None
     assert row["tags"] == ["demo"]
@@ -2182,8 +2198,9 @@ def test_status_is_not_running_until_work_reaches_the_cluster():
                            command=[sys.executable, "-c", "print('TOTAL ENERGY  -5.07 Eh')"])
 
         def parse(self, result, workdir):
-            from autoqchem_plus.engines.xtb import parse_energy
             import os
+
+            from autoqchem_plus.engines.xtb import parse_energy
             t = (open(result.stdout_path).read()
                  if result.stdout_path and os.path.isfile(result.stdout_path) else "")
             return EngineOutput(engine="xtb", energy_h=parse_energy(t))

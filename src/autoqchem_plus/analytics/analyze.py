@@ -9,7 +9,7 @@ clustering when installed, falling back to PCA + KMeans otherwise.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -24,7 +24,7 @@ def correlation_matrix(X: np.ndarray) -> np.ndarray:
 
 
 def near_constant_features(X: np.ndarray, names: Sequence[str],
-                           rel_threshold: float = 1e-4) -> List[str]:
+                           rel_threshold: float = 1e-4) -> list[str]:
     """Features whose spread is negligible relative to their scale."""
     out = []
     for j, name in enumerate(names):
@@ -37,11 +37,11 @@ def near_constant_features(X: np.ndarray, names: Sequence[str],
 
 
 def prune_correlated(X: np.ndarray, names: Sequence[str],
-                     threshold: float = 0.95) -> "tuple[List[str], List[str]]":
+                     threshold: float = 0.95) -> tuple[list[str], list[str]]:
     """Greedily drop features correlated above ``threshold`` with a kept feature."""
     corr = np.abs(correlation_matrix(X))
     kept, dropped = [], []
-    kept_idx: List[int] = []
+    kept_idx: list[int] = []
     for j in range(len(names)):
         if any(corr[j, k] > threshold for k in kept_idx):
             dropped.append(names[j])
@@ -52,7 +52,7 @@ def prune_correlated(X: np.ndarray, names: Sequence[str],
 
 
 def feature_importance(X: np.ndarray, y: Sequence[float],
-                       names: Sequence[str]) -> List["tuple[str, float]"]:
+                       names: Sequence[str]) -> list[tuple[str, float]]:
     """Mutual-information importance of each feature w.r.t. a target y."""
     from sklearn.feature_selection import mutual_info_regression
 
@@ -60,11 +60,14 @@ def feature_importance(X: np.ndarray, y: Sequence[float],
     return sorted(zip(names, (float(s) for s in scores)), key=lambda t: t[1], reverse=True)
 
 
-def choose_k_silhouette(Xs: np.ndarray, k_max: int = 10) -> "tuple[int, Optional[float], np.ndarray]":
+def choose_k_silhouette(
+    Xs: np.ndarray, k_max: int = 10
+) -> tuple[int, float | None, np.ndarray, list[dict]]:
     """Pick the number of KMeans clusters that maximizes the silhouette score.
 
     Sweeps k in [2, min(k_max, n-1)] on the standardized feature matrix and keeps
-    the best silhouette. Returns (k, silhouette, labels). With < 3 points there is
+    the best silhouette. Returns (k, silhouette, labels, curve), where curve is the
+    score per k tried. With < 3 points there is
     nothing to sweep, so it returns a single cluster.
     """
     from sklearn.cluster import KMeans
@@ -73,9 +76,9 @@ def choose_k_silhouette(Xs: np.ndarray, k_max: int = 10) -> "tuple[int, Optional
     n = Xs.shape[0]
     if n < 3:
         return 1, None, np.zeros(n, dtype=int), []
-    best = (1, None, np.zeros(n, dtype=int))
+    best: tuple[int, float | None, np.ndarray] = (1, None, np.zeros(n, dtype=int))
     best_s = -1.0
-    curve = []
+    curve: list[dict] = []
     for k in range(2, min(k_max, n - 1) + 1):
         labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(Xs)
         if len(set(labels)) < 2:
@@ -101,7 +104,7 @@ def cluster_medoids(Xs: np.ndarray, labels: Sequence[int]) -> dict:
     return med
 
 
-def hierarchical_dendrogram(Xs: np.ndarray, max_leaves: int = 60) -> Optional[dict]:
+def hierarchical_dendrogram(Xs: np.ndarray, max_leaves: int = 60) -> dict | None:
     """Ward-linkage dendrogram coordinates (SciPy) for the diversity panel. Large
     sets are truncated (``lastp``) so the plot stays legible."""
     n = Xs.shape[0]
@@ -119,8 +122,8 @@ def hierarchical_dendrogram(Xs: np.ndarray, max_leaves: int = 60) -> Optional[di
             "leaves": d["leaves"], "ivl": d["ivl"], "truncated": truncated}
 
 
-def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None,
-                      n_neighbors: Optional[int] = None, dim_range=(2, 10)) -> dict:
+def cluster_molecules(X: np.ndarray, n_clusters: int | None = None,
+                      n_neighbors: int | None = None, dim_range=(2, 10)) -> dict:
     """Cluster molecules **on a UMAP embedding** and return a 2D diversity scatter.
 
     Standardizes features, then embeds with UMAP at each dimensionality in
@@ -149,10 +152,10 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None,
     explained_variance = None
     embeds: dict = {}
     try:
-        import umap  # type: ignore
+        import umap
 
         nn = int(max(2, min(n_neighbors or min(15, n - 1), n - 1)))
-        dims = [d for d in range(dim_range[0], min(dim_range[1], n - 1) + 1)]
+        dims = list(range(dim_range[0], min(dim_range[1], n - 1) + 1))
         for d in dims:
             embeds[d] = umap.UMAP(n_components=d, n_neighbors=nn, min_dist=0.1,
                                   random_state=0).fit_transform(Xs)
@@ -181,7 +184,7 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None,
             k = max(2, min(n_clusters, n - 1))
             labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(emb)
             sc = float(silhouette_score(emb, labels)) if len(set(labels)) > 1 else -1.0
-            curve = []
+            curve: list[dict] = []
         else:
             k, sil, labels, curve = choose_k_silhouette(emb)
             sc = sil if sil is not None else -1.0
@@ -189,6 +192,7 @@ def cluster_molecules(X: np.ndarray, n_clusters: Optional[int] = None,
         if best is None or sc > best[0]:
             best = (sc, d, k, labels, curve)
 
+    assert best is not None                        # dims is never empty
     sc, best_dim, k, labels, curve = best
     emb_best = embeds[best_dim]
     return {"coords": np.asarray(coords2, dtype=float).tolist(),
@@ -221,8 +225,8 @@ def feature_diagnostics(X: np.ndarray, names: Sequence[str], corr_threshold: flo
     structured drop list, and the cleaned (imputed, kept-only) matrix."""
     X = np.asarray(X, dtype=float)
     n = X.shape[0]
-    dropped: List[dict] = []
-    survivors: List["tuple[str, np.ndarray]"] = []
+    dropped: list[dict] = []
+    survivors: list[tuple[str, np.ndarray]] = []
     for j, name in enumerate(names):
         col = X[:, j]
         if np.isinf(col).any():
@@ -240,8 +244,8 @@ def feature_diagnostics(X: np.ndarray, names: Sequence[str], corr_threshold: flo
             dropped.append({"name": name, "reason": "zero_variance", "detail": f"std {spread:.2e}"})
             continue
         survivors.append((name, col))
-    kept: List[str] = []
-    kept_cols: List[np.ndarray] = []
+    kept: list[str] = []
+    kept_cols: list[np.ndarray] = []
     for name, col in survivors:
         partner = None
         for kname, kcol in zip(kept, kept_cols):
@@ -283,8 +287,8 @@ def heatmap_subset(corr: np.ndarray, names: Sequence[str], cap: int = 40) -> dic
 
 def analyze_matrix(X: np.ndarray, names: Sequence[str], *,
                    corr_threshold: float = 0.95, var_threshold: float = 1e-4,
-                   n_clusters: Optional[int] = None, n_neighbors: Optional[int] = None,
-                   y: Optional[Sequence[float]] = None, heatmap_cap: int = 40) -> dict:
+                   n_clusters: int | None = None, n_neighbors: int | None = None,
+                   y: Sequence[float] | None = None, heatmap_cap: int = 40) -> dict:
     """Full analysis of a molecules x features matrix (accepts raw X with NaN/inf)."""
     X = np.asarray(X, dtype=float)
     names = list(names)

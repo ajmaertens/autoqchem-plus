@@ -14,7 +14,6 @@ convert if you need to reproduce legacy values exactly.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
@@ -72,10 +71,10 @@ class Descriptor:
 
     name: str
     scope: str  # 'global' | 'atomic'
-    value: Optional[float]
+    value: float | None
     units: str = ""
-    atom_index: Optional[int] = None  # 0-based; None for global
-    atom_label: Optional[str] = None  # element symbol, e.g. 'C'
+    atom_index: int | None = None  # 0-based; None for global
+    atom_label: str | None = None  # element symbol, e.g. 'C'
 
     def __post_init__(self) -> None:
         if self.scope not in ("global", "atomic"):
@@ -96,7 +95,7 @@ class Descriptor:
         }
 
 
-def frontier_orbitals(moenergies, homos) -> tuple[Optional[float], Optional[float]]:
+def frontier_orbitals(moenergies, homos) -> tuple[float | None, float | None]:
     """Return (HOMO, LUMO) energies from cclib-style MO data.
 
     :param moenergies: list of 1D arrays of MO energies, one per spin channel
@@ -127,7 +126,7 @@ def frontier_orbitals(moenergies, homos) -> tuple[Optional[float], Optional[floa
     return homo, lumo
 
 
-def electronic_descriptors(homo: Optional[float], lumo: Optional[float]) -> dict:
+def electronic_descriptors(homo: float | None, lumo: float | None) -> dict:
     """Derive gap, Mulliken electronegativity, and chemical hardness (eV).
 
     electronegativity chi = -(HOMO + LUMO)/2 ; hardness eta = (LUMO - HOMO)/2.
@@ -150,7 +149,7 @@ def electronic_descriptors(homo: Optional[float], lumo: Optional[float]) -> dict
     }
 
 
-def dipole_magnitude(moments) -> Optional[float]:
+def dipole_magnitude(moments) -> float | None:
     """Total dipole (Debye) from cclib ``moments`` ([origin, dipole_vec, ...])."""
     if not moments or len(moments) < 2 or moments[1] is None:
         return None

@@ -44,16 +44,16 @@ def _coords(xyz_path: str) -> np.ndarray:
     return np.array([(x, y, z) for _, x, y, z in read_xyz(xyz_path)], dtype=float)
 
 
-def _make_xtb(scratch: str) -> "tuple":
+def _make_xtb(scratch: str) -> tuple:
     remote = SSHRemote(os.environ.get("AQP_HOFFMAN2_HOST", "hoffman2"))
     ex = SGEExecutor(remote, scratch, module_map={"xtb": "xtb/6.4.1"},
                      walltime="00:20:00", mem="4G")
-    return XTBEngine(binary="xtb"), ex, dict(optimize=True, gfn=2)
+    return XTBEngine(binary="xtb"), ex, {"optimize": True, "gfn": 2}
 
 
-def _make_mlip(model: str) -> "tuple":
+def _make_mlip(model: str) -> tuple:
     eng = MLIPEngine(model=model)     # reads AQP_MLIP_PYTHON / AQP_NNP_DIR
-    return eng, LocalExecutor(), dict(optimize=True, charge=0, spin=1)
+    return eng, LocalExecutor(), {"optimize": True, "charge": 0, "spin": 1}
 
 
 def run_one(engine_name, engine, executor, opts, ref_xyz_text, workdir):

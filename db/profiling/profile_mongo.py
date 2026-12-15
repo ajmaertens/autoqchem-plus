@@ -13,7 +13,9 @@ key naming, and the actual shape of metadata.gaussian_config.
 
 Read-only by design: it never writes to the source DB.
 """
-import argparse, json, statistics
+import argparse
+import json
+import statistics
 from collections import Counter, defaultdict
 
 
@@ -67,7 +69,10 @@ def from_live(uri, db_name="autoqchem", per_coll=200):
 
 
 def from_bson_dir(path):
-    import bson, glob, os
+    import glob
+    import os
+
+    import bson
     report = {"source": "bson_dump", "collections": {}}
     for f in glob.glob(os.path.join(path, "*.bson")):
         coll = os.path.splitext(os.path.basename(f))[0]

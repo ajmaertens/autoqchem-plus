@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from typing import Optional, Protocol
+from typing import Protocol
 
 
 def sha256_hex(data: bytes) -> str:
@@ -18,7 +18,7 @@ def sha256_hex(data: bytes) -> str:
 
 class BlobStore(Protocol):
     def put(self, data: bytes) -> str: ...        # -> content hash
-    def get(self, key: str) -> Optional[bytes]: ...
+    def get(self, key: str) -> bytes | None: ...
     def exists(self, key: str) -> bool: ...
 
 
@@ -43,7 +43,7 @@ class FilesystemBlobStore:
                 f.write(data)
         return key
 
-    def get(self, key: str) -> Optional[bytes]:
+    def get(self, key: str) -> bytes | None:
         try:
             with open(self._path(key), "rb") as f:
                 return f.read()
@@ -75,7 +75,7 @@ class S3BlobStore:
             self.s3.put_object(Bucket=self.bucket, Key=self._key(h), Body=data)
         return h
 
-    def get(self, key: str) -> Optional[bytes]:
+    def get(self, key: str) -> bytes | None:
         try:
             return self.s3.get_object(Bucket=self.bucket, Key=self._key(key))["Body"].read()
         except Exception:

@@ -12,7 +12,6 @@ import base64
 import hashlib
 import os
 
-
 # Cluster presets: pre-fill the cluster-specific bits so a user only supplies their
 # username (+ installs the shown public key). `engines` is informational for the UI.
 PRESETS = {
@@ -84,7 +83,7 @@ def decrypt(token: str) -> str:
     return _fernet().decrypt(token.encode()).decode()
 
 
-def generate_ssh_keypair() -> "tuple[str, str]":
+def generate_ssh_keypair() -> tuple[str, str]:
     """A fresh Ed25519 keypair in OpenSSH format -> (private_openssh, public_openssh).
     The public key is what the user installs in their cluster's authorized_keys."""
     from cryptography.hazmat.primitives import serialization
@@ -101,7 +100,7 @@ def generate_ssh_keypair() -> "tuple[str, str]":
     return private, public
 
 
-def public_from_private(private_openssh: str) -> "str | None":
+def public_from_private(private_openssh: str) -> str | None:
     """Derive the OpenSSH public key from an uploaded private key (best-effort)."""
     try:
         from cryptography.hazmat.primitives import serialization
