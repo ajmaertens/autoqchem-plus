@@ -85,5 +85,19 @@ filter. One export is limited to 5,000 molecules; narrow the selection if you hi
 - `README.txt` — the version, the date and the selection.
 
 Each molecule's structures come from the same run as its row in the descriptor CSV, so
-the two exports line up. Molecules from the legacy corpus carry the one geometry that was
+the two exports line up.
+
+## Export the engine outputs
+
+Runs from version 1.2.0 on keep their raw files. For every conformer that means the
+engine's log / output, its input file and the final geometry; binary checkpoints and
+wavefunction files are not kept. Cluster usernames, hostnames and scratch paths are
+replaced with `<user>`, `<cluster>` and `<scratch>`.
+
+- **Outputs** on a molecule's page downloads that run's `.tar.gz`.
+- **Download outputs** on the Dataset page downloads the whole selection:
+  `outputs/<InChIKey>/<calc id>.tar.gz` per molecule, the same run as its CSV row and XYZ
+  file, plus a `manifest.csv` saying which molecules have none (a run from before 1.2.0,
+  or no completed run). The page shows how many molecules have outputs, and the download
+  size, before you start. One download is limited to 2 GB. Molecules from the legacy corpus carry the one geometry that was
 stored for them.

@@ -8,6 +8,12 @@ is the release you are using, followed by the exact build (commit) it was deploy
 - **Download structures** on the Dataset page: the selection's 3D geometries as a zip of
   multi-frame XYZ files (all conformers or the lowest-energy one), with a manifest, from
   the same run per molecule as the descriptor CSV.
+- **Engine outputs are kept.** Every run from this version on archives its engine
+  logs/outputs, input files and final geometries (not binary checkpoints), with cluster
+  usernames, hosts and scratch paths scrubbed. Download one run's from the molecule page
+  (**Outputs**), or a whole selection's from the Dataset page (**Download outputs**).
+  Public runs' outputs are open to everyone, like their descriptors. Runs from before
+  1.2.0 have none.
 
 ## 1.1.0 — 2026-09-25
 
