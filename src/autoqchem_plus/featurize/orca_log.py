@@ -124,7 +124,7 @@ def descriptors_from_orca_text(text: str) -> list[Descriptor]:
             out.append(Descriptor(name, "global", float(value),
                                   units=units or DESCRIPTOR_UNITS.get(name, "")))
 
-    from ..engines.orca import parse_energy   # ground state, not a TD-DFT root
+    from ..engines.orca import parse_energy  # ground state, not a TD-DFT root
     scf = parse_energy(text)
     g("scf_energy", scf * EV_PER_HARTREE if scf is not None else None, "eV")
     homo, lumo = parse_homo_lumo(text)
