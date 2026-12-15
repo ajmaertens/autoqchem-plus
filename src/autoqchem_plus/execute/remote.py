@@ -1,8 +1,10 @@
-"""Remote execution over SSH + SGE/UGE (e.g. UCLA Hoffman2).
+"""Remote execution over SSH + SGE/UGE or Slurm (e.g. UCLA Hoffman2).
 
 Fills the gap the SlurmExecutor left: actually *staging* a job to a remote
-cluster, submitting it through the scheduler, and pulling results back. Built
-and validated against Hoffman2 (SGE/UGE, `qsub`), where the working recipe is:
+cluster, submitting it through the scheduler, and pulling results back. First
+built against Hoffman2's Grid Engine (`qsub`); Hoffman2 moved to Slurm in 2026
+(login host ``hoffman2.oarc.ucla.edu``; Grid Engine lives on as the legacy
+``hoffman2.idre.ucla.edu``), which ``SlurmRemoteExecutor`` drives. The recipe is:
 
   * stage the job's workdir into the user's scratch,
   * run the payload in a **login shell** (`bash -l`) so `module load` can find
@@ -35,6 +37,8 @@ Runner = Callable[[list, Optional[str]], "tuple[int, str, str]"]
 
 _SUBMITTED_RE = re.compile(r"Your job (\d+)")
 _SLURM_SUBMITTED_RE = re.compile(r"Submitted batch job (\d+)")
+# `sbatch --parsable` prints "<jobid>" or "<jobid>;<cluster>"
+_SLURM_PARSABLE_RE = re.compile(r"^\s*(\d+)(?:;\S+)?\s*$", re.M)
 _EXIT_RE = re.compile(r"EXIT_CODE=(-?\d+)")
 
 # Hoffman2 default module names per engine (override via SGEExecutor(module_map=...))
@@ -344,6 +348,8 @@ class SlurmRemoteExecutor(Executor):
         mem: str = "4G",
         partition: Optional[str] = None,
         module_init: Optional[str] = None,
+        account: Optional[str] = None,
+        qos: Optional[str] = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -351,6 +357,11 @@ class SlurmRemoteExecutor(Executor):
         self.walltime = walltime
         self.mem = mem
         self.partition = partition
+        # Slurm account (-A) and QOS: Hoffman2 routes a job to a partition from its
+        # account (pass -A when you belong to several; --qos=highp for your group's
+        # own nodes); Great Lakes-style clusters need --account on every job.
+        self.account = account
+        self.qos = qos
         # SLURM clusters usually put `module` on PATH via /etc/profile (login
         # shell), so no explicit modules.sh source is needed by default.
         self.module_init = module_init
@@ -370,26 +381,44 @@ class SlurmRemoteExecutor(Executor):
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
         partition = spec.resources.get("partition", self.partition)
-        ntasks = spec.resources.get("ntasks", spec.resources.get("cores"))
+        account = spec.resources.get("account", self.account)
+        qos = spec.resources.get("qos", self.qos)
+        # The engines describe a multi-core job in Grid Engine terms: `pe_shared` N
+        # slots on one node, `mem` per slot (h_data). In Slurm that is ONE task with
+        # N cpus and --mem-per-cpu (Hoffman2's own UGE->Slurm table). Reading only
+        # ntasks/--mem here used to give Gaussian/ORCA/CREST 1 core and the per-core
+        # memory as the whole job's memory. Explicit `ntasks` is an MPI-style request.
+        cpus = spec.resources.get("pe_shared") or spec.resources.get("cpus_per_task") \
+            or spec.resources.get("cores")
+        ntasks = spec.resources.get("ntasks")
 
         directives = [
             f"#SBATCH --job-name={spec.name}",
             f"#SBATCH --time={walltime}",
-            f"#SBATCH --mem={mem}",
+            # always set memory: on Hoffman2 a job without it is given whole nodes
+            f"#SBATCH --mem-per-cpu={mem}",
             f"#SBATCH --chdir={rundir}",
-            "#SBATCH --output=job.slurm.out",
+            f"#SBATCH --output={rundir}/job.slurm.out",   # #SBATCH paths: absolute
         ]
         if ntasks:
             directives.append(f"#SBATCH --ntasks={ntasks}")
+        elif cpus:
+            directives += ["#SBATCH --nodes=1", "#SBATCH --ntasks=1",
+                           f"#SBATCH --cpus-per-task={cpus}"]
+        if account:
+            directives.append(f"#SBATCH --account={account}")
         if partition:
             directives.append(f"#SBATCH --partition={partition}")
+        if qos:
+            directives.append(f"#SBATCH --qos={qos}")
         job_sh = "#!/bin/bash\n" + "\n".join(directives) + \
             f"\nbash -l {rundir}/run_inner.sh\n"
 
         # run_inner runs as a login shell so `module load` resolves modulefiles.
         source = f"source {self.module_init}\n" if self.module_init else ""
         load = f"module load {module}\n" if module else ""
-        omp = f"export OMP_NUM_THREADS={ntasks}\n" if ntasks else ""
+        threads = cpus or ntasks
+        omp = f"export OMP_NUM_THREADS={threads}\n" if threads else ""
         inner = (
             f"{source}"
             f"{load}"
@@ -417,8 +446,8 @@ class SlurmRemoteExecutor(Executor):
 
         self.remote.run(f"mkdir -p {rundir}")
         self.remote.put_dir(spec.workdir, rundir)
-        rc, out, err = self.remote.run(f"cd {rundir} && sbatch job.sh")
-        m = _SLURM_SUBMITTED_RE.search(out)
+        rc, out, err = self.remote.run(f"cd {rundir} && sbatch --parsable job.sh")
+        m = _SLURM_PARSABLE_RE.search(out) or _SLURM_SUBMITTED_RE.search(out)
         if rc != 0 or not m:
             raise RuntimeError(f"sbatch failed: {err.strip() or out.strip()}")
         job_id = m.group(1)

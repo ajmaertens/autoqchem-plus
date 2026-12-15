@@ -1636,7 +1636,8 @@ function App(){
   const loadPresets=()=>api('/compute/presets').then(setPresets).catch(()=>{});
   const loadProfiles=()=>{if(!authToken){setProfiles([]);return;}api('/compute/profiles').then(setProfiles).catch(()=>setProfiles([]));};
   const createProfile=async()=>{if(!user)return toast('Log in to connect a cluster','warn');setCpBusy(true);
-    try{const p=await api('/compute/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cpForm)});
+    try{const {account,partition,...rest}=cpForm;const defaults={};if((account||'').trim())defaults.account=account.trim();if((partition||'').trim())defaults.partition=partition.trim();
+      const p=await api('/compute/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...rest,defaults})});
       setCpNew(p);setCpForm({...cpForm,username:'',label:'',host:''});loadProfiles();}
     catch(e){toast('Create failed: '+e.message);}finally{setCpBusy(false);}};
   const testProfile=async id=>{setCpTest(t=>({...t,[id]:'testing'}));
@@ -2637,6 +2638,9 @@ function App(){
           <div><label>Host</label><input value=${cpForm.host} onInput=${e=>setCpForm({...cpForm,host:e.target.value})} placeholder="login.mycluster.edu"/></div>
           <div><label>Label</label><input value=${cpForm.label} onInput=${e=>setCpForm({...cpForm,label:e.target.value})} placeholder="my lab cluster"/></div></div>`:'';})()}
         <label>Scratch directory (optional)</label><input value=${cpForm.scratch_base} onInput=${e=>setCpForm({...cpForm,scratch_base:e.target.value})} placeholder="/scratch/<user>/aqp"/>
+        ${(()=>{const pr=presets.find(p=>p.name===cpForm.preset);return pr&&pr.scheduler==='slurm'?html`<div className="row">
+          <div><label>Slurm account (optional)</label><input value=${cpForm.account||''} onInput=${e=>setCpForm({...cpForm,account:e.target.value})} placeholder="needed if you have more than one"/></div>
+          ${pr.host?'':html`<div><label>Partition (optional)</label><input value=${cpForm.partition||''} onInput=${e=>setCpForm({...cpForm,partition:e.target.value})} placeholder="e.g. standard"/></div>`}</div>`:'';})()}
         <button disabled=${cpBusy} onClick=${createProfile}>${cpBusy?'Creating…':'Create connection'}</button>
         ${cpNew?html`<div className="hint" style=${{marginTop:'12px'}}><b>Almost there.</b> Authorize this app on <b>${cpNew.host}</b>:
           <${KeySetup} publicKey=${cpNew.public_key} host=${cpNew.host} username=${cpNew.username}/></div>`:''}

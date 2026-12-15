@@ -1144,8 +1144,8 @@ def test_compute_preset_applied(monkeypatch):
     monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
     services = Services()
     prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice"})
-    assert prof["scheduler"] == "sge"
-    assert prof["host"] == "hoffman2.idre.ucla.edu"
+    assert prof["scheduler"] == "slurm"                 # Hoffman2 moved to Slurm in 2026
+    assert prof["host"] == "hoffman2.oarc.ucla.edu"
     assert prof["module_init"] and "modules.sh" in prof["module_init"]
     assert prof["label"] == "Hoffman2 (UCLA)"
     # scratch defaults to the preset's SHARED scratch (not node-local /tmp), with
@@ -2256,3 +2256,43 @@ def test_the_atom_map_does_not_stack_methyl_hydrogens():
     pts = [(a["x"], a["y"]) for a in dep["atoms"]]
     assert len(pts) == m.GetNumAtoms()
     assert min(math.dist(a, b) for a, b in itertools.combinations(pts, 2)) > 3.0   # px
+
+
+def test_hoffman2_grid_engine_profiles_move_to_slurm(monkeypatch, tmp_path):
+    """A connection saved for Hoffman2's Grid Engine host is switched to its Slurm host
+    on the next start (same key, same scratch); one made with the legacy preset is not."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.execute.remote import SGEExecutor, SlurmRemoteExecutor
+    from autoqchem_plus.persistence.store import SqlStore
+    url = f"sqlite:///{tmp_path/'cp.db'}"
+    before = Services(store=SqlStore(url))
+    old = before.create_compute_profile("alice", {"label": "H2", "scheduler": "sge",
+                                                  "host": "hoffman2.idre.ucla.edu",
+                                                  "username": "alice"})
+    keep = before.create_compute_profile("bob", {"preset": "hoffman2_legacy", "username": "bob"})
+    assert keep["scheduler"] == "sge" and keep["host"] == "hoffman2.idre.ucla.edu"
+    before._compute_profiles[old["id"]]["verified_at"] = "2026-01-01T00:00:00"
+    before._persist_compute_profiles()
+
+    after = Services(store=SqlStore(url))
+    moved = after.get_compute_profile(old["id"], "alice")
+    assert moved["host"] == "hoffman2.oarc.ucla.edu" and moved["scheduler"] == "slurm"
+    assert moved["public_key"] == old["public_key"]           # the installed key still works
+    assert moved["verified_at"] is None                       # re-test once
+    assert isinstance(after.executor_for("alice"), SlurmRemoteExecutor)
+    assert after.get_compute_profile(keep["id"], "bob")["host"] == "hoffman2.idre.ucla.edu"
+    assert isinstance(after.executor_for("bob"), SGEExecutor)
+
+
+def test_slurm_account_and_scheduler_are_settable(monkeypatch):
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    services = Services()
+    prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice",
+                                                     "defaults": {"account": "pi_gobruin"}})
+    ex = services.executor_for("alice")
+    assert ex.account == "pi_gobruin" and ex.partition is None
+    services.update_compute_profile(prof["id"], "alice", {"scheduler": "sge"})
+    assert services.get_compute_profile(prof["id"], "alice")["scheduler"] == "sge"
+    import pytest
+    with pytest.raises(ValueError):
+        services.update_compute_profile(prof["id"], "alice", {"scheduler": "pbs"})

@@ -136,7 +136,9 @@ def test_slurm_remote_submit_stages_and_parses_job_id(workdir):
     job_sh = open(os.path.join(workdir, "job.sh")).read()
     inner = open(os.path.join(workdir, "run_inner.sh")).read()
     assert "#SBATCH --time=" in job_sh and "#SBATCH --job-name=xtb_sp" in job_sh
-    assert "#SBATCH --ntasks=4" in job_sh and "#SBATCH --partition=batch" in job_sh
+    # `cores` are threads of one process: one task, 4 cpus (not 4 MPI tasks)
+    assert "#SBATCH --cpus-per-task=4" in job_sh and "#SBATCH --ntasks=1" in job_sh
+    assert "#SBATCH --partition=batch" in job_sh
     assert "bash -l" in job_sh
     assert "module load xtb/6.4.1" in inner
     assert "xtb mol.xyz --sp" in inner            # local path -> basename
@@ -184,3 +186,28 @@ def test_slurm_remote_poll_many_one_squeue(workdir):
     states = ex.poll_many([h5, h9])
     assert states[h5] is JobStatus.RUNNING
     assert states[h9] is JobStatus.DONE
+
+
+def test_slurm_multicore_engine_job_maps_grid_engine_resources(workdir):
+    """Engines ask for cores as `pe_shared` and memory per slot (Grid Engine terms).
+    On Slurm that must be one task with N cpus and --mem-per-cpu -- not 1 core with
+    the per-slot memory as the whole job's -- plus the account, and the job id read
+    from `sbatch --parsable`."""
+    remote = StubRemote([("sbatch", (0, "4242;hoffman2\n", ""))])
+    ex = SlurmRemoteExecutor(remote, "/u/scratch/a/alice/aqp", account="pi_gobruin",
+                             qos="highp", module_map={"gaussian": "gaussian/g16c02_avx"})
+    spec = JobSpec(name="g16_linked", command=["g16", "mol.gjf"], workdir=workdir,
+                   resources={"pe_shared": 4, "mem": "6G", "walltime": "24:00:00"},
+                   metadata={"engine": "gaussian"})
+    h = ex.submit(spec)
+    assert h.job_id == "4242"
+    assert any("sbatch --parsable" in r for r in remote.runs)
+    job_sh = open(os.path.join(workdir, "job.sh")).read()
+    inner = open(os.path.join(workdir, "run_inner.sh")).read()
+    for d in ("--ntasks=1", "--cpus-per-task=4", "--nodes=1", "--mem-per-cpu=6G",
+              "--time=24:00:00", "--account=pi_gobruin", "--qos=highp"):
+        assert f"#SBATCH {d}" in job_sh, d
+    assert "#SBATCH --mem=" not in job_sh and "--partition" not in job_sh
+    assert "#SBATCH --output=/u/scratch/a/alice/aqp/" in job_sh     # absolute path
+    assert "export OMP_NUM_THREADS=4" in inner
+    assert "module load gaussian/g16c02_avx" in inner

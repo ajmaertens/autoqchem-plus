@@ -406,6 +406,28 @@ class Services:
         if (cp := self.store.get_state("compute_profiles")):
             self._compute_profiles = cp.get("profiles", {})
             self._compute_counter = cp.get("counter", 0)
+            self._migrate_hoffman2_profiles()
+
+    #: Hoffman2 moved from Grid Engine to Slurm in 2026 on a new login host; the old
+    #: host is the legacy Grid Engine partition, where OARC allows no new qsub jobs
+    #: without an exception. $HOME and $SCRATCH are shared between the two, so the
+    #: installed key and the scratch path keep working on the new host.
+    _HOFFMAN2_LEGACY_HOST = "hoffman2.idre.ucla.edu"
+    _HOFFMAN2_HOST = "hoffman2.oarc.ucla.edu"
+
+    def _migrate_hoffman2_profiles(self) -> None:
+        """Move saved Hoffman2 Grid Engine profiles to Hoffman2's Slurm (once: a
+        profile someone deliberately made with the legacy preset is marked
+        ``legacy_ok`` and left alone)."""
+        changed = False
+        for p in self._compute_profiles.values():
+            if (p.get("host") == self._HOFFMAN2_LEGACY_HOST and p.get("scheduler") == "sge"
+                    and not p.get("legacy_ok")):
+                p.update(host=self._HOFFMAN2_HOST, scheduler="slurm", verified_at=None)
+                self._executors.pop(p["id"], None)
+                changed = True
+        if changed:
+            self._persist_compute_profiles()
 
     def _persist_compute_profiles(self) -> None:
         if self.store is not None:
@@ -475,6 +497,9 @@ class Services:
             "module_init": payload.get("module_init"),
             "module_map": payload.get("module_map"),
             "defaults": payload.get("defaults") or {}, "verified_at": None,
+            # made on purpose with the legacy Grid Engine preset -> never migrated
+            "legacy_ok": (payload.get("preset") == "hoffman2_legacy"
+                          or (preset or {}).get("name") == "hoffman2_legacy"),
             "is_default": not any(p["owner"] == owner for p in self._compute_profiles.values()),
         }
         self._compute_profiles[pid] = prof
@@ -500,6 +525,11 @@ class Services:
                   "module_map", "defaults"):
             if payload.get(k) is not None:
                 p[k] = payload[k]
+        if payload.get("scheduler"):                   # e.g. Hoffman2: sge -> slurm
+            scheduler = str(payload["scheduler"]).strip().lower()
+            if scheduler not in ("sge", "slurm"):
+                raise ValueError("scheduler must be 'sge' or 'slurm'")
+            p["scheduler"] = scheduler
         if payload.get("port"):
             p["port"] = int(payload["port"])
         p["verified_at"] = None                        # config changed -> re-verify
@@ -605,7 +635,8 @@ class Services:
         scratch = prof.get("scratch_base") or "/tmp/aqp"
         if prof.get("scheduler") == "slurm":
             ex = SlurmRemoteExecutor(remote, scratch, module_init=prof.get("module_init"),
-                                     partition=d.get("partition"), **common)
+                                     partition=d.get("partition"), account=d.get("account"),
+                                     qos=d.get("qos"), **common)
         elif prof.get("module_init"):
             ex = SGEExecutor(remote, scratch, module_init=prof["module_init"], **common)
         else:
