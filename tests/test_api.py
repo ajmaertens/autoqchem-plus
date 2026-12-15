@@ -2411,3 +2411,19 @@ def test_single_conformer_dft_run_without_energy_is_failed(tmp_path):
         time.sleep(0.05)
     assert rec.status.value == "failed"
     assert "no energy" in (rec.detail or "")
+
+
+def test_xtb_runs_yield_xtb_descriptors():
+    """A real xtb 6.7.1 output (methanol, GFN2, from Hoffman2): the app extracts
+    frontier orbitals, gap, dipole, energy and per-atom charges. It used to run
+    cclib on it, which can't read xtb, and keep only the energy."""
+    import os
+    from autoqchem_plus.engines import XTBEngine
+    out = os.path.join(os.path.dirname(__file__), "fixtures", "xtb_methanol")
+    rows = Services._extract_descriptors(XTBEngine(), out)
+    by = {r["name"]: r for r in rows if r["scope"] == "global"}
+    assert by["electronic_energy"]["value"] == pytest.approx(-8.224316, abs=1e-6)
+    assert by["homo_lumo_gap"]["value"] == pytest.approx(12.744, abs=1e-3)
+    assert by["dipole"]["units"] == "Debye"
+    charges = [r for r in rows if r["name"] == "mulliken_charge"]
+    assert [c["atom_label"] for c in charges] == ["C", "O", "H", "H", "H", "H"]

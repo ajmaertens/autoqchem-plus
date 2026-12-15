@@ -2111,6 +2111,16 @@ class Services:
         import logging
         import os
 
+        if getattr(engine, "name", None) == "xtb":
+            # xtb's output is not a format cclib reads: its own parser takes the
+            # stdout (frontier orbitals, gap, dipole, energy) plus the `charges`
+            # file. Before, every xtb run came back with an energy and no xtb
+            # descriptors at all.
+            from ..featurize.xtb_log import descriptors_from_xtb
+            try:
+                return descriptors_from_xtb(out_dir, geom_name="mol.xyz")
+            except Exception:
+                return []
         log_name = getattr(engine, "descriptor_log", None)
         if not log_name:
             return []
