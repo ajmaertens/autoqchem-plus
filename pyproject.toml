@@ -29,6 +29,9 @@ mlip = ["torch>=2", "fairchem-core>=2", "mace-torch>=0.3", "ase>=3.22"]  # UMA/e
 db = ["sqlalchemy>=2", "psycopg[binary]>=3", "boto3>=1.28", "pymongo>=4"]  # Postgres + S3 persistence
 export = ["openpyxl>=3.1"]                       # .xlsx descriptor export
 test = ["pytest>=7", "httpx>=0.27"]   # httpx: starlette's TestClient refuses to import without it
+# Developer tools, pinned EXACTLY so a local run gives the same verdict as CI (and
+# pre-commit uses the same versions). Dependabot proposes the bumps.
+dev = ["ruff==0.17.7", "mypy==2.4.1", "pytest-cov==7.1.0", "pre-commit>=4"]
 docs = ["markdown>=3.4"]              # build-time only: scripts/build_guide.py -> api/guide.html
 all = ["autoqchem-plus[web,geom,analytics,db,export,test,docs]"]
 
@@ -52,15 +55,84 @@ include = ["autoqchem_plus*"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+# A warning from OUR code that becomes an error later is worth seeing early;
+# third-party deprecation noise is not.
+filterwarnings = ["ignore::DeprecationWarning:(?!autoqchem_plus)"]
+
+[tool.uv]
+# One resolver version everywhere: CI's setup-uv reads this, and a different local
+# uv refuses to run, so the lock file regenerates identically on any machine.
+required-version = "==0.13.15"
 
 [tool.ruff]
+target-version = "py310"
 extend-exclude = ["build", "morfeus_ml", "test_usage", "xtb_sp-1", "src/autoqchem_plus/api/static"]
 
 [tool.ruff.lint]
-# Correctness only: syntax errors, undefined names, unused imports/variables (pyflakes).
-# Style is not enforced, so existing code needs no reformatting.
-select = ["E9", "F"]
+# Rules that catch bugs or keep the code current -- not style. Formatting and line
+# length are deliberately not enforced (adopting them would rewrite most files).
+select = [
+    "E9", "F",   # syntax errors; pyflakes: undefined names, unused imports/variables
+    "W6",        # deprecated escape sequences
+    "I",         # import order (auto-fixed)
+    "B",         # bugbear: likely bugs (mutable defaults, loop-variable capture, ...)
+    "UP",        # pyupgrade to the 3.10 floor (auto-fixed)
+    "C4",        # needless comprehensions / calls
+    "RUF013", "RUF015", "RUF100",   # implicit Optional, dead noqa, ...
+    "PLE",       # pylint errors
+    "T10",       # leftover debugger calls
+]
+ignore = [
+    "B008",      # FastAPI's Depends()/Body() in defaults is the framework's idiom
+    "B904",      # `raise HTTPException(...)` inside except: FastAPI's idiom
+    "B905",      # zip(strict=) -- would change behaviour; adopt case by case
+]
 
 [tool.ruff.lint.per-file-ignores]
 # a migration skeleton: the clients are opened for the TODO load step below them
 "db/migrations/migrate_mongo_to_postgres.py" = ["F841"]
+"tests/**" = ["B011"]    # assert False is fine in tests
+
+[tool.ruff.lint.isort]
+known-first-party = ["autoqchem_plus"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/autoqchem_plus"]
+ignore_missing_imports = true        # rdkit, cclib, morfeus, ... ship no stubs
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+strict_equality = true
+check_untyped_defs = true
+show_error_codes = true
+
+# rdkit ships partial stubs that miss its dynamically exported functions
+# (EmbedMolecule, MolWt, ...): treat it as untyped rather than flag correct code.
+[[tool.mypy.overrides]]
+module = ["rdkit", "rdkit.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+
+# Baseline, to be paid down -- new modules get no such pass:
+# - services.py predates type checking (~130 findings);
+# - the persistence layer uses SQLAlchemy's 1.x-style Column models, which mypy
+#   reads as Column[...] rather than values; moving them to 2.0 Mapped[] fixes it.
+[[tool.mypy.overrides]]
+module = ["autoqchem_plus.api.services", "autoqchem_plus.persistence.models",
+          "autoqchem_plus.persistence.store"]
+ignore_errors = true
+
+[tool.coverage.run]
+source = ["autoqchem_plus"]
+branch = true
+# _mlip_run.py executes inside the separate MLIP venv (engines/README.md), never here
+omit = ["*/api/static/*", "*/engines/_mlip_run.py"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+# The floor sits just under today's coverage (81%): new code comes with tests, or
+# CI says so. Raise it as coverage grows; never lower it to make a PR pass.
+fail_under = 80

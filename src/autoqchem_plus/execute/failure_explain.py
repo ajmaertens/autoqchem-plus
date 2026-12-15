@@ -10,8 +10,6 @@ code. Single source of truth for both the API glossary and any docs.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from .base import FailureKind
 from .restart import RESTART_POLICY, RestartAction
 
@@ -80,7 +78,7 @@ _EXPLANATIONS = {
 }
 
 
-def explain_failure(kind: Optional[str]) -> dict:
+def explain_failure(kind: str | None) -> dict:
     """Explanation for one ``FailureKind`` value (or its string). Falls back to
     the UNKNOWN entry for anything unrecognized/None."""
     try:

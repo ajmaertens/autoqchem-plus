@@ -1,30 +1,28 @@
 """Pydantic request/response models for the Auto-QChem+ API."""
 from __future__ import annotations
 
-from typing import Dict, List, Optional
-
 from pydantic import BaseModel, Field
 
 
 class Health(BaseModel):
     status: str = "ok"
     version: str
-    engines: List[str] = []
-    executor: Optional[str] = None     # the app-default cluster's name, if one is configured
-    features: List[str] = []           # enabled optional feature areas (analysis, predict)
+    engines: list[str] = []
+    executor: str | None = None     # the app-default cluster's name, if one is configured
+    features: list[str] = []           # enabled optional feature areas (analysis, predict)
     export_max_molecules: int = 0      # cap on one CSV export, so the UI can gate
     # which build is running: stamped at deploy (build.json), else read from git
-    commit: Optional[str] = None       # short commit sha
-    built_at: Optional[str] = None     # ISO timestamp of the deploy
+    commit: str | None = None       # short commit sha
+    built_at: str | None = None     # ISO timestamp of the deploy
     dirty: bool = False                # local checkout with uncommitted changes
 
 
 class MoleculeIn(BaseModel):
     canonical_smiles: str
-    inchikey: Optional[str] = None   # derived from SMILES server-side if omitted
-    inchi: Optional[str] = None
-    formula: Optional[str] = None
-    tags: Optional[List[str]] = None  # dataset tags
+    inchikey: str | None = None   # derived from SMILES server-side if omitted
+    inchi: str | None = None
+    formula: str | None = None
+    tags: list[str] | None = None  # dataset tags
 
 
 class MoleculeOut(MoleculeIn):
@@ -34,10 +32,10 @@ class MoleculeOut(MoleculeIn):
 class DatasetMolecule(BaseModel):
     inchikey: str
     canonical_smiles: str
-    formula: Optional[str] = None
-    tags: List[str] = []
+    formula: str | None = None
+    tags: list[str] = []
     n_calcs: int = 0
-    calc_id: Optional[str] = None       # representative calc for the detail view
+    calc_id: str | None = None       # representative calc for the detail view
     has_descriptors: bool = False
 
 
@@ -47,18 +45,18 @@ class CalculationIn(BaseModel):
     workflow: str = Field(default="single_point",
                           description="equilibrium | transition_state | single_point")
     conformer_source: str = Field(default="rdkit", description="rdkit | crest — how conformers are generated")
-    options: Dict[str, str] = Field(
+    options: dict[str, str] = Field(
         default_factory=dict,
         description="engine options: functional, basis, solvent, solvation_model, mlip_model")
 
 
 class CampaignIn(BaseModel):
-    name: Optional[str] = None
+    name: str | None = None
     csv: str = Field(description="CSV or newline SMILES list; optional header 'smiles[,name,tags]'")
     engine: str = Field(default="mlip", description="engine to featurize every molecule with")
     workflow: str = Field(default="single_point")
     conformer_source: str = Field(default="rdkit", description="rdkit | crest")
-    options: Optional[Dict[str, str]] = None
+    options: dict[str, str] | None = None
 
 
 class ProjectCsvIn(BaseModel):
@@ -68,11 +66,11 @@ class ProjectCsvIn(BaseModel):
 class ProjectCampaignIn(BaseModel):
     """Featurize a whole project. `name` becomes the dataset tag; it defaults to
     the project's own name, so the run is browsable under a label you already know."""
-    name: Optional[str] = None
+    name: str | None = None
     engine: str = Field(default="orca", description="engine to featurize every molecule with")
     workflow: str = Field(default="single_point")
     conformer_source: str = Field(default="rdkit", description="rdkit | crest")
-    options: Optional[Dict[str, str]] = None
+    options: dict[str, str] | None = None
 
 
 class CalculationOut(BaseModel):
@@ -81,21 +79,21 @@ class CalculationOut(BaseModel):
     engine: str
     workflow: str
     status: str
-    failure_kind: Optional[str] = None
-    energy_h: Optional[float] = None
-    remote_job_id: Optional[str] = None
-    rmsd_vs_dft: Optional[float] = None   # geometry agreement vs DFT (Å), if benchmarked
-    level_of_theory: Optional[str] = None  # DFT method/basis, e.g. PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)
-    conformer_source: Optional[str] = None  # how conformers were generated: rdkit | crest
-    mlip_model: Optional[str] = None         # which MLIP potential, e.g. esen-sm | uma-s
-    progress: Optional[dict] = None          # live {stage, pct, label} while running; None otherwise
+    failure_kind: str | None = None
+    energy_h: float | None = None
+    remote_job_id: str | None = None
+    rmsd_vs_dft: float | None = None   # geometry agreement vs DFT (Å), if benchmarked
+    level_of_theory: str | None = None  # DFT method/basis, e.g. PBE1PBE/6-311+G(d,p)//PBE1PBE/6-31G(d)
+    conformer_source: str | None = None  # how conformers were generated: rdkit | crest
+    mlip_model: str | None = None         # which MLIP potential, e.g. esen-sm | uma-s
+    progress: dict | None = None          # live {stage, pct, label} while running; None otherwise
     # provenance for the job queue's Source column
-    submitted_by: Optional[str] = None       # user who submitted a single-molecule run
-    campaign_id: Optional[str] = None        # set when the job came from a batch campaign
-    campaign: Optional[str] = None           # that campaign's name
-    tags: List[str] = []                     # the molecule's dataset tags
+    submitted_by: str | None = None       # user who submitted a single-molecule run
+    campaign_id: str | None = None        # set when the job came from a batch campaign
+    campaign: str | None = None           # that campaign's name
+    tags: list[str] = []                     # the molecule's dataset tags
     can_delete: bool = False                 # may the caller delete this run?
-    outputs_bytes: Optional[int] = None      # size of the archived engine outputs, if kept
+    outputs_bytes: int | None = None      # size of the archived engine outputs, if kept
 
 
 class Credentials(BaseModel):
@@ -124,8 +122,8 @@ class ProjectOut(BaseModel):
     name: str
     owner: str
     is_public: bool
-    shared_with: List[str] = []
-    molecules: List[str] = []
+    shared_with: list[str] = []
+    molecules: list[str] = []
     n_molecules: int = 0
 
 
@@ -139,22 +137,22 @@ class ProjectMoleculeIn(BaseModel):
 
 class Measurement(BaseModel):
     kind: str = Field(description="distance | angle | dihedral | buried_volume | sterimol")
-    atoms: List[int] = Field(description="0-based atom indices (2=distance, 3=angle, 4=dihedral)")
-    radius: Optional[float] = None  # buried_volume: single radius instead of a scan
+    atoms: list[int] = Field(description="0-based atom indices (2=distance, 3=angle, 4=dihedral)")
+    radius: float | None = None  # buried_volume: single radius instead of a scan
 
 
 class GeometryMeasureIn(BaseModel):
     conformer: int = 0
-    measurements: List[Measurement]
+    measurements: list[Measurement]
 
 
 class TrainIn(BaseModel):
     target: str = Field(description="descriptor column to predict, or a label for target_values")
-    target_values: Optional[Dict[str, float]] = Field(
+    target_values: dict[str, float] | None = Field(
         default=None, description="optional inchikey -> value (e.g. yield); learned from all descriptors")
-    tag: Optional[str] = None
-    substructure: Optional[str] = None
-    smiles: Optional[str] = None
+    tag: str | None = None
+    substructure: str | None = None
+    smiles: str | None = None
     preset: str = "all"
     aggregation: str = "mean"
     split: str = Field(default="scaffold", description="scaffold | random")
@@ -165,7 +163,7 @@ class TrainIn(BaseModel):
 
 class PredictIn(BaseModel):
     target: str
-    features: Dict[str, float] = Field(description="feature name -> value")
+    features: dict[str, float] = Field(description="feature name -> value")
 
 
 class PredictOut(BaseModel):

@@ -11,8 +11,8 @@ features are good enough to model the property.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
 
 import numpy as np
 
@@ -34,9 +34,9 @@ def dataset_hash(X: np.ndarray, y: np.ndarray) -> str:
 class TrainedModel:
     model: BootstrapEnsembleRegressor
     record: ModelRecord
-    train_idx: List[int]
-    val_idx: List[int]
-    test_idx: List[int]
+    train_idx: list[int]
+    val_idx: list[int]
+    test_idx: list[int]
 
 
 def train_model(
@@ -47,26 +47,26 @@ def train_model(
     target: str,
     feature_source: str,
     feature_names: Sequence[str],
-    model_id: Optional[str] = None,
+    model_id: str | None = None,
     version: int = 1,
-    method_ids: Optional[List[int]] = None,
+    method_ids: list[int] | None = None,
     n_estimators: int = 25,
     alpha: float = 1.0,
     seed: int = 0,
 ) -> TrainedModel:
     """Scaffold-split, fit the ensemble on train, evaluate on test."""
     X = np.asarray(X, dtype=float)
-    y = np.asarray(y, dtype=float).ravel()
+    y_arr = np.asarray(y, dtype=float).ravel()
     train_idx, val_idx, test_idx = scaffold_split(smiles)
 
     model = BootstrapEnsembleRegressor(n_estimators=n_estimators, alpha=alpha, seed=seed)
-    model.fit(X[train_idx], y[train_idx])
+    model.fit(X[train_idx], y_arr[train_idx])
 
     metrics: dict = {}
     if test_idx:
         mean, std = model.predict(X[test_idx])
-        metrics = regression_metrics(y[test_idx], mean)
-        metrics["interval_coverage_95"] = interval_coverage(y[test_idx], mean, std)
+        metrics = regression_metrics(y_arr[test_idx], mean)
+        metrics["interval_coverage_95"] = interval_coverage(y_arr[test_idx], mean, std)
 
     record = ModelRecord(
         model_id=model_id or f"{target}:{feature_source}",
@@ -74,7 +74,7 @@ def train_model(
         target=target,
         feature_source=feature_source,
         feature_names=list(feature_names),
-        dataset_hash=dataset_hash(X, y),
+        dataset_hash=dataset_hash(X, y_arr),
         split="scaffold",
         method_ids=method_ids or [],
         metrics=metrics,
@@ -103,6 +103,7 @@ def compare_feature_sources(
                       feature_names=dft_feature_names, **kwargs)
     mlip = train_model(X_mlip, y, smiles, target=target, feature_source="mlip",
                        feature_names=mlip_feature_names, **kwargs)
+    rmse_dft, rmse_mlip = dft.record.metrics.get("rmse"), mlip.record.metrics.get("rmse")
     return {
         "target": target,
         "dft": dft.record.metrics,
@@ -110,7 +111,7 @@ def compare_feature_sources(
         "n_test": len(dft.test_idx),
         # positive => DFT better; near zero => MLIP features are competitive
         "rmse_gap_mlip_minus_dft": (
-            None if not dft.test_idx
-            else mlip.record.metrics["rmse"] - dft.record.metrics["rmse"]
+            None if not dft.test_idx or rmse_dft is None or rmse_mlip is None
+            else rmse_mlip - rmse_dft
         ),
     }

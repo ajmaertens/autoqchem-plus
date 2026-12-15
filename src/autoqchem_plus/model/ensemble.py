@@ -19,7 +19,7 @@ class BootstrapEnsembleRegressor:
         self.seed = seed
         self._weights: np.ndarray | None = None
 
-    def fit(self, X, y) -> "BootstrapEnsembleRegressor":
+    def fit(self, X, y) -> BootstrapEnsembleRegressor:
         X = np.asarray(X, dtype=float)
         y = np.asarray(y, dtype=float).ravel()
         if X.ndim != 2 or X.shape[0] != y.shape[0]:

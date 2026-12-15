@@ -9,7 +9,6 @@ attempt cap is enforced uniformly in one place.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional
 
 from .base import FailureKind
 
@@ -42,7 +41,7 @@ RESTART_POLICY = {
 
 
 def decide_restart(
-    failure_kind: Optional[FailureKind],
+    failure_kind: FailureKind | None,
     n_submissions: int,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
 ) -> RestartAction:

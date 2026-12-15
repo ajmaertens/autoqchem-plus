@@ -11,7 +11,7 @@ import signal
 import subprocess
 import tempfile
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from .base import (
     Executor,
@@ -23,10 +23,10 @@ from .base import (
 )
 
 # engine-specific failure classifier: (exit_code, stdout, stderr) -> FailureKind|None
-Classifier = Callable[[int, str, str], Optional[FailureKind]]
+Classifier = Callable[[int, str, str], FailureKind | None]
 
 
-def default_classifier(exit_code: int, stdout: str, stderr: str) -> Optional[FailureKind]:
+def default_classifier(exit_code: int, stdout: str, stderr: str) -> FailureKind | None:
     """Best-effort cause from output text; falls back to NONZERO_EXIT.
 
     Cheap substring checks that work across engines; a real deployment can pass
@@ -52,9 +52,9 @@ class _LocalJob:
         self.start: float = start
         self.stdout_path: str = stdout_path
         self.stderr_path: str = stderr_path
-        self.final_status: Optional[JobStatus] = None
-        self.failure_kind: Optional[FailureKind] = None
-        self.exit_code: Optional[int] = None
+        self.final_status: JobStatus | None = None
+        self.failure_kind: FailureKind | None = None
+        self.exit_code: int | None = None
 
 
 class LocalExecutor(Executor):
@@ -112,7 +112,7 @@ class LocalExecutor(Executor):
             job.failure_kind = self._classify(rc, *self._read_output(job))
         return job.final_status
 
-    def result(self, handle: JobHandle, local_dir: str = None) -> JobResult:
+    def result(self, handle: JobHandle, local_dir: str | None = None) -> JobResult:
         # local_dir is accepted for interface parity with remote executors
         # (outputs already live locally, so it is ignored here).
         job = self._require(handle)

@@ -10,12 +10,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Dict, List, Optional
 
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-from .models import AppState, Base, Calculation, Conformer, Descriptor, Method, Molecule, Tag
+from .models import (
+    AppState,
+    Base,
+    Calculation,
+    Conformer,
+    Descriptor,
+    Method,
+    Molecule,
+    Tag,
+)
 
 
 def method_hash(kind: str, engine: str, **params) -> str:
@@ -64,9 +72,9 @@ class SqlStore:
                     conn.execute(text(stmt))
 
     # --- molecules / tags ---
-    def upsert_molecule(self, inchikey: str, canonical_smiles: str, inchi: str = None,
-                        formula: str = None, tags: Optional[List[str]] = None,
-                        visibility: Optional[str] = None, contributor: Optional[str] = None) -> int:
+    def upsert_molecule(self, inchikey: str, canonical_smiles: str, inchi: str | None = None,
+                        formula: str | None = None, tags: list[str] | None = None,
+                        visibility: str | None = None, contributor: str | None = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
@@ -86,8 +94,8 @@ class SqlStore:
             s.commit()
             return mol.id
 
-    def list_molecules(self, tag: Optional[str] = None,
-                       substructure: Optional[str] = None) -> List[dict]:
+    def list_molecules(self, tag: str | None = None,
+                       substructure: str | None = None) -> list[dict]:
         smarts = None
         if substructure:
             from rdkit import Chem
@@ -147,11 +155,11 @@ class SqlStore:
             stmt = stmt.where(Molecule.visibility == "public")
         return stmt
 
-    def list_molecules_page(self, tag: Optional[str] = None, smiles: Optional[str] = None,
-                            formula: Optional[str] = None, limit: int = 50,
-                            cursor: Optional[str] = None, viewer: Optional[str] = None,
-                            q: Optional[str] = None, level_of_theory: Optional[str] = None,
-                            conformer_source: Optional[str] = None) -> List[dict]:
+    def list_molecules_page(self, tag: str | None = None, smiles: str | None = None,
+                            formula: str | None = None, limit: int = 50,
+                            cursor: str | None = None, viewer: str | None = None,
+                            q: str | None = None, level_of_theory: str | None = None,
+                            conformer_source: str | None = None) -> list[dict]:
         """One keyset-paginated page, ordered by inchikey. ``cursor`` is the last
         inchikey of the previous page (``WHERE inchikey > cursor``) -- flat cost at
         1M, unlike OFFSET. Substructure is NOT applied here; it's an app-side
@@ -168,16 +176,16 @@ class SqlStore:
                      "n_calcs": len(m.calculations), "visibility": m.visibility,
                      "contributor": m.contributor} for m in s.scalars(stmt)]
 
-    def count_molecules(self, tag: Optional[str] = None, smiles: Optional[str] = None,
-                        formula: Optional[str] = None, viewer: Optional[str] = None,
-                        q: Optional[str] = None, level_of_theory: Optional[str] = None,
-                        conformer_source: Optional[str] = None) -> int:
+    def count_molecules(self, tag: str | None = None, smiles: str | None = None,
+                        formula: str | None = None, viewer: str | None = None,
+                        q: str | None = None, level_of_theory: str | None = None,
+                        conformer_source: str | None = None) -> int:
         with Session(self.engine) as s:
             stmt = self._apply_filters(select(func.count(Molecule.id)), tag, smiles, formula,
                                        viewer, q, level_of_theory, conformer_source)
             return int(s.scalar(stmt) or 0)
 
-    def set_public(self, inchikey: str, tag: Optional[str] = None) -> bool:
+    def set_public(self, inchikey: str, tag: str | None = None) -> bool:
         """Promote a molecule into the canonical corpus (visibility=public) and
         optionally apply a tag -- the admin-approval step (moderation.md)."""
         with Session(self.engine) as s:
@@ -230,19 +238,19 @@ class SqlStore:
             s.commit()
             return True
 
-    def list_tags(self) -> List[str]:
+    def list_tags(self) -> list[str]:
         with Session(self.engine) as s:
             return sorted(t.name for t in s.scalars(select(Tag)))
 
     # --- calculations + descriptors ---
     def record_calculation(self, inchikey: str, engine: str, *, kind: str = "dft",
                            workflow: str = "single_point", status: str = "done",
-                           energy_h: float = None, executor: str = None,
-                           remote_job_id: str = None, descriptors: Optional[list] = None,
-                           conformers: Optional[list] = None, external_id: str = None,
-                           level_of_theory: str = None, conformer_source: str = None,
-                           failure_kind: str = None, submitted_by: str = None,
-                           outputs_blob: str = None, outputs_bytes: int = None) -> int:
+                           energy_h: float | None = None, executor: str | None = None,
+                           remote_job_id: str | None = None, descriptors: list | None = None,
+                           conformers: list | None = None, external_id: str | None = None,
+                           level_of_theory: str | None = None, conformer_source: str | None = None,
+                           failure_kind: str | None = None, submitted_by: str | None = None,
+                           outputs_blob: str | None = None, outputs_bytes: int | None = None) -> int:
         with Session(self.engine) as s:
             mol = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
             if mol is None:
@@ -276,7 +284,7 @@ class SqlStore:
             s.commit()
             return calc.id
 
-    def calculation_descriptors(self, calc_id: int) -> List[dict]:
+    def calculation_descriptors(self, calc_id: int) -> list[dict]:
         with Session(self.engine) as s:
             calc = s.get(Calculation, calc_id)
             if calc is None:
@@ -327,7 +335,7 @@ class SqlStore:
                     "descriptors": descriptors, "conformers": geoms})
             return {"molecules": molecules, "calculations": calculations}
 
-    def get_molecule(self, inchikey: str) -> Optional[dict]:
+    def get_molecule(self, inchikey: str) -> dict | None:
         """One molecule's metadata (no calcs) -- for lazy read-through."""
         with Session(self.engine) as s:
             m = s.scalar(select(Molecule).where(Molecule.inchikey == inchikey))
@@ -414,7 +422,7 @@ class SqlStore:
             s.commit()
         return inserted
 
-    def calc_payload(self, external_id: str) -> Optional[dict]:
+    def calc_payload(self, external_id: str) -> dict | None:
         """One calc's heavy data (descriptors + conformer geometries), by external
         id -- the on-demand load behind the lazy corpus cache."""
         with Session(self.engine) as s:
@@ -428,7 +436,7 @@ class SqlStore:
             geoms = [{"energy_h": c.energy, "xyz": c.geometry_xyz} for c in confs if c.geometry_xyz]
             return {"descriptors": descriptors, "conformers": geoms, "energy_h": calc.energy_h}
 
-    def calc_descriptors_batch(self, external_ids: "List[str]") -> "Dict[str, list]":
+    def calc_descriptors_batch(self, external_ids: list[str]) -> dict[str, list]:
         """Descriptors for many calcs in a fixed number of queries.
 
         ``calc_payload`` is one session + query per calc, which made a descriptor
@@ -437,7 +445,7 @@ class SqlStore:
         geometry is deliberately NOT fetched: the export never reads it.
         Returns {external_id: [descriptor rows]} plus {} for ids with no data.
         """
-        out: "Dict[str, list]" = {}
+        out: dict[str, list] = {}
         ids = [i for i in dict.fromkeys(external_ids) if i]
         if not ids:
             return out
@@ -448,13 +456,13 @@ class SqlStore:
                     .where(Calculation.external_id.in_(chunk))).all()
                 if not calcs:
                     continue
-                by_calc_id = {cid: ext for cid, ext in calcs}
+                by_calc_id = dict(calcs)
                 # first conformer per calc (descriptors hang off it)
                 confs = s.execute(
                     select(Conformer.id, Conformer.calculation_id, Conformer.conf_index)
                     .where(Conformer.calculation_id.in_(list(by_calc_id)))
                     .order_by(Conformer.calculation_id, Conformer.conf_index)).all()
-                first: "Dict[int, int]" = {}
+                first: dict[int, int] = {}
                 for conf_id, calc_id, _ix in confs:
                     first.setdefault(calc_id, conf_id)
                 if not first:
@@ -471,12 +479,12 @@ class SqlStore:
                          "atom_label": atom_label, "value": value, "units": units})
         return out
 
-    def calc_geometries_batch(self, external_ids: "List[str]") -> "Dict[str, list]":
+    def calc_geometries_batch(self, external_ids: list[str]) -> dict[str, list]:
         """Conformer geometries for many calcs in a fixed number of queries --
         ``[{conf_index, energy_h, xyz}]`` per external id, in conformer order. The
         batch structure export's counterpart to calc_descriptors_batch: no
         descriptor rows, and no per-calc session."""
-        out: "Dict[str, list]" = {}
+        out: dict[str, list] = {}
         ids = [i for i in dict.fromkeys(external_ids) if i]
         if not ids:
             return out

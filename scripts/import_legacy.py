@@ -17,9 +17,11 @@ from collections import defaultdict
 
 sys.path.insert(0, "src")
 
-from autoqchem_plus.persistence.legacy_mongo import (   # noqa: E402
-    LegacyMongoImporter, level_of_theory_from_config)
-from autoqchem_plus.persistence.store import SqlStore                     # noqa: E402
+from autoqchem_plus.persistence.legacy_mongo import (
+    LegacyMongoImporter,
+    level_of_theory_from_config,
+)
+from autoqchem_plus.persistence.store import SqlStore
 
 CKPT = "scripts/_legacy_import.json"
 CONF_PROJECTION = {"molecule_id": 1, "weight": 1, "descriptors": 1,

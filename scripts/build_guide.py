@@ -34,7 +34,7 @@ PAGES = [("index.md", "Overview"),
          ("terms.md", "Acceptable use & data sharing")]
 
 
-def sources() -> "list[tuple[str, str, str]]":
+def sources() -> list[tuple[str, str, str]]:
     out = []
     for name, title in PAGES:
         p = DOCS / name

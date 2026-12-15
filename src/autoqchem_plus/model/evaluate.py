@@ -1,8 +1,6 @@
 """Regression metrics + uncertainty calibration."""
 from __future__ import annotations
 
-from typing import Optional
-
 import numpy as np
 
 
@@ -15,7 +13,7 @@ def regression_metrics(y_true, y_pred) -> dict:
     err = yp - yt
     ss_res = float(np.sum(err ** 2))
     ss_tot = float(np.sum((yt - yt.mean()) ** 2))
-    r2: Optional[float] = 1.0 - ss_res / ss_tot if ss_tot > 0 else None
+    r2: float | None = 1.0 - ss_res / ss_tot if ss_tot > 0 else None
     return {
         "n": int(yt.size),
         "mae": float(np.mean(np.abs(err))),

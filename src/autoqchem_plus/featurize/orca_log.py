@@ -9,7 +9,6 @@ linked opt->freq->SP->TD-DFT chain), mirroring the Gaussian path.
 from __future__ import annotations
 
 import re
-from typing import List, Optional
 
 import numpy as np
 
@@ -38,7 +37,7 @@ def is_orca(text: str) -> bool:
     return "O   R   C   A" in text[:6000] or "Program Version" in text[:6000] and "ORCA" in text[:6000]
 
 
-def _last(pattern: re.Pattern, text: str) -> Optional[float]:
+def _last(pattern: re.Pattern, text: str) -> float | None:
     m = list(pattern.finditer(text))
     return float(m[-1].group(1)) if m else None
 
@@ -62,12 +61,13 @@ def _last_charge_block(text: str, header: str, pattern: re.Pattern, value_group:
     return result
 
 
-def parse_homo_lumo(text: str) -> "tuple[Optional[float], Optional[float]]":
+def parse_homo_lumo(text: str) -> tuple[float | None, float | None]:
     """HOMO / LUMO (eV) from the last ORBITAL ENERGIES block (occ>1 vs occ<1)."""
     idx = text.rfind("ORBITAL ENERGIES")
     if idx < 0:
         return None, None
-    occ, vir = [], []
+    occ: list[float] = []
+    vir: list[float] = []
     for line in text[idx:].splitlines()[1:]:
         m = _ORB.match(line)
         if not m:
@@ -100,7 +100,7 @@ def parse_nmr(text: str) -> list:
     return out
 
 
-def parse_geometry(text: str) -> "tuple[list, Optional[np.ndarray]]":
+def parse_geometry(text: str) -> tuple[list, np.ndarray | None]:
     """Symbols + coords (Å) from the last CARTESIAN COORDINATES (ANGSTROEM) block."""
     idx = text.rfind("CARTESIAN COORDINATES (ANGSTROEM)")
     if idx < 0:
@@ -116,15 +116,15 @@ def parse_geometry(text: str) -> "tuple[list, Optional[np.ndarray]]":
     return syms, (np.asarray(coords, dtype=float) if coords else None)
 
 
-def descriptors_from_orca_text(text: str) -> List[Descriptor]:
-    out: List[Descriptor] = []
+def descriptors_from_orca_text(text: str) -> list[Descriptor]:
+    out: list[Descriptor] = []
 
     def g(name, value, units=""):
         if value is not None:
             out.append(Descriptor(name, "global", float(value),
                                   units=units or DESCRIPTOR_UNITS.get(name, "")))
 
-    from ..engines.orca import parse_energy   # ground state, not a TD-DFT root
+    from ..engines.orca import parse_energy  # ground state, not a TD-DFT root
     scf = parse_energy(text)
     g("scf_energy", scf * EV_PER_HARTREE if scf is not None else None, "eV")
     homo, lumo = parse_homo_lumo(text)

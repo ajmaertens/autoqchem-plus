@@ -8,13 +8,13 @@ molecule-level value is a featurization step (it backs the
 from __future__ import annotations
 
 import math
-from typing import List, Sequence
+from collections.abc import Sequence
 
 #: Boltzmann constant in Hartree/Kelvin
 KB_HARTREE_PER_K = 3.166811563e-6
 
 
-def boltzmann_weights(energies_h: Sequence[float], temperature_k: float = 298.15) -> List[float]:
+def boltzmann_weights(energies_h: Sequence[float], temperature_k: float = 298.15) -> list[float]:
     """Normalized Boltzmann weights for conformer energies (Hartree).
 
     Energies are shifted by the minimum for numerical stability. Returns [] for
@@ -38,7 +38,7 @@ def boltzmann_average(values: Sequence[float], weights: Sequence[float]) -> floa
     return sum(v * w for v, w in zip(values, weights))
 
 
-def boltzmann_aggregate_descriptors(conformer_rows: "List[list]", energies_h: Sequence[float],
+def boltzmann_aggregate_descriptors(conformer_rows: list[list], energies_h: Sequence[float],
                                     temperature_k: float = 298.15) -> list:
     """Boltzmann-average per-conformer descriptor rows into one molecule-level set.
 
@@ -82,7 +82,7 @@ def boltzmann_aggregate_descriptors(conformer_rows: "List[list]", energies_h: Se
 AGG_SUFFIX = {"min": "_min", "max": "_max", "boltz": "_boltz", "lowe": "_lowe"}
 
 
-def aggregate_descriptors_multi(conformer_rows: "List[list]", energies_h: Sequence[float],
+def aggregate_descriptors_multi(conformer_rows: list[list], energies_h: Sequence[float],
                                 temperature_k: float = 298.15) -> list:
     """Aggregate per-conformer descriptor rows into *conformationally dependent*
     variants -- **min, max, Boltzmann-average, and lowest-energy-conformer** -- for

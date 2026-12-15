@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Optional
 
 from ..execute import JobResult, JobSpec
 from .base import Engine, EngineOutput
@@ -17,7 +16,7 @@ ENERGY_RE = re.compile(
 )
 
 
-def parse_energy(stdout: str) -> Optional[float]:
+def parse_energy(stdout: str) -> float | None:
     """Last 'TOTAL ENERGY ... Eh' value (Hartree) from xTB stdout, or None."""
     matches = list(ENERGY_RE.finditer(stdout))
     return float(matches[-1].group(1)) if matches else None

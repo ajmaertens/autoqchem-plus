@@ -7,7 +7,7 @@ model evaluation use scaffold (or time) splits, not random.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Sequence, Tuple
+from collections.abc import Sequence
 
 
 def bemis_murcko_scaffold(smiles: str) -> str:
@@ -26,7 +26,7 @@ def scaffold_split(
     frac_train: float = 0.8,
     frac_val: float = 0.1,
     frac_test: float = 0.1,
-) -> Tuple[List[int], List[int], List[int]]:
+) -> tuple[list[int], list[int], list[int]]:
     """Split indices into (train, val, test) by scaffold.
 
     No scaffold appears in more than one split, so analogues can't leak across
@@ -36,7 +36,7 @@ def scaffold_split(
     if abs(frac_train + frac_val + frac_test - 1.0) > 1e-6:
         raise ValueError("fractions must sum to 1.0")
 
-    groups: Dict[str, List[int]] = {}
+    groups: dict[str, list[int]] = {}
     for i, smi in enumerate(smiles_list):
         groups.setdefault(bemis_murcko_scaffold(smi), []).append(i)
 
@@ -44,9 +44,9 @@ def scaffold_split(
 
     n = len(smiles_list)
     n_train, n_val = frac_train * n, frac_val * n
-    train: List[int] = []
-    val: List[int] = []
-    test: List[int] = []
+    train: list[int] = []
+    val: list[int] = []
+    test: list[int] = []
     for _, idxs in ordered:
         if not train or len(train) + len(idxs) <= n_train:
             train.extend(idxs)          # largest group always seeds train

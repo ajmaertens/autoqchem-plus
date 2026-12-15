@@ -4,7 +4,8 @@ Engine-agnostic featurization (xTB / ORCA / Gaussian / CREST / MLIP) over a vers
 SQL store, with a FastAPI + React app on top. See AUTOQCHEM_PLUS.md for the
 module-by-module breakdown and docs/modernization/ for the design rationale.
 """
-from importlib.metadata import PackageNotFoundError, version as _pkg_version
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 
 #: Fallback for a source checkout with no installed distribution metadata. Keep in
 #: sync with [project].version in pyproject.toml -- these drifted before (the API

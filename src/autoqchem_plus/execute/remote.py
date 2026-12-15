@@ -21,7 +21,7 @@ import re
 import shlex
 import subprocess
 import uuid
-from typing import Callable, Dict, Optional
+from collections.abc import Callable
 
 from .base import (
     Executor,
@@ -34,7 +34,7 @@ from .base import (
 from .slurm import map_slurm_state
 
 # runner(argv, input_text) -> (returncode, stdout, stderr)
-Runner = Callable[[list, Optional[str]], "tuple[int, str, str]"]
+Runner = Callable[[list, str | None], "tuple[int, str, str]"]
 
 _SUBMITTED_RE = re.compile(r"Your job (\d+)")
 _SLURM_SUBMITTED_RE = re.compile(r"Submitted batch job (\d+)")
@@ -51,9 +51,9 @@ DEFAULT_MODULE_MAP = {
 }
 
 
-def engine_env_lines(engine: str, *, module_init: Optional[str] = None,
-                     module_map: Optional[Dict[str, str]] = None,
-                     engine_paths: Optional[Dict[str, str]] = None) -> str:
+def engine_env_lines(engine: str, *, module_init: str | None = None,
+                     module_map: dict[str, str] | None = None,
+                     engine_paths: dict[str, str] | None = None) -> str:
     """Shell lines that make ``engine`` runnable in a job (and in the Test probe):
     source the module system, load the engine's module(s), and put a self-installed
     engine's directory on PATH / LD_LIBRARY_PATH.
@@ -94,8 +94,8 @@ class SSHRemote:
     """
 
     def __init__(self, host: str, runner: Runner = _subprocess_runner,
-                 tries: int = 3, backoff: float = 2.0, *, user: Optional[str] = None,
-                 port: int = 22, identity_file: Optional[str] = None):
+                 tries: int = 3, backoff: float = 2.0, *, user: str | None = None,
+                 port: int = 22, identity_file: str | None = None):
         self.host = host
         self.user = user
         self.port = port
@@ -152,7 +152,7 @@ class SSHRemote:
                 time.sleep(self._backoff * (a + 1))
         return rc, out, err
 
-    def run(self, script: str) -> "tuple[int, str, str]":
+    def run(self, script: str) -> tuple[int, str, str]:
         """Run ``script`` in a login shell on the remote host."""
         return self._attempt(["ssh", *self._opts(), self.host, "bash -l"], script, tries=2)
 
@@ -180,11 +180,11 @@ class SGEExecutor(Executor):
         remote: SSHRemote,
         scratch_base: str,
         *,
-        module_map: Optional[Dict[str, str]] = None,
+        module_map: dict[str, str] | None = None,
         walltime: str = "00:30:00",
         mem: str = "4G",
         module_init: str = "/u/local/Modules/default/init/modules.sh",
-        engine_paths: Optional[Dict[str, str]] = None,
+        engine_paths: dict[str, str] | None = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -193,7 +193,7 @@ class SGEExecutor(Executor):
         self.mem = mem
         self.module_init = module_init
         self.engine_paths = dict(engine_paths or {})
-        self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
+        self._rundirs: dict[str, str] = {}   # job_id -> remote rundir
         self._counter = 0
 
     # --- helpers ---
@@ -209,7 +209,7 @@ class SGEExecutor(Executor):
         return engine_env_lines(engine, module_init=self.module_init,
                                 module_map=self.module_map, engine_paths=self.engine_paths)
 
-    def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
+    def _scripts(self, spec: JobSpec, rundir: str) -> tuple[str, str]:
         engine = str(spec.metadata.get("engine", spec.command[0]))
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
@@ -289,18 +289,18 @@ class SGEExecutor(Executor):
             return JobStatus.FAILED
         return JobStatus.SUBMITTED   # genuinely transient: left queue, STATUS not flushed yet
 
-    def poll_many(self, handles: "list[JobHandle]") -> "Dict[JobHandle, JobStatus]":
+    def poll_many(self, handles: list[JobHandle]) -> dict[JobHandle, JobStatus]:
         """Poll many jobs with ONE ``qstat`` (vs one per job) -- essential for
         batches, where per-job polling multiplies SSH round-trips. Jobs still in
         the queue are resolved from the single listing; only those that have left
         it fall back to the per-job STATUS/qacct check."""
         _, out, _ = self.remote.run("qstat 2>/dev/null")
-        states: Dict[str, str] = {}
+        states: dict[str, str] = {}
         for line in out.splitlines():
             parts = line.split()
             if parts and parts[0].isdigit():
                 states[parts[0]] = parts[4] if len(parts) > 4 else ""
-        result: Dict[JobHandle, JobStatus] = {}
+        result: dict[JobHandle, JobStatus] = {}
         for h in handles:
             st = states.get(h.job_id)
             if st is None:
@@ -311,7 +311,7 @@ class SGEExecutor(Executor):
                 result[h] = JobStatus.SUBMITTED
         return result
 
-    def result(self, handle: JobHandle, local_dir: Optional[str] = None,
+    def result(self, handle: JobHandle, local_dir: str | None = None,
                fetch_retries: int = 5, fetch_delay: float = 2.0) -> JobResult:
         import time
 
@@ -324,7 +324,7 @@ class SGEExecutor(Executor):
         # on a shared FS the STATUS sentinel can become visible to the login
         # node a beat before the stdout contents do, yielding an empty file.
         stdout_local = os.path.join(local_dir, "engine_stdout.txt")
-        for attempt in range(max(1, fetch_retries)):
+        for _attempt in range(max(1, fetch_retries)):
             self.remote.get_dir(rundir, local_dir)
             if status is not JobStatus.DONE:
                 break
@@ -373,14 +373,14 @@ class SlurmRemoteExecutor(Executor):
         remote: SSHRemote,
         scratch_base: str,
         *,
-        module_map: Optional[Dict[str, str]] = None,
+        module_map: dict[str, str] | None = None,
         walltime: str = "00:30:00",
         mem: str = "4G",
-        partition: Optional[str] = None,
-        module_init: Optional[str] = None,
-        account: Optional[str] = None,
-        qos: Optional[str] = None,
-        engine_paths: Optional[Dict[str, str]] = None,
+        partition: str | None = None,
+        module_init: str | None = None,
+        account: str | None = None,
+        qos: str | None = None,
+        engine_paths: dict[str, str] | None = None,
     ):
         self.remote = remote
         self.scratch_base = scratch_base.rstrip("/")
@@ -397,7 +397,7 @@ class SlurmRemoteExecutor(Executor):
         # shell), so no explicit modules.sh source is needed by default.
         self.module_init = module_init
         self.engine_paths = dict(engine_paths or {})
-        self._rundirs: Dict[str, str] = {}   # job_id -> remote rundir
+        self._rundirs: dict[str, str] = {}   # job_id -> remote rundir
         self._counter = 0
 
     # --- helpers ---
@@ -412,7 +412,7 @@ class SlurmRemoteExecutor(Executor):
         return engine_env_lines(engine, module_init=self.module_init,
                                 module_map=self.module_map, engine_paths=self.engine_paths)
 
-    def _scripts(self, spec: JobSpec, rundir: str) -> "tuple[str, str]":
+    def _scripts(self, spec: JobSpec, rundir: str) -> tuple[str, str]:
         engine = str(spec.metadata.get("engine", spec.command[0]))
         walltime = spec.resources.get("walltime", self.walltime)
         mem = spec.resources.get("mem", self.mem)
@@ -522,17 +522,17 @@ class SlurmRemoteExecutor(Executor):
                 return mapped
         return self._state_from_sentinel(rundir, jid)
 
-    def poll_many(self, handles: "list[JobHandle]") -> "Dict[JobHandle, JobStatus]":
+    def poll_many(self, handles: list[JobHandle]) -> dict[JobHandle, JobStatus]:
         """Poll many jobs with ONE ``squeue`` (vs one per job) -- essential for
         batches. Jobs still in the queue are resolved from the single listing;
         only those that have left it fall back to the STATUS/sacct check."""
         _, out, _ = self.remote.run("squeue -h -o '%i %T' 2>/dev/null")
-        states: Dict[str, str] = {}
+        states: dict[str, str] = {}
         for line in out.splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[0].split("_")[0].isdigit():
                 states[parts[0]] = parts[1]
-        result: Dict[JobHandle, JobStatus] = {}
+        result: dict[JobHandle, JobStatus] = {}
         for h in handles:
             st = states.get(h.job_id)
             if st is None:
@@ -541,7 +541,7 @@ class SlurmRemoteExecutor(Executor):
                 result[h] = map_slurm_state(st)[0]
         return result
 
-    def result(self, handle: JobHandle, local_dir: Optional[str] = None,
+    def result(self, handle: JobHandle, local_dir: str | None = None,
                fetch_retries: int = 5, fetch_delay: float = 2.0) -> JobResult:
         import time
 

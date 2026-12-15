@@ -9,7 +9,6 @@ implementation; a Postgres-backed ``model`` table implements the same shape.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 
 @dataclass
@@ -18,19 +17,19 @@ class ModelRecord:
     version: int
     target: str
     feature_source: str                       # 'dft' | 'mlip' | 'combined'
-    feature_names: List[str]
+    feature_names: list[str]
     dataset_hash: str                         # snapshot of (X, y) it was trained on
     split: str = "scaffold"
-    method_ids: List[int] = field(default_factory=list)   # versioned methods behind the features
-    metrics: Dict[str, Optional[float]] = field(default_factory=dict)
-    created_by: Optional[str] = None
+    method_ids: list[int] = field(default_factory=list)   # versioned methods behind the features
+    metrics: dict[str, float | None] = field(default_factory=dict)
+    created_by: str | None = None
 
 
 class InMemoryModelRegistry:
     """Reference registry: id -> version -> ModelRecord."""
 
     def __init__(self) -> None:
-        self._store: Dict[str, Dict[int, ModelRecord]] = {}
+        self._store: dict[str, dict[int, ModelRecord]] = {}
 
     def register(self, record: ModelRecord) -> ModelRecord:
         self._store.setdefault(record.model_id, {})[record.version] = record
@@ -39,12 +38,12 @@ class InMemoryModelRegistry:
     def next_version(self, model_id: str) -> int:
         return max(self._store.get(model_id, {}), default=0) + 1
 
-    def get(self, model_id: str, version: int) -> Optional[ModelRecord]:
+    def get(self, model_id: str, version: int) -> ModelRecord | None:
         return self._store.get(model_id, {}).get(version)
 
-    def latest(self, model_id: str) -> Optional[ModelRecord]:
+    def latest(self, model_id: str) -> ModelRecord | None:
         versions = self._store.get(model_id)
         return versions[max(versions)] if versions else None
 
-    def all(self) -> List[ModelRecord]:
+    def all(self) -> list[ModelRecord]:
         return [rec for versions in self._store.values() for rec in versions.values()]

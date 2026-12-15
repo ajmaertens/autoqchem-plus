@@ -19,7 +19,8 @@ from sqlalchemy import create_engine, text
 
 # shared with import_legacy.py so a future re-import produces identical strings
 from autoqchem_plus.persistence.legacy_mongo import (
-    level_of_theory_from_config as level_of_theory)
+    level_of_theory_from_config as level_of_theory,
+)
 
 
 def main():
@@ -37,8 +38,8 @@ def main():
 
     eng = create_engine(args.url)
     with eng.connect() as c:
-        ik2id = {ik: mid for ik, mid in c.execute(
-            text("select inchikey, id from molecule")).fetchall()}
+        ik2id = dict(c.execute(
+            text("select inchikey, id from molecule")).fetchall())
     print(f"RDS molecules: {len(ik2id):,}")
 
     by_mid = {}           # molecule_id -> {mid, lot, conf}  (dedupe Mongo inchikey dups)

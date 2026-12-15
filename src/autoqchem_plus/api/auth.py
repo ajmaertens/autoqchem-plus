@@ -10,12 +10,11 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass, field
-from typing import Dict, Optional
 
 _PBKDF2_ROUNDS = 200_000
 
 
-def hash_password(password: str, salt: Optional[str] = None) -> "tuple[str, str]":
+def hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
     salt = salt or secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), _PBKDF2_ROUNDS)
     return salt, dk.hex()
@@ -33,14 +32,14 @@ class _User:
     pw_hash: str
     is_admin: bool = False
     # the usage agreement this user accepted, and when (ISO, UTC)
-    terms_version: Optional[str] = None
-    terms_accepted_at: Optional[str] = None
+    terms_version: str | None = None
+    terms_accepted_at: str | None = None
 
 
 @dataclass
 class UserStore:
-    _users: Dict[str, _User] = field(default_factory=dict)
-    _tokens: Dict[str, str] = field(default_factory=dict)   # token -> username
+    _users: dict[str, _User] = field(default_factory=dict)
+    _tokens: dict[str, str] = field(default_factory=dict)   # token -> username
 
     def register(self, username: str, password: str, is_admin: bool = False) -> str:
         username = username.strip()
@@ -52,7 +51,7 @@ class UserStore:
         self._users[username] = _User(username, salt, pw_hash, is_admin=is_admin)
         return self.issue_token(username)
 
-    def is_admin(self, username: Optional[str]) -> bool:
+    def is_admin(self, username: str | None) -> bool:
         user = self._users.get(username) if username else None
         return bool(user and user.is_admin)
 
@@ -62,11 +61,11 @@ class UserStore:
             self._users[username].terms_version = version
             self._users[username].terms_accepted_at = datetime.now(timezone.utc).isoformat()
 
-    def terms_version(self, username: Optional[str]) -> Optional[str]:
+    def terms_version(self, username: str | None) -> str | None:
         user = self._users.get(username) if username else None
         return user.terms_version if user else None
 
-    def terms_accepted_at(self, username: Optional[str]) -> Optional[str]:
+    def terms_accepted_at(self, username: str | None) -> str | None:
         user = self._users.get(username) if username else None
         return user.terms_accepted_at if user else None
 
@@ -85,7 +84,7 @@ class UserStore:
         self._tokens[token] = username
         return token
 
-    def user_for_token(self, token: Optional[str]) -> Optional[str]:
+    def user_for_token(self, token: str | None) -> str | None:
         return self._tokens.get(token) if token else None
 
     def exists(self, username: str) -> bool:

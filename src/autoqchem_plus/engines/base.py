@@ -17,7 +17,6 @@ import abc
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..execute import (
     Executor,
@@ -26,7 +25,6 @@ from ..execute import (
     JobSpec,
     JobStatus,
 )
-
 
 #: Walltime requested for a DFT job. The default was 2 h, which killed the
 #: largest molecules mid-TD-DFT (Trp/Arg/Tyr in a 20-amino-acid campaign).
@@ -40,12 +38,12 @@ class EngineOutput:
 
     engine: str
     status: JobStatus = JobStatus.CREATED
-    energy_h: Optional[float] = None                 # Hartree
-    geometry_path: Optional[str] = None              # optimized .xyz, if any
-    ensemble_path: Optional[str] = None              # conformer ensemble .xyz (CREST)
+    energy_h: float | None = None                 # Hartree
+    geometry_path: str | None = None              # optimized .xyz, if any
+    ensemble_path: str | None = None              # conformer ensemble .xyz (CREST)
     conformer_energies_h: list[float] = field(default_factory=list)
-    stdout_path: Optional[str] = None
-    failure_kind: Optional[FailureKind] = None
+    stdout_path: str | None = None
+    failure_kind: FailureKind | None = None
     extra: dict = field(default_factory=dict)
 
 
@@ -59,7 +57,7 @@ class Engine(abc.ABC):
     kind: str = "xtb"
     #: output file (in the run dir) to feed the cclib featurizer for descriptor
     #: extraction; None if this engine produces no descriptor-bearing output.
-    descriptor_log: Optional[str] = "engine_stdout.txt"
+    descriptor_log: str | None = "engine_stdout.txt"
 
     @abc.abstractmethod
     def build_jobspec(self, input_xyz: str, workdir: str, **opts) -> JobSpec:

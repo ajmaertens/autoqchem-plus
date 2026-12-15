@@ -2,11 +2,11 @@
 import pytest
 
 pytest.importorskip("fastapi")
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-from autoqchem_plus.api.app import create_app    # noqa: E402
-from autoqchem_plus.api.auth import UserStore, hash_password, verify_password  # noqa: E402
-from autoqchem_plus.api.services import Services  # noqa: E402
+from autoqchem_plus.api.app import create_app
+from autoqchem_plus.api.auth import UserStore, hash_password, verify_password
+from autoqchem_plus.api.services import Services
 
 
 def _client():

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import re
-from typing import List
 
 _HOMO = re.compile(r"(-?\d+\.\d+)\s+\(HOMO\)")
 _LUMO = re.compile(r"(-?\d+\.\d+)\s+\(LUMO\)")
@@ -41,13 +40,13 @@ def _row(name, scope, value, units, atom_index=None, atom_label=None):
 
 
 def descriptors_from_xtb(out_dir: str, stdout_name: str = "engine_stdout.txt",
-                         geom_name: str = "geom.xyz") -> List[dict]:
+                         geom_name: str = "geom.xyz") -> list[dict]:
     """Descriptor rows from an xTB run dir (stdout + ``charges`` + input geometry)."""
     path = os.path.join(out_dir, stdout_name)
     if not os.path.isfile(path):
         return []
     text = open(path, errors="ignore").read()
-    rows: List[dict] = []
+    rows: list[dict] = []
     homo, lumo, gap = _last(_HOMO, text), _last(_LUMO, text), _last(_GAP, text)
     for name, val in (("homo_energy", homo), ("lumo_energy", lumo)):
         if val is not None:
@@ -78,13 +77,9 @@ def descriptors_from_xtb(out_dir: str, stdout_name: str = "engine_stdout.txt",
     return rows
 
 
-def _symbols(xyz_path: str) -> List[str]:
+def _symbols(xyz_path: str) -> list[str]:
     if not os.path.isfile(xyz_path):
         return []
-    try:
-        from .geometry import read_xyz  # noqa: F401
-    except Exception:
-        pass
     try:
         lines = [ln for ln in open(xyz_path) if ln.strip()]
         n = int(lines[0])

@@ -8,8 +8,6 @@ Run locally:  uvicorn autoqchem_plus.api.app:app --reload
 """
 from __future__ import annotations
 
-from typing import List, Optional
-
 import os
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
@@ -22,7 +20,6 @@ from .schemas import (
     CalculationOut,
     CampaignIn,
     Credentials,
-    RegisterIn,
     GeometryMeasureIn,
     Health,
     MoleculeIn,
@@ -32,11 +29,12 @@ from .schemas import (
     ProjectCampaignIn,
     ProjectCsvIn,
     ProjectIn,
-    TrainIn,
     ProjectMoleculeIn,
     ProjectOut,
+    RegisterIn,
     ShareIn,
     TokenOut,
+    TrainIn,
 )
 from .services import (
     TERMS_VERSION,
@@ -48,7 +46,6 @@ from .services import (
     Services,
     parse_smiles_csv,
 )
-
 
 #: Public GETs run on one worker, so any one of them can hold the whole app.
 #: The longest SMILES in the 52k legacy corpus is 278 chars, so 600 is generous
@@ -66,8 +63,8 @@ MAX_OUTPUTS_EXPORT_BYTES = int(float(os.environ.get("AQP_MAX_OUTPUTS_EXPORT_GB",
 
 
 def _require_api_key_factory(services: Services):
-    def require_api_key(x_api_key: Optional[str] = Header(default=None),
-                        authorization: Optional[str] = Header(default=None)):
+    def require_api_key(x_api_key: str | None = Header(default=None),
+                        authorization: str | None = Header(default=None)):
         """Writes need EITHER the deployment API key or a signed-in account.
 
         The key exists so scripts and pipelines can write. The web app cannot use
@@ -89,7 +86,7 @@ def _require_api_key_factory(services: Services):
     return require_api_key
 
 
-def create_app(services: Optional[Services] = None) -> FastAPI:
+def create_app(services: Services | None = None) -> FastAPI:
     services = services or Services()
     app = FastAPI(title="Auto-QChem+ API", version=__version__)
     require_api_key = _require_api_key_factory(services)
@@ -124,16 +121,16 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def legacy():
         return _page("frontend.html")             # classic vanilla SPA
 
-    def current_user(authorization: Optional[str] = Header(default=None)) -> Optional[str]:
+    def current_user(authorization: str | None = Header(default=None)) -> str | None:
         token = authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
         return services.user_for_token(token)
 
-    def require_user(user: Optional[str] = Depends(current_user)) -> str:
+    def require_user(user: str | None = Depends(current_user)) -> str:
         if user is None:
             raise HTTPException(status_code=401, detail="authentication required")
         return user
 
-    def require_terms(user: Optional[str] = Depends(current_user)) -> Optional[str]:
+    def require_terms(user: str | None = Depends(current_user)) -> str | None:
         """Running work, connecting a cluster and submitting for publication are what
         the usage agreement covers: a signed-in user must have accepted the current
         version first. (Anonymous callers only reach these on an open deployment.)"""
@@ -162,7 +159,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                                     detail=f"the {name!r} feature is not enabled on this deployment")
         return dep
 
-    def _require_compute(user: Optional[str]) -> None:
+    def _require_compute(user: str | None) -> None:
         """Refuse a job this deployment has nowhere to run.
 
         Without it ``submit_calculation`` records the job and leaves it 'submitted'
@@ -184,7 +181,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                     "this deployment has no shared compute — log in and attach your own "
                     "cluster in Compute settings to run jobs"))
 
-    def _require_visible_calc(calc_id: str, user: Optional[str]) -> None:
+    def _require_visible_calc(calc_id: str, user: str | None) -> None:
         """404 a calculation the caller may not see: someone else's unfinished job,
         or any run on a molecule staged out of their sight."""
         if not services.calc_visible(calc_id, user):
@@ -243,12 +240,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     def create_project(proj: ProjectIn, user: str = Depends(require_user)):
         return services.create_project(user, proj.name, proj.is_public)
 
-    @app.get("/projects", response_model=List[ProjectOut])
-    def list_projects(user: Optional[str] = Depends(current_user)):
+    @app.get("/projects", response_model=list[ProjectOut])
+    def list_projects(user: str | None = Depends(current_user)):
         return services.list_projects(user)
 
     @app.get("/projects/{pid}")
-    def get_project(pid: str, user: Optional[str] = Depends(current_user)):
+    def get_project(pid: str, user: str | None = Depends(current_user)):
         try:
             return services.get_project(pid, user)
         except ProjectNotFound:
@@ -424,12 +421,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
 
     # --- molecules: read open ---
-    @app.get("/molecules", response_model=List[MoleculeOut])
-    def list_molecules(user: Optional[str] = Depends(current_user)):
+    @app.get("/molecules", response_model=list[MoleculeOut])
+    def list_molecules(user: str | None = Depends(current_user)):
         return services.list_molecules(viewer=services.viewer_for(user))
 
     @app.get("/molecules/{inchikey}", response_model=MoleculeOut)
-    def get_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):
+    def get_molecule(inchikey: str, user: str | None = Depends(current_user)):
         try:
             return services.get_visible_molecule(inchikey, services.viewer_for(user))
         except MoleculeNotFound:
@@ -438,7 +435,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # --- molecules: write gated ---
     @app.post("/molecules", response_model=MoleculeOut, status_code=201,
               dependencies=[Depends(require_api_key)])
-    def add_molecule(mol: MoleculeIn, user: Optional[str] = Depends(current_user)):
+    def add_molecule(mol: MoleculeIn, user: str | None = Depends(current_user)):
         # a logged-in user's add is staged private (moderation.md); anonymous = public
         try:
             return services.add_molecule(mol.model_dump(), contributor=user)
@@ -448,7 +445,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.delete("/molecules/{inchikey}", dependencies=[Depends(require_api_key)])
-    def delete_molecule(inchikey: str, user: Optional[str] = Depends(current_user)):
+    def delete_molecule(inchikey: str, user: str | None = Depends(current_user)):
         # Policy (moderation.md): admin deletes anything; a contributor deletes their
         # own staged (private) molecule; a no-data mistake anyone may clean up; a
         # public molecule with data is admin-only, so the curated corpus is protected.
@@ -477,7 +474,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"deleted": inchikey}
 
     @app.delete("/calculations/{calc_id}", dependencies=[Depends(require_api_key)])
-    def delete_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def delete_calculation(calc_id: str, user: str | None = Depends(current_user)):
         # Removing one run -- a failure, or a row corrupted by an older bug -- must not
         # cost the good results beside it, which is what DELETE /molecules would do.
         # Same policy as deleting the parent molecule, applied to strictly less.
@@ -495,7 +492,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # --- calculations: submit gated, status open ---
     @app.post("/calculations", response_model=CalculationOut, status_code=202,
               dependencies=[Depends(require_api_key), Depends(require_terms)])
-    def submit_calculation(calc: CalculationIn, user: Optional[str] = Depends(current_user)):
+    def submit_calculation(calc: CalculationIn, user: str | None = Depends(current_user)):
         _require_compute(user)
         try:
             record = services.submit_calculation(calc.inchikey, calc.engine, calc.workflow,
@@ -512,9 +509,9 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             remote_job_id=record.remote_job_id,
         )
 
-    @app.get("/calculations", response_model=List[CalculationOut])
-    def list_calculations(limit: int = 200, inchikey: Optional[str] = None,
-                          user: Optional[str] = Depends(current_user)):
+    @app.get("/calculations", response_model=list[CalculationOut])
+    def list_calculations(limit: int = 200, inchikey: str | None = None,
+                          user: str | None = Depends(current_user)):
         # Always bounded: the corpus holds tens of thousands of legacy calcs, so an
         # unbounded dump is a multi-MB, multi-second response that the job queue must
         # never fetch (use /calculations/summary for totals). limit<=0 used to mean
@@ -525,20 +522,20 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                                           inchikey=inchikey, user=user)
 
     @app.get("/calculations/summary")
-    def calculations_summary(scope: str = "mine", user: Optional[str] = Depends(current_user)):
+    def calculations_summary(scope: str = "mine", user: str | None = Depends(current_user)):
         """Total count + per-status breakdown, without serializing every row.
         scope=mine -> the caller's job queue; scope=corpus -> completed public runs."""
         return services.calculations_summary(user=user, scope=scope)
 
     @app.get("/calculations/{calc_id}", response_model=CalculationOut)
-    def get_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_calculation(calc_id: str, user: str | None = Depends(current_user)):
         try:
             return services.calculation_row(calc_id, user=user)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"calculation {calc_id} not found")
 
     @app.get("/calculations/{calc_id}/diagnostics")
-    def calc_diagnostics(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def calc_diagnostics(calc_id: str, user: str | None = Depends(current_user)):
         """What the engine actually said when a job failed.
 
         The failure glossary tells the user to read the raw log; without this there
@@ -579,7 +576,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return failure_glossary()
 
     @app.post("/calculations/{calc_id}/retry", dependencies=[Depends(require_api_key), Depends(require_terms)])
-    def retry_calculation(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def retry_calculation(calc_id: str, user: str | None = Depends(current_user)):
         _require_compute(user)
         try:
             if not services.owns_calc(services.get_calculation(calc_id), user):
@@ -592,7 +589,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     # --- campaigns: batch featurization of many molecules (CSV upload) ---
     @app.post("/campaigns", status_code=202, dependencies=[Depends(require_api_key), Depends(require_terms)])
-    def create_campaign(body: CampaignIn, user: Optional[str] = Depends(current_user)):
+    def create_campaign(body: CampaignIn, user: str | None = Depends(current_user)):
         _require_compute(user)          # a batch with no cluster is the same silent no-op
         rows = parse_smiles_csv(body.csv)
         if not rows:
@@ -618,12 +615,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/campaigns")
-    def list_campaigns(user: Optional[str] = Depends(current_user)):
+    def list_campaigns(user: str | None = Depends(current_user)):
         # the caller's own campaigns (all for an admin); summaries -> scales to 1000s
         return services.list_campaigns_for(user)
 
     @app.delete("/campaigns/{camp_id}", dependencies=[Depends(require_api_key)])
-    def delete_campaign(camp_id: str, user: Optional[str] = Depends(current_user)):
+    def delete_campaign(camp_id: str, user: str | None = Depends(current_user)):
         """Remove a campaign AND the calculations it submitted. The molecules stay in
         the corpus -- they may belong to other campaigns and datasets too."""
         try:
@@ -639,7 +636,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return services.delete_campaign(camp_id)
 
     @app.get("/campaigns/live")
-    def campaign_live(user: Optional[str] = Depends(current_user)):
+    def campaign_live(user: str | None = Depends(current_user)):
         """Live view of a standalone cluster campaign (the dataset-build driver):
         current job-level activity (AQP_CAMPAIGN_LIVE) + per-workflow molecule
         completion (AQP_CAMPAIGN_RESULTS). Lets a long batch show up in the web UI.
@@ -664,7 +661,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         if rp and _os.path.isfile(rp):
             try:
                 res = _json.load(open(rp))
-                done, total = Counter(), Counter()
+                done: Counter[str] = Counter()
+                total: Counter[str] = Counter()
                 for k, v in res.items():
                     wf = k.split("|")[-1]
                     total[wf] += 1
@@ -699,7 +697,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"active": bool(live or workflows), "live": live, "workflows": workflows}
 
     @app.get("/campaigns/{cid}")
-    def get_campaign(cid: str, user: Optional[str] = Depends(current_user)):
+    def get_campaign(cid: str, user: str | None = Depends(current_user)):
         try:
             if not services.can_see_campaign(cid, user):
                 raise KeyError(cid)
@@ -708,7 +706,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
 
     @app.post("/campaigns/{cid}/retry", dependencies=[Depends(require_api_key), Depends(require_terms)])
-    def retry_campaign(cid: str, user: Optional[str] = Depends(current_user)):
+    def retry_campaign(cid: str, user: str | None = Depends(current_user)):
         _require_compute(user)
         try:
             if not services.can_see_campaign(cid, user):
@@ -718,14 +716,14 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"campaign {cid} not found")
 
     # --- dataset browsing / query / export (Phase C) ---
-    @app.get("/tags", response_model=List[str])
-    def list_tags(user: Optional[str] = Depends(current_user)):
+    @app.get("/tags", response_model=list[str])
+    def list_tags(user: str | None = Depends(current_user)):
         # scoped to what this viewer can browse, so the picker never offers a tag
         # whose molecules are all staged out of sight
         return services.list_tags(viewer=user)
 
     @app.delete("/tags/{tag}", dependencies=[Depends(require_api_key)])
-    def delete_tag(tag: str, user: Optional[str] = Depends(current_user)):
+    def delete_tag(tag: str, user: str | None = Depends(current_user)):
         """Retire a dataset label. Molecules and their calculations are untouched --
         this removes the tag, not the data. Admin only: a tag spans the shared corpus."""
         if not services.is_admin(user):
@@ -736,12 +734,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"deleted": tag, "molecules_untagged": n}
 
     @app.get("/dataset/molecules")
-    def dataset_molecules(tag: Optional[str] = None, substructure: Optional[str] = None,
-                          smiles: Optional[str] = None, limit: int = 48,
-                          cursor: Optional[str] = None, scope: str = "public",
-                          q: Optional[str] = None, level_of_theory: Optional[str] = None,
-                          conformer_source: Optional[str] = None,
-                          user: Optional[str] = Depends(current_user)):
+    def dataset_molecules(tag: str | None = None, substructure: str | None = None,
+                          smiles: str | None = None, limit: int = 48,
+                          cursor: str | None = None, scope: str = "public",
+                          q: str | None = None, level_of_theory: str | None = None,
+                          conformer_source: str | None = None,
+                          user: str | None = Depends(current_user)):
         # Keyset-paginated: returns {items, next_cursor, total}. Bounded work per
         # request so this scales to the full corpus (docs/modernization/scaling.md).
         # scope=mine -> the caller also sees their own staged (private) molecules.
@@ -756,11 +754,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/dataset/methods")
-    def dataset_methods(tag: Optional[str] = None, substructure: Optional[str] = None,
-                        smiles: Optional[str] = None, q: Optional[str] = None,
-                        level_of_theory: Optional[str] = None,
-                        conformer_source: Optional[str] = None, scope: str = "public",
-                        user: Optional[str] = Depends(current_user)):
+    def dataset_methods(tag: str | None = None, substructure: str | None = None,
+                        smiles: str | None = None, q: str | None = None,
+                        level_of_theory: str | None = None,
+                        conformer_source: str | None = None, scope: str = "public",
+                        user: str | None = Depends(current_user)):
         # same scope rule as /dataset/molecules, so the counts describe the grid
         viewer = user if scope == "mine" else None
         try:
@@ -775,10 +773,10 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/analytics/dataset", dependencies=[Depends(_feature_gate("analysis"))],
               include_in_schema=analysis_on)
-    def analytics_dataset(tag: Optional[str] = None, substructure: Optional[str] = None,
-                          smiles: Optional[str] = None, preset: str = "all",
+    def analytics_dataset(tag: str | None = None, substructure: str | None = None,
+                          smiles: str | None = None, preset: str = "all",
                           aggregation: str = "mean", corr_threshold: float = 0.95,
-                          n_neighbors: Optional[int] = None):
+                          n_neighbors: int | None = None):
         # Feature analytics is only meaningful within a dataset: molecules share a
         # tag (and, ideally, a level of theory), so a descriptor is comparable
         # across the set. Refuse the whole-corpus case rather than mixing theories.
@@ -794,7 +792,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/analytics/substructure", dependencies=[Depends(_feature_gate("analysis"))],
               include_in_schema=analysis_on)
-    def analytics_substructure(tag: Optional[str] = None, smarts: Optional[str] = None):
+    def analytics_substructure(tag: str | None = None, smarts: str | None = None):
         if not (tag and tag.strip()):
             raise HTTPException(status_code=400,
                                 detail="select a dataset tag -- the common substructure is found within one dataset")
@@ -806,7 +804,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
 
     @app.get("/analytics/series", dependencies=[Depends(_feature_gate("analysis"))],
               include_in_schema=analysis_on)
-    def analytics_series(tag: Optional[str] = None, smarts: Optional[str] = None):
+    def analytics_series(tag: str | None = None, smarts: str | None = None):
         """Per-molecule atomic descriptors aligned to the shared MCS core -- the
         molecular-series difference map. Dataset-scoped like the other analytics."""
         if not (tag and tag.strip()):
@@ -830,11 +828,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return Response(content=svg, media_type="image/svg+xml")
 
     @app.get("/dataset/substructure")
-    def dataset_substructure(tag: Optional[str] = None, substructure: Optional[str] = None,
-                             smiles: Optional[str] = None, q: Optional[str] = None,
-                             level_of_theory: Optional[str] = None,
-                             conformer_source: Optional[str] = None,
-                             smarts: Optional[str] = None):
+    def dataset_substructure(tag: str | None = None, substructure: str | None = None,
+                             smiles: str | None = None, q: str | None = None,
+                             level_of_theory: str | None = None,
+                             conformer_source: str | None = None,
+                             smarts: str | None = None):
         """The dataset's common core and its per-core-atom descriptor statistics.
 
         This is a property OF a dataset -- which core its molecules share and what
@@ -868,8 +866,8 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return dep
 
     @app.get("/dataset/features")
-    def dataset_features(tag: Optional[str] = None, substructure: Optional[str] = None,
-                         smiles: Optional[str] = None, preset: str = "all",
+    def dataset_features(tag: str | None = None, substructure: str | None = None,
+                         smiles: str | None = None, preset: str = "all",
                          aggregation: str = "mean"):
         try:
             mols = services.browse_molecules(tag=tag, substructure=substructure, smiles=smiles)
@@ -878,11 +876,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return services.dataset_feature_columns(mols, preset=preset, aggregation=aggregation)
 
     @app.get("/export/descriptors.csv", include_in_schema=False)
-    def export_descriptors(tag: Optional[str] = None, substructure: Optional[str] = None,
-                           smiles: Optional[str] = None, preset: str = "min_max",
-                           aggregation: str = "boltzmann", q: Optional[str] = None,
-                           level_of_theory: Optional[str] = None,
-                           conformer_source: Optional[str] = None,
+    def export_descriptors(tag: str | None = None, substructure: str | None = None,
+                           smiles: str | None = None, preset: str = "min_max",
+                           aggregation: str = "boltzmann", q: str | None = None,
+                           level_of_theory: str | None = None,
+                           conformer_source: str | None = None,
                            include_core: bool = False):
         try:
             # q + method so the CSV is exactly the selection the browser showed
@@ -910,12 +908,12 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                                  "X-AQP-Molecules-Without-Result": str(len(stats.get("skipped", [])))})
 
     @app.get("/export/structures.zip")
-    def export_structures(tag: Optional[str] = None, substructure: Optional[str] = None,
-                          smiles: Optional[str] = None, q: Optional[str] = None,
-                          level_of_theory: Optional[str] = None,
-                          conformer_source: Optional[str] = None,
+    def export_structures(tag: str | None = None, substructure: str | None = None,
+                          smiles: str | None = None, q: str | None = None,
+                          level_of_theory: str | None = None,
+                          conformer_source: str | None = None,
                           conformers: str = "all", scope: str = "public",
-                          user: Optional[str] = Depends(current_user)):
+                          user: str | None = Depends(current_user)):
         """The selection's 3D structures as a zip: one multi-frame XYZ per molecule
         (``conformers=all`` or ``lowest``), a manifest and a README. Same selection
         rules -- and the same run per molecule -- as the descriptor CSV."""
@@ -956,11 +954,11 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             "X-AQP-Molecules-Without-Result": str(len(stats["without"]))})
 
     @app.get("/export/outputs.zip")
-    def export_outputs(tag: Optional[str] = None, substructure: Optional[str] = None,
-                       smiles: Optional[str] = None, q: Optional[str] = None,
-                       level_of_theory: Optional[str] = None,
-                       conformer_source: Optional[str] = None, scope: str = "public",
-                       dry_run: bool = False, user: Optional[str] = Depends(current_user)):
+    def export_outputs(tag: str | None = None, substructure: str | None = None,
+                       smiles: str | None = None, q: str | None = None,
+                       level_of_theory: str | None = None,
+                       conformer_source: str | None = None, scope: str = "public",
+                       dry_run: bool = False, user: str | None = Depends(current_user)):
         """The selection's archived engine outputs (logs, inputs, final geometries), one
         .tar.gz per molecule's run, as a zip. ``dry_run=true`` returns how much would be
         downloaded, so the UI can say so before starting."""
@@ -1013,7 +1011,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
             "X-AQP-Molecules-Without-Outputs": str(len(plan) - len(stored))})
 
     @app.get("/calculations/{calc_id}/outputs.tar.gz", include_in_schema=False)
-    def get_calc_outputs(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_calc_outputs(calc_id: str, user: str | None = Depends(current_user)):
         """One run's archived engine outputs."""
         _require_visible_calc(calc_id, user)
         data = services.calc_outputs(calc_id)
@@ -1023,7 +1021,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_outputs.tar.gz"'})
 
     @app.get("/molecules/{inchikey}/svg", include_in_schema=False)
-    def molecule_svg(inchikey: str, user: Optional[str] = Depends(current_user)):
+    def molecule_svg(inchikey: str, user: str | None = Depends(current_user)):
         try:
             mol = services.get_visible_molecule(inchikey, services.viewer_for(user))
             svg = services.molecule_svg(inchikey)
@@ -1071,7 +1069,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
     # which also returns level_of_theory / conformer_source); no duplicate here.
 
     @app.get("/calculations/{calc_id}/descriptors", include_in_schema=True)
-    def get_descriptors(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_descriptors(calc_id: str, user: str | None = Depends(current_user)):
         _require_visible_calc(calc_id, user)
         try:
             rows = services.get_descriptors(calc_id)
@@ -1084,7 +1082,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         }
 
     @app.get("/calculations/{calc_id}/depiction")
-    def calc_depiction(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def calc_depiction(calc_id: str, user: str | None = Depends(current_user)):
         """2D depiction + per-atom coords for the clickable-atom overlay."""
         _require_visible_calc(calc_id, user)
         try:
@@ -1094,7 +1092,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return dep or {"svg": None, "atoms": []}
 
     @app.get("/calculations/{calc_id}/conformers")
-    def get_conformers(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_conformers(calc_id: str, user: str | None = Depends(current_user)):
         _require_visible_calc(calc_id, user)
         try:
             confs = services.conformers_with_populations(calc_id)
@@ -1103,7 +1101,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"calculation": calc_id, "conformers": confs}
 
     @app.post("/calculations/{calc_id}/geometry")
-    def measure_geometry(calc_id: str, req: GeometryMeasureIn, user: Optional[str] = Depends(current_user)):
+    def measure_geometry(calc_id: str, req: GeometryMeasureIn, user: str | None = Depends(current_user)):
         _require_visible_calc(calc_id, user)
         try:
             results = services.measure_geometry(
@@ -1115,7 +1113,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
         return {"calculation": calc_id, "measurements": results}
 
     @app.get("/calculations/{calc_id}/descriptors.csv", include_in_schema=False)
-    def get_descriptors_csv(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_descriptors_csv(calc_id: str, user: str | None = Depends(current_user)):
         _require_visible_calc(calc_id, user)
         try:
             csv_text = services.descriptors_csv(calc_id)
@@ -1125,7 +1123,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_descriptors.csv"'})
 
     @app.get("/calculations/{calc_id}/manifest.json", include_in_schema=False)
-    def get_calc_manifest(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_calc_manifest(calc_id: str, user: str | None = Depends(current_user)):
         _require_visible_calc(calc_id, user)
         try:
             manifest = services.calculation_manifest(calc_id)
@@ -1136,7 +1134,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_manifest.json"'})
 
     @app.get("/calculations/{calc_id}/conformers.xyz", include_in_schema=False)
-    def get_calc_xyz(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_calc_xyz(calc_id: str, user: str | None = Depends(current_user)):
         """Conformer geometries as a multi-frame XYZ -- the format QM tooling reads
         directly, and what the Molecule page offers instead of SDF."""
         _require_visible_calc(calc_id, user)
@@ -1152,7 +1150,7 @@ def create_app(services: Optional[Services] = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{calc_id}_conformers.xyz"'})
 
     @app.get("/calculations/{calc_id}/conformers.sdf", include_in_schema=False)
-    def get_calc_sdf(calc_id: str, user: Optional[str] = Depends(current_user)):
+    def get_calc_sdf(calc_id: str, user: str | None = Depends(current_user)):
         _require_visible_calc(calc_id, user)
         try:
             sdf = services.conformers_sdf(calc_id)

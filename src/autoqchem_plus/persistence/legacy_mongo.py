@@ -14,7 +14,6 @@ come from params or AUTOQCHEM_DB_USER/PASSWORD. Requires the ``db`` extra (pymon
 from __future__ import annotations
 
 import os
-from typing import List, Optional
 
 # --- legacy metadata.gaussian_config -> conventional level of theory ------------
 # auto-qchem runs opt+freq and the property single-point at ONE DFT level, so the
@@ -35,7 +34,7 @@ def _norm_func(t, extra_disp=False):
     return _FUNC.get(tl, t) + disp
 
 
-def level_of_theory_from_config(gc: Optional[dict]) -> Optional[str]:
+def level_of_theory_from_config(gc: dict | None) -> str | None:
     """Build the conventional level-of-theory string from a legacy
     ``metadata.gaussian_config`` ({theory, light_basis_set, heavy_basis_set,
     solvent}). Returns None if there's no config."""
@@ -61,11 +60,11 @@ def level_of_theory_from_config(gc: Optional[dict]) -> Optional[str]:
 
 class LegacyMongoImporter:
     def __init__(self, host: str = "autoqchem.org", port: int = 27017,
-                 user: Optional[str] = None, password: Optional[str] = None,
+                 user: str | None = None, password: str | None = None,
                  db: str = "autoqchem", timeout_ms: int = 10000):
         import pymongo
 
-        self._cli = pymongo.MongoClient(
+        self._cli: pymongo.MongoClient = pymongo.MongoClient(
             host, port=port,
             username=user or os.environ.get("AUTOQCHEM_DB_USER"),
             password=password or os.environ.get("AUTOQCHEM_DB_PASSWORD"),
@@ -73,7 +72,7 @@ class LegacyMongoImporter:
         )
         self.db = self._cli[db]
 
-    def tags(self) -> List[str]:
+    def tags(self) -> list[str]:
         return sorted(self.db["tags"].distinct("tag"))
 
     def tag_size(self, tag: str) -> int:
@@ -105,7 +104,7 @@ class LegacyMongoImporter:
         return rows
 
     @staticmethod
-    def geometry_xyz(conf: dict) -> Optional[str]:
+    def geometry_xyz(conf: dict) -> str | None:
         labels = conf.get("labels") or []
         ad = conf.get("atom_descriptors") or {}
         X, Y, Z = ad.get("X"), ad.get("Y"), ad.get("Z")
@@ -120,7 +119,7 @@ class LegacyMongoImporter:
     _CONF_PROJECTION = {"molecule_id": 1, "weight": 1, "descriptors": 1,
                         "atom_descriptors": 1, "labels": 1}
 
-    def import_tag(self, services, tag: str, limit: Optional[int] = None) -> int:
+    def import_tag(self, services, tag: str, limit: int | None = None) -> int:
         """Load molecules of ``tag`` (+ descriptors + geometry). Batches the Mongo
         queries (2 per chunk, not 2/molecule) so it scales to large tags."""
         from collections import defaultdict

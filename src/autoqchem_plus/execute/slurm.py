@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from .base import (
     Executor,
@@ -31,7 +31,7 @@ Runner = Callable[[list[str]], "tuple[int, str, str]"]
 _SUBMITTED_RE = re.compile(r"Submitted batch job (\d+)")
 
 # SLURM state code -> (our status, failure cause if terminal-bad)
-_STATE_MAP: dict[str, tuple[JobStatus, Optional[FailureKind]]] = {
+_STATE_MAP: dict[str, tuple[JobStatus, FailureKind | None]] = {
     "PENDING": (JobStatus.SUBMITTED, None),
     "PD": (JobStatus.SUBMITTED, None),
     "CONFIGURING": (JobStatus.SUBMITTED, None),
@@ -53,7 +53,7 @@ _STATE_MAP: dict[str, tuple[JobStatus, Optional[FailureKind]]] = {
 }
 
 
-def map_slurm_state(state: str) -> tuple[JobStatus, Optional[FailureKind]]:
+def map_slurm_state(state: str) -> tuple[JobStatus, FailureKind | None]:
     """Map a raw squeue/sacct state token to (JobStatus, FailureKind|None)."""
     return _STATE_MAP.get(state.strip().upper(), (JobStatus.INSPECT, None))
 
@@ -116,7 +116,7 @@ class SlurmExecutor(Executor):
         final = out2.strip().splitlines()[0] if out2.strip() else ""
         return map_slurm_state(final)[0] if final else JobStatus.INSPECT
 
-    def result(self, handle: JobHandle) -> JobResult:
+    def result(self, handle: JobHandle, local_dir: str | None = None) -> JobResult:
         rc, out, _ = self._runner(
             ["sacct", "-j", handle.job_id, "-n", "-o", "State,ExitCode", "-P"]
         )

@@ -11,18 +11,18 @@ failure taxonomy driving tailored restarts (``restart``).
     >>> ex.result(h).status       # JobStatus.DONE
 """
 from .base import (
+    RESTARTABLE_STATUSES,
+    TERMINAL_STATUSES,
     Executor,
     FailureKind,
     JobHandle,
     JobResult,
     JobSpec,
     JobStatus,
-    RESTARTABLE_STATUSES,
-    TERMINAL_STATUSES,
 )
+from .failure_explain import explain_failure, failure_glossary
 from .local import LocalExecutor, default_classifier
 from .remote import SGEExecutor, SlurmRemoteExecutor, SSHRemote
-from .failure_explain import explain_failure, failure_glossary
 from .restart import DEFAULT_MAX_ATTEMPTS, RestartAction, decide_restart
 from .slurm import SlurmExecutor, build_sbatch_script, map_slurm_state
 from .store import InMemoryJobStore, JobRecord, JobStore

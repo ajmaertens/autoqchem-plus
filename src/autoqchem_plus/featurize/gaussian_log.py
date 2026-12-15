@@ -8,7 +8,6 @@ them into an ExtractionResult only when the corresponding descriptor is absent.
 from __future__ import annotations
 
 import re
-from typing import Dict, Tuple
 
 from .descriptors import Descriptor
 
@@ -24,14 +23,14 @@ _MOLAR_MASS = re.compile(r"Molecular mass:\s+(-?\d+\.\d+)\s*amu")
 _R2 = re.compile(r"Electronic spatial extent \(au\):\s*<R\*\*2>=\s+(-?\d+\.\d+)")
 
 
-def parse_chelpg_charges(text: str) -> Dict[int, Tuple[str, float]]:
+def parse_chelpg_charges(text: str) -> dict[int, tuple[str, float]]:
     """{atom_index(0-based): (element, charge)} from the last CHelpG ESP block."""
     lines = text.splitlines()
-    out: Dict[int, Tuple[str, float]] = {}
+    out: dict[int, tuple[str, float]] = {}
     for i, line in enumerate(lines):
         if "Charges from ESP fit" not in line:
             continue
-        block: Dict[int, Tuple[str, float]] = {}
+        block: dict[int, tuple[str, float]] = {}
         for k in range(i + 1, min(i + 5000, len(lines))):
             m = _ATOM_VALUE.match(lines[k])
             if m:
@@ -43,9 +42,9 @@ def parse_chelpg_charges(text: str) -> Dict[int, Tuple[str, float]]:
     return out
 
 
-def parse_nmr_isotropic(text: str) -> Dict[int, Tuple[str, float]]:
+def parse_nmr_isotropic(text: str) -> dict[int, tuple[str, float]]:
     """{atom_index(0-based): (element, isotropic ppm)} from the GIAO shielding block."""
-    out: Dict[int, Tuple[str, float]] = {}
+    out: dict[int, tuple[str, float]] = {}
     for line in text.splitlines():
         m = _NMR_ISO.match(line)
         if m:
@@ -53,9 +52,9 @@ def parse_nmr_isotropic(text: str) -> Dict[int, Tuple[str, float]]:
     return out
 
 
-def parse_nmr_anisotropy(text: str) -> Dict[int, Tuple[str, float]]:
+def parse_nmr_anisotropy(text: str) -> dict[int, tuple[str, float]]:
     """{atom_index(0-based): (element, anisotropy ppm)} from the GIAO shielding block."""
-    out: Dict[int, Tuple[str, float]] = {}
+    out: dict[int, tuple[str, float]] = {}
     for line in text.splitlines():
         m = _NMR_ISO.match(line)
         if m and m.group(4) is not None:
@@ -63,14 +62,14 @@ def parse_nmr_anisotropy(text: str) -> Dict[int, Tuple[str, float]]:
     return out
 
 
-def parse_apt_charges(text: str) -> Dict[int, Tuple[str, float]]:
+def parse_apt_charges(text: str) -> dict[int, tuple[str, float]]:
     """{atom_index: (element, APT charge)} from the last 'APT charges:' block."""
     lines = text.splitlines()
-    out: Dict[int, Tuple[str, float]] = {}
+    out: dict[int, tuple[str, float]] = {}
     for i, line in enumerate(lines):
         if "APT charges:" not in line:
             continue
-        block: Dict[int, Tuple[str, float]] = {}
+        block: dict[int, tuple[str, float]] = {}
         for k in range(i + 1, min(i + 400, len(lines))):
             m = _ATOM_VALUE.match(lines[k])
             if m:
@@ -82,14 +81,14 @@ def parse_apt_charges(text: str) -> Dict[int, Tuple[str, float]]:
     return out
 
 
-def parse_npa_decomposition(text: str) -> Dict[int, dict]:
+def parse_npa_decomposition(text: str) -> dict[int, dict]:
     """{atom_index: {core, valence, rydberg, total, charge}} from the NBO NPA summary."""
     lines = text.splitlines()
-    out: Dict[int, dict] = {}
+    out: dict[int, dict] = {}
     for i, line in enumerate(lines):
         if "Summary of Natural Population Analysis" not in line:
             continue
-        block: Dict[int, dict] = {}
+        block: dict[int, dict] = {}
         for k in range(i + 1, min(i + 400, len(lines))):
             m = _NPA.match(lines[k])
             if m:

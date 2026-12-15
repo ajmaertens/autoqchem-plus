@@ -17,7 +17,6 @@ from autoqchem_plus.model import (
     train_model,
 )
 
-
 # --- feature matrix -------------------------------------------------------
 
 def test_molecule_features_global_and_atomic_aggregation():
@@ -183,6 +182,7 @@ def test_ensemble_does_not_explode_out_of_distribution():
     """p>n / near-constant-in-fold features must not extrapolate to absurd values
     (the standardized features are clipped)."""
     import numpy as np
+
     from autoqchem_plus.model import BootstrapEnsembleRegressor
 
     rng = np.random.default_rng(0)

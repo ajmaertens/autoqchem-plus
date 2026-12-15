@@ -11,10 +11,10 @@ generated from that same RDKit molecule (heavy atoms first, H appended).
 """
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 
-def find_mcs(smiles_list: Sequence[str], timeout: int = 10) -> Optional[str]:
+def find_mcs(smiles_list: Sequence[str], timeout: int = 10) -> str | None:
     """SMARTS of the maximum common substructure across ``smiles_list`` (>=2 mols)."""
     from rdkit import Chem
     from rdkit.Chem import rdFMCS

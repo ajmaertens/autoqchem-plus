@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-from typing import Optional
 
 from ..execute import JobResult, JobSpec
 from .base import Engine, EngineOutput
@@ -27,7 +26,7 @@ ENERGY_RE = re.compile(r"MLIP ENERGY\s+(-?\d+\.\d+(?:[Ee][+-]?\d+)?)\s+Eh")
 _RUNNER = os.path.join(os.path.dirname(__file__), "_mlip_run.py")
 
 
-def parse_energy(stdout: str) -> Optional[float]:
+def parse_energy(stdout: str) -> float | None:
     matches = list(ENERGY_RE.finditer(stdout))
     return float(matches[-1].group(1)) if matches else None
 
@@ -37,15 +36,15 @@ class MLIPEngine(Engine):
     kind = "mlip"
     descriptor_log = None      # MLIPs give energy/geometry, not QM descriptors
 
-    def __init__(self, model: str = "esen-sm", python: Optional[str] = None,
-                 nnp_dir: Optional[str] = None):
+    def __init__(self, model: str = "esen-sm", python: str | None = None,
+                 nnp_dir: str | None = None):
         self.model = model
         # a dedicated MLIP env (fairchem/mace); base interpreter is fine for 'mock'
         self.python = python or os.environ.get("AQP_MLIP_PYTHON") or sys.executable
         self.nnp_dir = nnp_dir or os.environ.get("AQP_NNP_DIR", "")
 
     def build_jobspec(self, input_xyz: str, workdir: str, *, optimize: bool = False,
-                      charge: int = 0, spin: int = 1, model: Optional[str] = None, **_) -> JobSpec:
+                      charge: int = 0, spin: int = 1, model: str | None = None, **_) -> JobSpec:
         mdl = model or self.model                 # allow a per-calculation model override
         cmd = [self.python, _RUNNER, os.path.abspath(input_xyz), "--model", mdl,
                "--charge", str(charge), "--spin", str(spin)]
