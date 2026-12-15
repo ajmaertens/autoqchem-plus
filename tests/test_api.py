@@ -2442,6 +2442,7 @@ def test_xtb_runs_yield_xtb_descriptors():
     frontier orbitals, gap, dipole, energy and per-atom charges. It used to run
     cclib on it, which can't read xtb, and keep only the energy."""
     import os
+
     from autoqchem_plus.engines import XTBEngine
     out = os.path.join(os.path.dirname(__file__), "fixtures", "xtb_methanol")
     rows = Services._extract_descriptors(XTBEngine(), out)
