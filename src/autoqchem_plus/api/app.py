@@ -94,7 +94,13 @@ def create_app(services: Services | None = None) -> FastAPI:
     # bundled static assets (3Dmol.js for the conformer viewer) -- offline-safe
     static_dir = os.path.join(os.path.dirname(__file__), "static")
     if os.path.isdir(static_dir):
+        import mimetypes
+
         from fastapi.staticfiles import StaticFiles
+
+        # Python's type table has no .webp before 3.13, and the Space's image may
+        # lack /etc/mime.types, so the hero image went out as application/octet-stream
+        mimetypes.add_type("image/webp", ".webp")
 
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
