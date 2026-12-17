@@ -1,7 +1,7 @@
 ---
 title: Auto-QChem+
-emoji: 🧪
-colorFrom: blue
+emoji: ⚛️
+colorFrom: indigo
 colorTo: purple
 short_description: Automated molecular featurization with DFT, xTB and MLIPs
 thumbnail: https://huggingface.co/spaces/amaertens/autoqchem-plus/resolve/main/src/autoqchem_plus/api/static/autoqchem-social.png
