@@ -98,6 +98,12 @@ def create_app(services: Services | None = None) -> FastAPI:
 
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+        @app.get("/favicon.ico", include_in_schema=False)
+        def favicon():
+            # pages without an icon link (the guide, /docs) still ask for this path
+            from fastapi.responses import FileResponse
+            return FileResponse(os.path.join(static_dir, "favicon-32.png"), media_type="image/png")
+
     def _page(filename: str) -> HTMLResponse:
         path = os.path.join(os.path.dirname(__file__), filename)
         if not os.path.isfile(path):

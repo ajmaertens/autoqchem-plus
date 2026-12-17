@@ -78,3 +78,50 @@ def test_frontend_script_parses():
         path = fh.name
     proc = subprocess.run([node, "--check", path], capture_output=True, text=True)
     assert proc.returncode == 0, f"react_app.html inline script does not parse:\n{proc.stderr}"
+
+
+def test_social_preview_matches_space_thumbnail():
+    """Both shared URLs should point at the same tracked PNG, even when the Space sleeps."""
+    import struct
+
+    root = APP.parents[3]
+    readme = (root / "deploy/huggingface-space/README.md").read_text()
+    thumbnail = re.search(r"^thumbnail: (https://\S+)$", readme.split("---")[1], re.M)
+    assert thumbnail
+    url = thumbnail.group(1)
+    html = APP.read_text()
+    assert f'<meta property="og:image" content="{url}">' in html
+    image = root / url.split("/resolve/main/")[1]
+    assert image.parent == APP.parent / "static"
+    with image.open("rb") as f:
+        header = f.read(24)
+    assert header.startswith(b"\x89PNG\r\n\x1a\n")
+    for key, size in zip(("width", "height"), struct.unpack(">II", header[16:24])):
+        assert f'<meta property="og:image:{key}" content="{size}">' in html
+
+
+def test_icons_the_page_links_exist_and_favicon_ico_is_served():
+    """Every icon the page links to ships in static/, and /favicon.ico (asked for
+    by pages without an icon link, like /guide and /docs) answers with one."""
+    from fastapi.testclient import TestClient
+
+    from autoqchem_plus.api.app import create_app
+    from autoqchem_plus.api.services import Services
+
+    html = APP.read_text()
+    hrefs = re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="/static/([^"]+)"', html)
+    assert {"logo.svg", "favicon-32.png", "apple-touch-icon.png"} <= set(hrefs)
+    for name in hrefs:
+        assert (APP.parent / "static" / name).is_file(), name
+    r = TestClient(create_app(Services())).get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+def test_phone_layout_column_cannot_outgrow_the_screen():
+    """Below 900px the shell is one column. A bare `1fr` grows to its widest
+    child -- the scrolling nav strip -- so every page scrolled sideways on a
+    phone and the header was cut off. It must be minmax(0,1fr)."""
+    css = APP.read_text()
+    narrow = css[css.index("@media(max-width:900px){\n"):]
+    rule = re.search(r"\.app\{grid-template-columns:([^}]+)\}", narrow)
+    assert rule and rule.group(1).replace(" ", "") == "minmax(0,1fr)"

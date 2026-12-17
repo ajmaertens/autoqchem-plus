@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- The link-preview card (1200 x 630). Render it with scripts/render_social_card.py,
+     which writes src/autoqchem_plus/api/static/autoqchem-social.png. Edit this file,
+     not the PNG. Paths are relative to this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Public Sans';font-weight:400;src:url('../../src/autoqchem_plus/api/static/fonts/public-sans-400.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-weight:600;src:url('../../src/autoqchem_plus/api/static/fonts/public-sans-600.woff2') format('woff2')}
+  @font-face{font-family:'Public Sans';font-weight:700;src:url('../../src/autoqchem_plus/api/static/fonts/public-sans-700.woff2') format('woff2')}
+  html,body{margin:0}
+  .card{position:relative;width:1200px;height:630px;overflow:hidden;color:#F3F7FF;
+    font-family:'Public Sans',sans-serif;
+    background:radial-gradient(ellipse at 98% 5%,#392970,transparent 48%),
+      radial-gradient(ellipse at 72% 67%,#163960,transparent 48%),#0A101E}
+  .txt{position:absolute;left:76px;top:96px;width:560px}
+  .logo{width:76px;height:76px;display:block;filter:drop-shadow(0 8px 22px rgba(91,79,227,.45))}
+  h1{margin:46px 0 0;font-weight:700;font-size:86px;line-height:1;letter-spacing:-.045em}
+  p{margin:26px 0 0;font-size:34px;line-height:1.32;color:#C1CEE2;letter-spacing:-.01em}
+  .engines{position:absolute;left:76px;bottom:76px;display:flex;gap:12px}
+  .engines span{font-size:22px;font-weight:600;color:#ADCBFF;padding:8px 18px;border-radius:999px;
+    border:1px solid rgba(157,187,255,.28);background:rgba(157,187,255,.07)}
+  .mol{position:absolute;right:-24px;top:50%;width:580px;transform:translateY(-50%);
+    -webkit-mask-image:linear-gradient(90deg,transparent,#000 9%,#000 96%,transparent);
+            mask-image:linear-gradient(90deg,transparent,#000 9%,#000 96%,transparent)}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="txt">
+    <img class="logo" src="../../src/autoqchem_plus/api/static/logo.svg" alt="">
+    <h1>Auto-QChem+</h1>
+    <p>Automated molecular featurization</p>
+  </div>
+  <div class="engines"><span>DFT</span><span>xTB</span><span>MLIPs</span></div>
+  <img class="mol" src="../../src/autoqchem_plus/api/static/benzoic-acid.webp" alt="">
+</div>
+</body>
+</html>
