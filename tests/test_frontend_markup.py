@@ -115,6 +115,9 @@ def test_icons_the_page_links_exist_and_favicon_ico_is_served():
         assert (APP.parent / "static" / name).is_file(), name
     r = TestClient(create_app(Services())).get("/favicon.ico")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    # served with its real type, not application/octet-stream
+    r = TestClient(create_app(Services())).get("/static/benzoic-acid.webp")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
 
 
 def test_phone_layout_column_cannot_outgrow_the_screen():
