@@ -202,7 +202,7 @@ python-discovery==1.9.14
     # via virtualenv
 pyyaml==6.0.5
     # via pre-commit
-rdkit==2026.9.2 ; python_full_version < '3.11'
+rdkit==2026.9.3 ; python_full_version < '3.11'
     # via autoqchem-plus (pyproject.toml)
 rdkit==2026.9.3 ; python_full_version >= '3.11'
     # via autoqchem-plus (pyproject.toml)
