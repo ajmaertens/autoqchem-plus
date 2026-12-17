@@ -78,3 +78,23 @@ def test_frontend_script_parses():
         path = fh.name
     proc = subprocess.run([node, "--check", path], capture_output=True, text=True)
     assert proc.returncode == 0, f"react_app.html inline script does not parse:\n{proc.stderr}"
+
+
+def test_social_preview_matches_space_thumbnail():
+    """Both shared URLs should point at the same tracked PNG, even when the Space sleeps."""
+    import struct
+
+    root = APP.parents[3]
+    readme = (root / "deploy/huggingface-space/README.md").read_text()
+    thumbnail = re.search(r"^thumbnail: (https://\S+)$", readme.split("---")[1], re.M)
+    assert thumbnail
+    url = thumbnail.group(1)
+    html = APP.read_text()
+    assert f'<meta property="og:image" content="{url}">' in html
+    image = root / url.split("/resolve/main/")[1]
+    assert image.parent == APP.parent / "static"
+    with image.open("rb") as f:
+        header = f.read(24)
+    assert header.startswith(b"\x89PNG\r\n\x1a\n")
+    for key, size in zip(("width", "height"), struct.unpack(">II", header[16:24])):
+        assert f'<meta property="og:image:{key}" content="{size}">' in html

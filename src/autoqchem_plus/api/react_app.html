@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Auto-QChem+</title>
+<meta name="description" content="Browse and export molecular descriptors calculated with DFT, xTB and machine learning potentials.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Auto-QChem+">
+<meta property="og:description" content="Automated molecular featurization with DFT, xTB and MLIPs.">
+<meta property="og:image" content="https://huggingface.co/spaces/amaertens/autoqchem-plus/resolve/main/src/autoqchem_plus/api/static/autoqchem-social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Auto-QChem+ with the annotated C=O and C–O bond lengths of benzoic acid">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/static/molstar.css">
 <style>
   @font-face{font-family:'Public Sans';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/public-sans-400.woff2') format('woff2')}
@@ -67,7 +76,6 @@
   @keyframes fadeIn{from{opacity:0}}
   @keyframes drawIn{to{stroke-dashoffset:0}}
   @keyframes shimmer{100%{background-position:200% 0}}
-  @keyframes floatY{50%{transform:translateY(-4px)}}
   .route-in{animation:routeIn .28s ease}
   .route-in>.card,.route-in>.hero,.route-in>.stats>.card{animation:fadeUp .34s cubic-bezier(.2,.7,.2,1) backwards}
   .route-in>.stats>.card:nth-child(2){animation-delay:.05s}
@@ -92,7 +100,6 @@
   button:disabled,.aqp-btn:disabled,.sec:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;filter:saturate(.6)}
   button:disabled:hover,.aqp-btn:disabled:hover,.sec:disabled:hover{opacity:.45}
   .molcard .thumb img,.mol-hero img{animation:fadeIn .45s ease}
-  .hero .glyph{animation:floatY 5s ease-in-out infinite}
   .dot-live{animation:pulse 1.4s ease-in-out infinite}
   @media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}
     .g-line{stroke-dashoffset:0 !important}}   /* keep draw-in lines visible when motion is off */
@@ -375,17 +382,29 @@
   .card-h .ct{margin-left:8px;font-size:12px;font-weight:700;color:var(--acc-l);background:var(--acc-soft);border-radius:20px;padding:2px 9px}
   .card-h .link{margin-left:auto;font-size:12.5px;font-weight:600}
 
-  /* hero */
-  .hero{display:flex;align-items:center;gap:20px;background:
-      radial-gradient(120% 140% at 100% 0%,var(--acc-soft),transparent 60%),var(--surface);
-    border:1px solid var(--line);border-radius:var(--r);padding:28px 30px;margin-bottom:22px;box-shadow:var(--shadow)}
-  .hero .h-txt{flex:1;min-width:0}
-  .hero h1{margin:0 0 8px;font-family:var(--font-display);font-size:clamp(24px,3vw,32px);font-weight:600;letter-spacing:-.015em;line-height:1.05}
-  .hero p{margin:0 0 18px;color:var(--mut);font-size:14.5px;max-width:60ch}
-  .hero .glyph{flex:0 0 auto;width:130px;height:130px;border-radius:20px;
-    background:radial-gradient(120% 120% at 30% 0%,var(--acc-soft),transparent 60%),var(--surface2);
-    display:flex;align-items:center;justify-content:center}
-  .hero .glyph svg{width:88px;height:88px}
+  /* The molecular illustration uses the same dark backdrop in both themes. */
+  .hero{display:grid;grid-template-columns:1.08fr 1fr;align-items:center;
+    background:radial-gradient(ellipse at 98% 5%,#392970,transparent 48%),
+      radial-gradient(ellipse at 72% 67%,#163960,transparent 48%),#0a101e;
+    color:#f3f7ff;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
+    margin-bottom:22px;box-shadow:var(--shadow)}
+  .hero .h-txt{min-width:0;padding:clamp(24px,3.2vw,48px) 8px clamp(24px,3.2vw,48px) clamp(24px,3.2vw,48px)}
+  .hero .eyebrow{color:#adcbff;font:12px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+  .hero h1{margin:18px 0;font:600 clamp(32px,4vw,60px)/1.06 var(--font);letter-spacing:-.04em}
+  .hero p{margin:0 0 24px;color:#c1cee2;font-size:clamp(15px,1.2vw,18px);max-width:46ch}
+  .hero button{width:auto;margin:0;background:#9dbbff;color:#0a101e;box-shadow:none}
+  .hero button:hover{background:#c2d6ff}
+  .hero a{color:#ebf1ff;font-weight:600}
+  .hero figure{margin:0;padding:8px 0 22px;text-align:center}
+  .hero img{display:block;width:100%;max-width:520px;height:auto;margin:auto;
+    mask-image:linear-gradient(90deg,transparent,#000 7%,#000 94%,transparent)}
+  .hero figcaption{font-size:13px;color:#c1cee2}
+  @media(max-width:680px){
+    .hero{grid-template-columns:minmax(0,1fr)}
+    .hero .h-txt{padding:24px 20px 0}
+    .hero h1{font-size:clamp(24px,7.4vw,38px)}
+    .hero img{max-width:360px}
+  }
 
   /* stat card */
   .stat .s-top{display:flex;align-items:center;justify-content:space-between}
@@ -2204,17 +2223,19 @@ function App(){
     dashboard:html`<div>
       <div className="hero">
         <div className="h-txt">
-          <h1>Welcome to Auto-QChem+</h1>
-          <p>A molecular featurization platform. Browse the molecular feature libraries, or create an
-             account and configure your own Compute settings to run and manage your own calculations.
-             Auto-QChem+ supports DFT features from <b>Gaussian 16</b> and <b>ORCA</b>, alongside
-             semiempirical <b>xTB</b> and <b>machine-learned interatomic potentials</b>. Export and
-             analyze the descriptors for your own data-driven cheminformatics campaigns.</p>
+          <div className="eyebrow">Auto-QChem+ / Molecular features</div>
+          <h1>From structure<br/>to descriptors.</h1>
+          <p>Browse and export molecular descriptors calculated with DFT, xTB and machine learning potentials.</p>
           <div className="hero-cta">
-            <button style=${{width:'auto'}} onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse the datasets'}</button>
-            <a className="link" href="/guide">Documentation ${'&'} getting started →</a>
+            <button onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse datasets'} →</button>
+            <a href="/guide">Getting started</a>
           </div>
         </div>
+        <figure>
+          <img src="/static/benzoic-acid.webp" width="1200" height="1000"
+            alt="Benzoic acid with a 1.204 Å C=O bond and a 1.350 Å C–O bond"/>
+          <figcaption>Benzoic acid · DFT on MLIP geometry</figcaption>
+        </figure>
       </div>
       <div className="stats">
         <div className="card stat"><div className="s-top"><span className="s-label">Molecules</span></div>
