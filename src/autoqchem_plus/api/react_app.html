@@ -13,6 +13,10 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Auto-QChem+ with the annotated C=O and C–O bond lengths of benzoic acid">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0A101E">
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/molstar.css">
 <style>
   @font-face{font-family:'Public Sans';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/public-sans-400.woff2') format('woff2')}
@@ -21,41 +25,48 @@
   @font-face{font-family:'Public Sans';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/public-sans-700.woff2') format('woff2')}
   @font-face{font-family:'Public Sans';font-style:normal;font-weight:800;font-display:swap;src:url('/static/fonts/public-sans-800.woff2') format('woff2')}
   :root{
-    /* "Instrument" — deeper, cooler ground; a single muted-blue accent; hairline rules */
-    --bg:#0E141B;         /* body */
-    --surface:#171F29;    /* cards */
-    --surface2:#121A23;   /* insets / thumbs bg */
-    --hover:rgba(150,166,182,.07);
-    --line:rgba(150,166,182,.14); --line-s:rgba(150,166,182,.08);
-    --ink:#E9EFF5; --mut:#8697A6; --dim:#5F6E7C;
-    --acc:#5983BC; --acc-d:#47699B; --acc-l:#93B1DB; --acc-soft:rgba(89,131,188,.14);
+    /* Design language (1.3): "night lab". The navy-and-violet of the dashboard hero
+       and the Doyle group's indigo mark. One action colour (periwinkle in dark,
+       indigo in light); the indigo-to-violet gradient is reserved for the brand
+       mark and the hero. Public Sans for everything read; IBM Plex Mono only for
+       data values (levels of theory, SMILES, energies). */
+    --bg:#0A101E;         /* night */
+    --surface:#111A2E;    /* cards */
+    --surface2:#0D1526;   /* insets / thumbs bg */
+    --hover:rgba(157,187,255,.07);
+    --line:rgba(157,187,255,.15); --line-s:rgba(157,187,255,.08);
+    --ink:#F3F7FF; --mut:#A5B3CC; --dim:#74819B;
+    --acc:#9DBBFF; --acc-d:#C2D6FF; --acc-l:#ADCBFF; --acc-soft:rgba(157,187,255,.13);
+    --on-acc:#0A101E;     /* text on the action colour */
+    --brand-a:#4F6BF0; --brand-b:#7C5CF2;   /* the logo gradient: brand moments only */
     --gold:#F2B84B; --gold-soft:rgba(242,184,75,.12);   /* semantic emphasis only */
     --gray:#A8A8A8; --gray-soft:rgba(168,168,168,.14);
-    --purple:#8C8DB7; --purple-l:#AEAFD2; --purple-soft:rgba(140,141,183,.16);  /* categorical data only */
-    --info:#5983BC; --warn:#E0A23C; --err:#E5674C; --ok:#3FB37F;
-    --r:16px; --rs:8px;
-    --shadow:0 0 2px 0 rgba(0,0,0,.28),0 12px 24px -4px rgba(0,0,0,.32);
-    --shadow-acc:0 8px 16px 0 rgba(89,131,188,.22);
+    --purple:#9B8CF0; --purple-l:#BDB2F7; --purple-soft:rgba(155,140,240,.16);  /* categorical data only */
+    --info:#9DBBFF; --warn:#E0A23C; --err:#F07258; --ok:#43C08A;
+    --r:16px; --rs:10px;
+    --shadow:0 0 0 1px rgba(0,0,0,.18),0 14px 30px -10px rgba(0,0,0,.55);
+    --shadow-acc:0 6px 18px -4px rgba(157,187,255,.30);
     --font:'Public Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
     --mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
-    /* serif display face for editorial mastheads/titles ONLY (system fonts -> no network) */
-    --font-display:"Iowan Old Style","Palatino Linotype",Palatino,"Hoefler Text",Georgia,serif;
-    --grid-line:rgba(150,166,182,.05);
-    --topbar:rgba(14,20,27,.72); --scroll:#28323d;
+    --font-display:var(--font);   /* headings are Public Sans too, set tighter */
+    --grid-line:rgba(157,187,255,.035);
+    --topbar:rgba(10,16,30,.74); --scroll:#24304a;
   }
   /* light theme (chemetrian-style toggle) — only the tokens change; components don't */
   :root[data-theme="light"]{
-    --bg:#F4F6F8; --surface:#FFFFFF; --surface2:#EEF1F5;
-    --hover:rgba(99,115,129,.07);
-    --line:rgba(99,115,129,.22); --line-s:rgba(99,115,129,.12);
-    --ink:#1C252E; --mut:#54606B; --dim:#6B7580;
-    --acc:#3F66A6; --acc-d:#2F5091; --acc-l:#3F66A6; --acc-soft:rgba(63,102,166,.10);
+    --bg:#F5F7FC; --surface:#FFFFFF; --surface2:#EEF2FA;
+    --hover:rgba(75,85,214,.06);
+    --line:rgba(14,24,48,.13); --line-s:rgba(14,24,48,.07);
+    --ink:#0E1830; --mut:#4A5775; --dim:#68748E;
+    --acc:#4B55D6; --acc-d:#3A43B8; --acc-l:#4B55D6; --acc-soft:rgba(75,85,214,.10);
+    --on-acc:#FFFFFF;
     --gold:#B8791E; --gold-soft:rgba(184,121,30,.13);
-    --purple:#6A6BA0; --purple-l:#8C8DB7; --purple-soft:rgba(106,107,160,.12);
-    --shadow:0 0 2px 0 rgba(0,0,0,.08),0 12px 24px -8px rgba(24,39,75,.12);
-    --shadow-acc:0 8px 16px 0 rgba(63,102,166,.18);
-    --grid-line:rgba(99,115,129,.07);
-    --topbar:rgba(244,246,248,.75); --scroll:#c4ccd4;
+    --purple:#6C55D9; --purple-l:#9B8CF0; --purple-soft:rgba(108,85,217,.11);
+    --info:#4B55D6; --err:#D2492F; --ok:#1E9463;
+    --shadow:0 0 0 1px rgba(14,24,48,.04),0 12px 26px -12px rgba(14,24,48,.18);
+    --shadow-acc:0 6px 16px -4px rgba(75,85,214,.30);
+    --grid-line:rgba(14,24,48,.045);
+    --topbar:rgba(245,247,252,.78); --scroll:#c3cadb;
   }
   *{box-sizing:border-box}
   body{margin:0;font-family:var(--font);font-size:14px;line-height:1.55;color:var(--ink);background:var(--bg);
@@ -110,20 +121,17 @@
   .app{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:100vh}
   .sidebar{background:var(--bg);border-right:1px dashed var(--line);padding:22px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}
   .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}
-  .brand .mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--purple));
-    display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:17px;flex:0 0 auto;box-shadow:var(--shadow-acc)}
-  .brand .name{font-family:var(--font-display);font-weight:600;font-size:19px;letter-spacing:-.01em}
-  .brand .name small{display:block;font-family:var(--mono);font-weight:500;font-size:9.5px;color:var(--dim);
-    letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
-  .navgroup{margin:16px 0 6px;padding:0 12px;font-family:var(--mono);font-size:10px;font-weight:500;
-    letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+  .brand .mark{width:36px;height:36px;flex:0 0 auto;display:block;filter:drop-shadow(0 4px 10px rgba(91,79,227,.35))}
+  .brand .name{font-weight:700;font-size:18px;letter-spacing:-.025em}
+  .brand .name small{display:block;font-weight:500;font-size:12px;color:var(--dim);letter-spacing:0;margin-top:1px}
+  .navgroup{margin:18px 0 6px;padding:0 12px;font-size:12px;font-weight:600;color:var(--dim)}
   /* ---- modal (auth) ---- */
   .modal-back{position:fixed;inset:0;z-index:150;background:rgba(8,10,14,.62);backdrop-filter:blur(3px);
     display:flex;align-items:center;justify-content:center;padding:20px;animation:fadeIn .16s ease}
   .modal{width:100%;max-width:390px;background:var(--surface);border:1px solid var(--line);border-radius:14px;
     padding:22px;box-shadow:var(--shadow);animation:fadeUp .2s ease;max-height:calc(100vh - 40px);overflow:auto}
   .modal-h{display:flex;align-items:flex-start;gap:12px;margin-bottom:6px}
-  .modal-h h2{margin:0;flex:1;font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .modal-h h2{margin:0;flex:1;font-size:21px;font-weight:600;letter-spacing:-.025em}
   .modal-x{width:auto;margin:0;padding:0 6px;background:none;border:0;color:var(--dim);font-size:22px;line-height:1;cursor:pointer}
   .modal-x:hover{color:var(--ink)}
   .modal form label{display:block;margin:12px 0 5px;font-size:12.5px;font-weight:600;color:var(--mut)}
@@ -160,7 +168,7 @@
   :focus-visible{outline:2px solid var(--acc-l);outline-offset:2px;border-radius:6px}
   .hero-cta{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
   .skip-link{position:absolute;left:-9999px;top:8px;z-index:100;padding:10px 16px;border-radius:9px;
-    background:var(--acc);color:#fff;font-weight:600;text-decoration:none}
+    background:var(--acc);color:var(--on-acc);font-weight:600;text-decoration:none}
   .skip-link:focus{left:8px}
   main:focus{outline:none}
   .navitem{text-decoration:none;display:flex;align-items:center;gap:14px;padding:10px 12px;margin:2px 0;border-radius:9px;color:var(--mut);
@@ -201,19 +209,22 @@
 
   /* ---- content ---- */
   .content{padding:28px 32px 60px;max-width:1360px}
-  .page-h{font-family:var(--font-display);font-size:29px;font-weight:600;letter-spacing:-.015em;margin:0 0 4px;line-height:1.06;text-wrap:balance}
+  .page-h{font-size:32px;font-weight:600;letter-spacing:-.035em;margin:0 0 6px;line-height:1.08;text-wrap:balance}
   .crumb{color:var(--mut);font-size:13.5px;margin:0;max-width:66ch}
   /* ---- editorial: masthead page header, section rules, eyebrows, callouts ---- */
-  .page-head{border-top:2px solid var(--ink);padding-top:16px;margin-bottom:24px}
-  .page-eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.15em;text-transform:uppercase;color:var(--dim);
-    display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
-  .page-eyebrow::before{content:"\25C6";color:var(--acc);font-size:9px;margin-right:-4px}
+  .page-head{padding-top:4px;margin-bottom:26px}
+  .page-eyebrow{font-size:13px;font-weight:600;color:var(--mut);
+    display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  /* the brand hexagon, small, as the section marker */
+  .page-eyebrow::before{content:"";width:14px;height:12px;margin-right:-2px;
+    background:linear-gradient(135deg,var(--brand-a),var(--brand-b));
+    clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
   .page-eyebrow .meta{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums}
-  .eyebrow{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.15em;text-transform:uppercase;color:var(--acc-l)}
+  .eyebrow{font-size:13px;font-weight:600;color:var(--acc-l)}
   .sec-rule{display:flex;align-items:center;gap:14px;margin:28px 0 6px}
   .sec-rule::after{content:"";flex:1;height:1px;background:var(--line-s)}
-  .callout{border-left:2px solid var(--acc);padding:5px 0 5px 18px;margin:20px 0;font-family:var(--font-display);
-    font-size:17px;line-height:1.5;color:var(--ink);text-wrap:balance}
+  .callout{border-left:2px solid var(--acc);padding:5px 0 5px 18px;margin:20px 0;
+    font-size:16px;line-height:1.5;color:var(--ink);text-wrap:balance}
   h1,h2,h3{text-wrap:balance}
   .energy,.s-val,td.mono,.tabular,.num{font-variant-numeric:tabular-nums}
   /* theme toggle in the topbar */
@@ -225,15 +236,16 @@
   .seg{display:inline-flex;background:var(--surface2);border:1px solid var(--line-s);border-radius:9px;padding:3px;gap:3px}
   .seg span{font-weight:600;font-size:12.5px;color:var(--mut);padding:8px 14px;border-radius:6px;cursor:pointer;transition:.12s;flex:1;text-align:center;white-space:nowrap;user-select:none}
   .seg span:hover{color:var(--ink)}
-  .seg span.on{background:var(--acc);color:#fff}
+  .seg span.on{background:var(--acc);color:var(--on-acc)}
   .cluster-strip{display:flex;gap:28px;flex-wrap:wrap;align-items:center;padding:14px 20px;margin-bottom:22px;
     background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
-  .cluster-strip .cs-k{font-family:var(--mono);font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+  .cluster-strip .cs-k{font-size:12px;font-weight:600;color:var(--dim)}
   .cluster-strip .cs-v{font-weight:700;font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums;margin-top:4px;display:flex;align-items:center;gap:7px}
   .cluster-strip .cs-v small{font-family:var(--mono);font-size:11px;font-weight:500;color:var(--mut)}
   .cluster-strip .sp{flex:1}
   .dot-live{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(34,197,94,.16);display:inline-block}
-  .jst{font-family:var(--mono);font-weight:600;font-size:9.5px;padding:3px 8px;border-radius:20px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+  .jst{font-weight:600;font-size:11.5px;padding:3px 9px;border-radius:20px;white-space:nowrap}
+  .jst::first-letter{text-transform:uppercase}
   .jst.created,.jst.submitted{color:var(--mut);background:var(--surface2);border:1px solid var(--line-s)}
   .jst.running{color:var(--acc-l);background:var(--acc-soft)}
   .jst.done{color:var(--ok);background:rgba(34,197,94,.12)}
@@ -261,7 +273,7 @@
   .src-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px;align-items:center}
   /* Projects: bulk CSV load + "featurize the whole project" */
   .pj-run{margin-top:10px;border-top:1px solid var(--line-s);padding-top:9px;text-align:left}
-  .pj-lbl{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;
+  .pj-lbl{display:block;font-size:12px;font-weight:600;
     color:var(--mut);margin:0 0 4px}
   .pj-run .pj-lbl+.pj-lbl,.pj-run .pj-btn+.pj-lbl{margin-top:11px}
   .pj-csv{width:100%;font-family:var(--mono);font-size:11px;padding:6px 8px;resize:vertical;
@@ -300,12 +312,12 @@
   .del-calc:hover{background:var(--surface2);border-color:var(--err);color:var(--err)}
   .fail-callout{border:1px solid rgba(255,86,48,.35);background:rgba(255,86,48,.06);border-radius:11px;padding:12px 14px;margin:2px 0 16px}
   .fail-callout .fc-head{display:flex;align-items:center;gap:12px;margin-bottom:7px}
-  .fc-badge{font-family:var(--font-display);font-size:14.5px;font-weight:600;color:var(--err)}
+  .fc-badge{font-size:14.5px;font-weight:600;color:var(--err)}
   .fail-callout .fc-line{font-size:13px;line-height:1.5;margin:3px 0}
   .fail-callout .fc-line b{color:var(--ink);font-weight:600;margin-right:6px}
   .fail-callout .fc-tech{font-size:11px;margin-top:6px}
   .jobs-head{display:flex;align-items:center;gap:12px;margin:0 0 14px;flex-wrap:wrap}
-  .jobs-head h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600}
+  .jobs-head h2{margin:0;font-size:17px;font-weight:600;letter-spacing:-.02em}
   .spinr{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-1px}
   tr.jrow-new{animation:jflash 1s ease}
   .lot-col{font-family:var(--mono);font-size:11.5px;color:var(--acc-l);white-space:nowrap}
@@ -314,12 +326,12 @@
   .ds-methods.ok{border-color:rgba(34,197,94,.4)}
   .ds-methods.warn{border-color:rgba(255,171,0,.45)}
   .dm-head{display:flex;align-items:center;gap:12px}
-  .dm-badge{margin-left:auto;font-family:var(--mono);font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:20px;color:var(--mut);background:var(--surface);border:1px solid var(--line-s)}
+  .dm-badge{margin-left:auto;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:20px;color:var(--mut);background:var(--surface);border:1px solid var(--line-s)}
   .dm-badge.ok{color:var(--ok);background:rgba(34,197,94,.12);border-color:transparent}
   .dm-badge.warn{color:var(--warn);background:rgba(255,171,0,.12);border-color:transparent}
   .dm-body{margin-top:10px}
   .dm-body>div{font-size:13px;margin:4px 0;display:flex;gap:12px;flex-wrap:wrap;align-items:baseline}
-  .dm-k{font-family:var(--mono);font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);min-width:130px}
+  .dm-k{font-size:12px;font-weight:600;color:var(--dim);min-width:130px}
   .dm-note{font-size:12px;margin-top:9px;line-height:1.5;max-width:74ch}
   /* analysis feature-set table */
   .feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
@@ -340,7 +352,9 @@
      Without this the shell keeps its fixed 280px column and a 375px phone is left
      with ~95px of content. ---- */
   @media(max-width:900px){
-    .app{grid-template-columns:1fr}
+    /* minmax(0,1fr), as on desktop: a bare 1fr grew to the nav strip's full width
+       (~426px), so every page scrolled sideways on a phone and cut off the header */
+    .app{grid-template-columns:minmax(0,1fr)}
     .sidebar{position:static;height:auto;overflow-y:visible;padding:10px 14px;
       border-right:0;border-bottom:1px dashed var(--line);
       display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
@@ -365,7 +379,16 @@
     .search kbd{display:none}
     .spacer{display:none}
     .content{padding:20px 16px 48px}
-    .page-h{font-size:23px}
+    .page-h{font-size:26px}
+  }
+  /* a phone: one control row -- the pill keeps its dot and cluster name */
+  /* form rows: fields stack, and the fixed-width buttons (Filter, Download CSV)
+     drop to their own line instead of hanging off the right edge */
+  @media(max-width:600px){ .row{flex-wrap:wrap} .row>*{flex-basis:100%} }
+  @media(max-width:480px){
+    .topbar .pill-k{display:none}
+    .topbar .pill{max-width:96px}
+    .authbtn{padding:7px 9px}
   }
 
   .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px;box-shadow:var(--shadow);
@@ -374,7 +397,7 @@
   .stats>.card+.card{margin-top:0}   /* grid handles spacing; keep stat cards equal height */
   .stats{align-items:stretch}
   .card-h{display:flex;align-items:center;gap:10px;margin:0 0 18px}
-  .card-h h2{margin:0;font-family:var(--font-display);font-size:17px;font-weight:600;letter-spacing:-.004em;
+  .card-h h2{margin:0;font-size:17px;font-weight:600;letter-spacing:-.02em;
     min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* user-chosen names (projects, campaigns = dataset tags) can be any length */
   .pj-name{font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -389,11 +412,11 @@
     color:#f3f7ff;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
     margin-bottom:22px;box-shadow:var(--shadow)}
   .hero .h-txt{min-width:0;padding:clamp(24px,3.2vw,48px) 8px clamp(24px,3.2vw,48px) clamp(24px,3.2vw,48px)}
-  .hero .eyebrow{color:#adcbff;font:12px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-  .hero h1{margin:18px 0;font:600 clamp(32px,4vw,60px)/1.06 var(--font);letter-spacing:-.04em}
+  .hero h1{margin:0 0 18px;font:600 clamp(32px,4vw,60px)/1.06 var(--font);letter-spacing:-.04em}
   .hero p{margin:0 0 24px;color:#c1cee2;font-size:clamp(15px,1.2vw,18px);max-width:46ch}
-  .hero button{width:auto;margin:0;background:#9dbbff;color:#0a101e;box-shadow:none}
-  .hero button:hover{background:#c2d6ff}
+  /* the hero is always night-coloured, so its button keeps the dark theme's action colour */
+  .hero button{width:auto;margin:0;background:#9DBBFF;color:#0A101E;box-shadow:none}
+  .hero button:hover{background:#C2D6FF}
   .hero a{color:#ebf1ff;font-weight:600}
   .hero figure{margin:0;padding:8px 0 22px;text-align:center}
   .hero img{display:block;width:100%;max-width:520px;height:auto;margin:auto;
@@ -445,10 +468,10 @@
   .tp-empty,.tp-more{padding:8px 11px;font-size:12px;color:var(--mut)}
   /* batch preflight summary */
   .preflight{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--surface2);animation:fadeUp .3s ease}
-  .preflight .pf-head{font-family:var(--font-display);font-size:15px;font-weight:600;margin-bottom:12px}
+  .preflight .pf-head{font-size:15px;font-weight:600;margin-bottom:12px}
   .pf-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
   @media(max-width:820px){.pf-grid{grid-template-columns:repeat(2,1fr)}}
-  .pf-k{font-family:var(--mono);font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+  .pf-k{font-size:12px;font-weight:600;color:var(--dim)}
   .pf-v{font-weight:700;font-size:17px;margin-top:3px;font-variant-numeric:tabular-nums}
   .pf-warn{margin:12px 0 0;padding-left:18px;font-size:12.5px;color:var(--warn)}
   .pf-warn li{margin:2px 0}
@@ -495,14 +518,14 @@
   .atommap .am-svg svg{display:block;max-width:100%;max-height:var(--viz-panel-h);width:auto;height:auto}
   .am-hot{position:absolute;inset:0;width:100%;height:100%}
   .am-dot{fill:transparent;cursor:pointer;transition:fill .12s}
-  .am-dot:hover{fill:rgba(89,131,188,.22)}
+  .am-dot:hover{fill:rgba(110,134,245,.22)}
   .am-dot.on{fill:rgba(242,184,75,.4);stroke:var(--gold);stroke-width:1.5}
   tr.clk-atom{cursor:pointer} tr.clk-atom:hover td{background:var(--surface2)}
   tr.row-active td{background:var(--gold-soft) !important}
   .row{display:flex;gap:12px;align-items:flex-end}.row>*{flex:1;min-width:0}
   .row>div>label{display:block;min-height:16px}   /* keep controls on one baseline */
-  button{margin-top:16px;padding:12px 18px;background:var(--acc);color:#fff;border:0;border-radius:var(--rs);
-    font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
+  button{margin-top:16px;padding:12px 18px;background:var(--acc);color:var(--on-acc);border:0;border-radius:var(--rs);
+    font-family:inherit;font-weight:600;font-size:14px;cursor:pointer;width:100%;box-shadow:var(--shadow-acc);transition:background .15s,box-shadow .15s}
   button:hover{background:var(--acc-d)}
   /* A button that carries its OWN surface must restate it on hover, or the primary
      `button:hover` above fills it accent-blue behind dark text. `.cls:hover` (0,2,0)
@@ -519,12 +542,12 @@
 
   /* tables */
   table{width:100%;border-collapse:collapse;margin-top:2px}
-  th{text-align:left;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--dim);
+  th{text-align:left;font-size:12.5px;font-weight:600;color:var(--mut);
     padding:10px 12px;background:var(--surface2);border:0}
   th:first-child{border-radius:8px 0 0 8px}th:last-child{border-radius:0 8px 8px 0}
   td{padding:13px 12px;border-bottom:1px solid var(--line);font-size:13.5px}tr:last-child td{border-bottom:0}
   .mono{font-family:var(--mono);font-size:12.5px}.mut{color:var(--mut)}.energy{color:var(--acc-l);font-family:var(--mono)}
-  .eng{font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;background:var(--surface2);color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
+  .eng{font-size:12px;font-weight:600;padding:3px 9px;border-radius:6px;background:var(--surface2);color:var(--mut)}
   .clk{cursor:pointer}.clk:hover td{background:var(--hover)}
   /* multi-engine comparison strip */
   .engines{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:2px 0 18px}
@@ -535,7 +558,7 @@
   .echip .e-rmsd{font-size:11px;color:var(--mut);font-family:var(--mono)}
   .e-note{font-size:11.5px;color:var(--mut);flex:1 1 200px;min-width:180px}
   .lot{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--acc-l);margin:2px 0 16px}
-  .lot-k{font-family:var(--sans,inherit);font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
+  .lot-k{font-size:12px;font-weight:600;
     color:var(--mut);padding:3px 8px;border-radius:6px;background:var(--surface2)}
   .lot-conf{color:var(--mut);margin-left:2px}
   /* campaign progress */
@@ -582,7 +605,7 @@
   .detail-work{display:flex;gap:36px;flex-wrap:wrap;align-items:stretch}
   .dw-structure{flex:0 0 auto;width:420px;max-width:100%}
   .dw-desc{flex:1;min-width:340px;display:flex;flex-direction:column}
-  .d-sec{font-family:var(--mono);font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--dim);margin:0 0 13px;font-weight:500}
+  .d-sec{font-size:13px;font-weight:600;color:var(--mut);margin:0 0 13px}
   .d-sec span{text-transform:none;letter-spacing:0;color:var(--dim)}
   .desc-scroll thead th{position:sticky;top:0;z-index:1}
 
@@ -591,7 +614,7 @@
   .dot{width:7px;height:7px;border-radius:50%}
   .b-created,.b-submitted{background:rgba(145,158,171,.16);color:var(--mut)}.b-created .dot,.b-submitted .dot{background:var(--mut)}
   .b-running{background:rgba(255,171,0,.16);color:#FFC53D}.b-running .dot{background:#FFC53D;animation:pulse 1s infinite}
-  .b-done{background:rgba(89,131,188,.18);color:var(--acc-l)}.b-done .dot{background:var(--acc-l)}
+  .b-done{background:rgba(110,134,245,.18);color:var(--acc-l)}.b-done .dot{background:var(--acc-l)}
   .b-failed{background:rgba(255,86,48,.16);color:#FFAC82}.b-failed .dot{background:#FFAC82}
   @keyframes pulse{50%{opacity:.35}}
 
@@ -686,7 +709,7 @@ const I={
   molnav:html`<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.3"/><circle cx="18" cy="7" r="2.3"/><circle cx="17.5" cy="17.5" r="2.1"/><path d="M8 16.4l7.8-8M8.7 17.6l6.6.2"/></svg>`,
   analysis:html`<svg viewBox="0 0 24 24"><path d="M4 4v16h16"/><circle cx="9" cy="13" r="1.6"/><circle cx="14" cy="9" r="1.6"/><circle cx="18.5" cy="14.5" r="1.6"/></svg>`,
   search:html`<svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>`,
-  atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#5983BC" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#5983BC"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
+  atom:html`<svg viewBox="0 0 24 24" fill="none" stroke="#6E86F5" stroke-width="1.6"><circle cx="12" cy="12" r="2.4" fill="#6E86F5"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/></svg>`,
 };
 
 // ---------- Mol* viewer ----------
@@ -726,7 +749,7 @@ function MolstarView({conformers,index}){
       if(c){ await v.plugin.clear(); await v.loadStructureFromData(c.xyz,'xyz');
         // Houk/Rowan-style: soft ambient occlusion + subtle outline on a clean backdrop
         try{ v.plugin.canvas3d&&v.plugin.canvas3d.setProps({
-          renderer:{backgroundColor:0x1A222C},
+          renderer:{backgroundColor:0x111A2E},
           postprocessing:{
             occlusion:{name:'on',params:{samples:32,multiScale:{name:'off',params:{}},radius:6,bias:1.0,blurKernelSize:15,resolutionScale:1,color:0x000000}},
             outline:{name:'on',params:{scale:1,threshold:0.35,color:0x0b0f14,includeTransparent:true}},
@@ -778,7 +801,7 @@ function Scatter({coords,labels,mols,embedding,medoids}){
   const medSet=new Set(medoids||[]);
   const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
-  const W=560,H=420,p=24,pal=['#5983BC','#0E7C7B','#8C8DB7','#93B1DB','#6C6EA0','#4FB0AC','#A8A8A8','#3f5f8f'];
+  const W=560,H=420,p=24,pal=['#6E86F5','#0E7C7B','#9B7CF0','#9DBBFF','#6C55D9','#4FB0AC','#A8A8A8','#3B47B8'];
   const colL=l=>pal[((l%pal.length)+pal.length)%pal.length];
   const col=i=>colL(labels[i]);
   const sx=v=>p+(xmax>xmin?(v-xmin)/(xmax-xmin):.5)*(W-2*p), sy=v=>H-p-(ymax>ymin?(v-ymin)/(ymax-ymin):.5)*(H-2*p);
@@ -810,7 +833,7 @@ function Dendrogram({data}){
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     ${data.icoord.map((xc,i)=>{const yc=data.dcoord[i];
       const pts=xc.map((x,j)=>`${sx(x).toFixed(1)},${sy(yc[j]).toFixed(1)}`).join(' ');
-      return html`<polyline key=${i} className="g-fade" style=${{animationDelay:Math.min(i*0.03,0.6)+'s'}} points=${pts} fill="none" stroke="#8C8DB7" strokeWidth="1.4" opacity="0.85"/>`;})}
+      return html`<polyline key=${i} className="g-fade" style=${{animationDelay:Math.min(i*0.03,0.6)+'s'}} points=${pts} fill="none" stroke="#9B7CF0" strokeWidth="1.4" opacity="0.85"/>`;})}
   </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>Ward dendrogram${data.truncated?' (truncated)':''} — hierarchical structure of the set</div>`;
 }
 // ---------- parity plot (predicted vs measured) ----------
@@ -828,7 +851,7 @@ function Parity({test,cv,target}){
     <line x1=${sx(lo).toFixed(1)} y1=${sy(lo).toFixed(1)} x2=${sx(hi).toFixed(1)} y2=${sy(hi).toFixed(1)} stroke="var(--mut)" strokeDasharray="5 4" opacity="0.5"/>
     <line x1=${m} y1=${H-m} x2=${W-8} y2=${H-m} stroke="var(--line)"/><line x1=${m} y1=8 x2=${m} y2=${H-m} stroke="var(--line)"/>
     ${pts.map((p,i)=>html`<circle key=${i} className="g-pt" cx=${sx(p.y_true).toFixed(1)} cy=${sy(p.y_pred).toFixed(1)} r=${p.set==='test'?5:4}
-       fill=${p.set==='test'?'#5983BC':'#8C8DB7'} opacity=${p.set==='test'?0.95:0.5} style=${{cursor:'pointer',animationDelay:Math.min(i*0.01,0.5)+'s'}}
+       fill=${p.set==='test'?'#6E86F5':'#9B7CF0'} opacity=${p.set==='test'?0.95:0.5} style=${{cursor:'pointer',animationDelay:Math.min(i*0.01,0.5)+'s'}}
        onMouseMove=${e=>show(e,p)} onMouseLeave=${hide}/>`)}
     <text x=${W/2} y=${H-10} textAnchor="middle" fontSize="11.5" fill="var(--mut)">measured ${target}</text>
     <text x=15 y=${H/2} textAnchor="middle" fontSize="11.5" fill="var(--mut)" transform=${`rotate(-90 15 ${H/2})`}>predicted ${target}</text>
@@ -839,7 +862,7 @@ function Importance({items}){
   const top=items.slice(0,12), bh=20, gp=7, lblW=150, W=380, H=top.length*(bh+gp)+4;
   return html`<svg width=${W} height=${H}>${top.map((it,i)=>{const y=i*(bh+gp)+2, w=Math.max(2,it.score*(W-lblW-34));
     return html`<g key=${i}><text x=${lblW-8} y=${y+bh/2+4} textAnchor="end" fontSize="10.5" fill="var(--mut)">${it.name.length>19?it.name.slice(0,18)+'…':it.name}</text>
-      <rect className="g-hbar" style=${{animationDelay:(i*0.05)+'s'}} x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#5983BC" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
+      <rect className="g-hbar" style=${{animationDelay:(i*0.05)+'s'}} x=${lblW} y=${y} width=${w.toFixed(1)} height=${bh} rx="3" fill="#6E86F5" opacity=${(0.4+0.6*it.score).toFixed(2)}/>
       <text x=${(lblW+w+6).toFixed(1)} y=${y+bh/2+4} fontSize="10" fill="var(--mut)">${it.score.toFixed(2)}</text></g>`;})}
   </svg>`;
 }
@@ -856,9 +879,9 @@ function Silhouette({curve,chosen}){
   let llen=0; for(let i=1;i<pxy.length;i++)llen+=Math.hypot(pxy[i][0]-pxy[i-1][0],pxy[i][1]-pxy[i-1][1]);
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     <line x1=${p} y1=${H-p} x2=${W-8} y2=${H-p} stroke="var(--line)"/><line x1=${p} y1=8 x2=${p} y2=${H-p} stroke="var(--line)"/>
-    <polyline className="g-line" style=${{strokeDasharray:llen,strokeDashoffset:llen}} points=${line} fill="none" stroke="#5983BC" strokeWidth="2"/>
+    <polyline className="g-line" style=${{strokeDasharray:llen,strokeDashoffset:llen}} points=${line} fill="none" stroke="#6E86F5" strokeWidth="2"/>
     ${curve.map((c,i)=>html`<g key=${i} className="g-pt" style=${{animationDelay:(0.3+i*0.05)+'s'}}><circle cx=${sx(c.k).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.k===chosen?5.5:3.5}
-       fill=${c.k===chosen?'#0E7C7B':'#5983BC'}/><text x=${sx(c.k).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.k}</text></g>`)}
+       fill=${c.k===chosen?'#0E7C7B':'#6E86F5'}/><text x=${sx(c.k).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.k}</text></g>`)}
     <text x=${(p+(W-8))/2} y=${H-6} textAnchor="middle" fontSize="10" fill="var(--mut)">k clusters</text>
     <text x=12 y=${(H-p)/2+4} textAnchor="middle" fontSize="10" fill="var(--mut)" transform=${`rotate(-90 12 ${(H-p)/2+4})`}>silhouette</text>
   </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>silhouette vs k — peak (teal) is the chosen cluster count</div>`;
@@ -874,9 +897,9 @@ function DimSweep({sweep,chosen}){
   let llen=0; for(let i=1;i<pxy.length;i++)llen+=Math.hypot(pxy[i][0]-pxy[i-1][0],pxy[i][1]-pxy[i-1][1]);
   return html`<svg width=${W} height=${H} style=${{background:'var(--surface2)',borderRadius:'10px'}}>
     <line x1=${p} y1=${H-p} x2=${W-8} y2=${H-p} stroke="var(--line)"/><line x1=${p} y1=8 x2=${p} y2=${H-p} stroke="var(--line)"/>
-    <polyline className="g-line" style=${{strokeDasharray:llen,strokeDashoffset:llen}} points=${line} fill="none" stroke="#8C8DB7" strokeWidth="2"/>
+    <polyline className="g-line" style=${{strokeDasharray:llen,strokeDashoffset:llen}} points=${line} fill="none" stroke="#9B7CF0" strokeWidth="2"/>
     ${sweep.map((c,i)=>html`<g key=${i} className="g-pt" style=${{animationDelay:(0.3+i*0.05)+'s'}}><circle cx=${sx(c.dim).toFixed(1)} cy=${sy(c.score).toFixed(1)} r=${c.dim===chosen?5.5:3.5}
-       fill=${c.dim===chosen?'#0E7C7B':'#8C8DB7'}/><text x=${sx(c.dim).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.dim}</text></g>`)}
+       fill=${c.dim===chosen?'#0E7C7B':'#9B7CF0'}/><text x=${sx(c.dim).toFixed(1)} y=${H-p+14} textAnchor="middle" fontSize="9.5" fill="var(--mut)">${c.dim}</text></g>`)}
     <text x=${(p+(W-8))/2} y=${H-6} textAnchor="middle" fontSize="10" fill="var(--mut)">UMAP dimensions</text>
     <text x=12 y=${(H-p)/2+4} textAnchor="middle" fontSize="10" fill="var(--mut)" transform=${`rotate(-90 12 ${(H-p)/2+4})`}>silhouette</text>
   </svg><div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>silhouette vs UMAP dimension — peak (teal) is where clusters form; shown in 2D</div>`;
@@ -1193,6 +1216,8 @@ function Pick({value,options,onChange,placeholder,disabled}){
 // Slurm Hoffman2: ORCA, xtb, CREST), and the Slurm account to charge. Saved on the
 // connection; the next Test checks each engine the way a job will see it.
 const ENGINE_LABELS={orca:'ORCA',xtb:'xtb',crest:'CREST',gaussian:'Gaussian (g16)'};
+// how an engine is named in chips and tables (the chips used to upper-case the raw id: "XTB")
+const ENG_NAME={xtb:'xTB',orca:'ORCA',gaussian:'Gaussian',mlip:'MLIP',crest:'CREST'};
 function EngineSettings({profile,onSaved,toast}){
   const [paths,setPaths]=useState({...(profile.engine_paths||{})});
   const [account,setAccount]=useState((profile.defaults||{}).account||'');
@@ -1861,7 +1886,7 @@ function App(){
               :html`<span className="mut">—</span>`}
               ${src.tags.length?html`<div className="src-tags">${src.tags.slice(0,2).map(t=>html`<span key=${t} className="chip sm" title=${'Dataset tag: '+t}>${t}</span>`)}${src.tags.length>2?html`<span className="mut" style=${{fontSize:'10.5px'}}>+${src.tags.length-2}</span>`:''}</div>`:''}</td>
             <td className="mono mut">${c.inchikey?c.inchikey.slice(0,14):'—'}</td>
-            <td><span className="eng">${c.engine}</span></td>
+            <td><span className="eng">${ENG_NAME[c.engine]||c.engine}</span></td>
             <td className="mono mut">${conf}</td>
             <td className="lot-col" title=${lot}>${lot}</td>
             <td className="mono">${c.status==='done'&&c.energy_h!=null?html`<span className="energy">${c.energy_h.toFixed(4)}</span>`
@@ -1939,7 +1964,7 @@ function App(){
         const lt=c.level_of_theory||(c.engine==='xtb'?'GFN2-xTB':c.engine==='mlip'?(c.mlip_model||'MLIP'):c.engine==='crest'?'CREST (GFN2-xTB)':null);
         return html`<button key=${c.id} style=${{width:'auto'}} className=${'echip'+(detail.viewCalc===c.id?' on':'')} onClick=${()=>showEngine(c)}
           title=${lt?`${c.engine} · ${lt}`:c.engine}>
-        <span className="eng">${c.engine}</span>
+        <span className="eng">${ENG_NAME[c.engine]||c.engine}</span>
         ${lt?html`<span className="e-lot mono">${lt}</span>`:''}
         ${c.rmsd_vs_dft!=null?html`<span className="e-rmsd"
           title="Heavy-atom RMSD of this GEOMETRY against the DFT geometry from an explicit benchmark. A geometry comparison only — energies are not compared.">RMSD ${c.rmsd_vs_dft.toFixed(3)} Å vs DFT geom</span>`:''}
@@ -2193,7 +2218,7 @@ function App(){
         const open=campOpen&&campOpen.id===c.id;
         return html`<section key=${c.id} className="card camp-card" onClick=${()=>open?setCampOpen(null):openCampaign(c.id)}>
           <div className="card-h"><h2 style=${{fontSize:'16px'}} title=${c.name}>${c.name}</h2>
-            <span className="eng">${c.engine}</span><span className="ct">${c.done}/${c.total}</span>
+            <span className="eng">${ENG_NAME[c.engine]||c.engine}</span><span className="ct">${c.done}/${c.total}</span>
             ${c.attention_count?html`<span className="ct" style=${{background:'#d98a8a22',color:'#d98a8a'}}>${c.attention_count} need attention</span>`:''}</div>
           <div className="cbar">
             <span className="b-done" style=${{width:pct(c.done)}}></span>
@@ -2223,18 +2248,17 @@ function App(){
     dashboard:html`<div>
       <div className="hero">
         <div className="h-txt">
-          <div className="eyebrow">Auto-QChem+ / Molecular features</div>
-          <h1>From structure<br/>to descriptors.</h1>
+          <h1>From structure <br/>to descriptors.</h1>
           <p>Browse and export molecular descriptors calculated with DFT, xTB and machine learning potentials.</p>
           <div className="hero-cta">
-            <button onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse datasets'} →</button>
+            <button onClick=${()=>go(canRun?'calculate':'dataset')}>${canRun?'New calculation':'Browse datasets'}</button>
             <a href="/guide">Getting started</a>
           </div>
         </div>
         <figure>
           <img src="/static/benzoic-acid.webp" width="1200" height="1000"
             alt="Benzoic acid with a 1.204 Å C=O bond and a 1.350 Å C–O bond"/>
-          <figcaption>Benzoic acid · DFT on MLIP geometry</figcaption>
+          <figcaption>Benzoic acid, eSEN-sm (MLIP) geometry</figcaption>
         </figure>
       </div>
       <div className="stats">
@@ -2255,7 +2279,7 @@ function App(){
           <tbody>${calcs.slice(0,15).map(c=>html`<tr key=${c.id} className="clk" tabIndex="0" role="button"
             aria-label=${`Open calculation ${c.id}`} onClick=${()=>openDetail(c.id)}
             onKeyDown=${e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(c.id);}}}>
-            <td className="mono">${c.id}</td><td><span className="eng">${c.engine}</span></td><td>${badge(c.status)}</td>
+            <td className="mono">${c.id}</td><td><span className="eng">${ENG_NAME[c.engine]||c.engine}</span></td><td>${badge(c.status)}</td>
             <td className="mono energy">${c.energy_h!=null?c.energy_h.toFixed(6):html`<span className="mut">—</span>`}</td></tr>`)}</tbody></table></div>
         <div className="hint">Showing the ${Math.min(15,calcs.length)} most recent · click a row for its 3D structure + descriptors.</div></section>`
         :user?html`<section className="card"><div className="empty">No calculations yet — <a style=${{cursor:'pointer'}} onClick=${()=>go('calculate')}>add a molecule and submit one</a>.</div></section>`:''}
@@ -2651,7 +2675,7 @@ function App(){
           <div style=${{display:'flex',gap:'34px',flexWrap:'wrap',marginTop:'10px'}}>
             <div><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Parity — predicted vs measured</div>
               <${Parity} test=${trained.parity.test} cv=${trained.parity.cv} target=${trained.target}/>
-              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}><span style=${{color:'#5983BC'}}>●</span> held-out test${'\u00a0\u00a0'}<span style=${{color:'#8C8DB7'}}>●</span> CV out-of-fold · hover a point for its structure</div></div>
+              <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}><span style=${{color:'#6E86F5'}}>●</span> held-out test${'\u00a0\u00a0'}<span style=${{color:'#9B7CF0'}}>●</span> CV out-of-fold · hover a point for its structure</div></div>
             <div style=${{flex:1,minWidth:'340px'}}><div className="mut" style=${{fontWeight:600,marginBottom:'6px'}}>Feature importance</div>
               <${Importance} items=${trained.importance}/></div>
           </div>
@@ -2740,7 +2764,7 @@ function App(){
       onAccept=${acceptTerms} onClose=${()=>setTermsAsk(null)}/>`:''}
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className="sidebar">
-      <div className="brand"><div className="mark" aria-hidden="true">A</div><div className="name">Auto-QChem+<small>Molecular featurization</small></div></div>
+      <div className="brand"><img className="mark" src="/static/logo.svg" alt="" width="36" height="36"/><div className="name">Auto-QChem+<small>Molecular featurization</small></div></div>
       ${NAV.map(g=>html`<nav key=${g.group} aria-label=${g.group}>
         <div className="navgroup" aria-hidden="true">${g.group}</div>
         ${g.items.map(it=>{const on=view===it.id||(view==='molecule'&&it.id==='dataset');
@@ -2762,7 +2786,7 @@ function App(){
         <div className="search">${I.search}<input placeholder="Search molecules, tags…" value=${q} onInput=${onSearch}/><kbd>⌘K</kbd></div>
         <div className="spacer"></div>
         <button className="themebtn" onClick=${()=>setTheme(theme==='dark'?'light':'dark')} aria-label=${theme==='dark'?'Switch to light theme':'Switch to dark theme'} title=${theme==='dark'?'Switch to light theme':'Switch to dark theme'}>${theme==='dark'?'☀':'☾'}</button>
-        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<button className="pill pill-btn" onClick=${()=>go('compute')}><i></i>${ap?html`compute on <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`compute on <b>${clusterName}</b>`:html`<b>Browse-only</b>`}</button>`;})()}
+        ${(()=>{const ap=profiles.find(p=>p.is_default);return html`<button className="pill pill-btn" onClick=${()=>go('compute')}><i></i>${ap?html`<span className="pill-k">compute on</span> <b>${ap.label}</b>`:user?html`<b>Connect a cluster</b>`:clusterName?html`<span className="pill-k">compute on</span> <b>${clusterName}</b>`:html`<b>Browse-only</b>`}</button>`;})()}
         ${user?html`<span className="pill who"><span className="who-l">signed in as </span><b>${user}</b></span>
             <button className="sec authbtn" onClick=${logout}>Logout</button>
             <div className="avatar">${user[0].toUpperCase()}</div>`
@@ -2772,7 +2796,7 @@ function App(){
       <main className="content" id="main-content" tabIndex="-1">
         <div key=${view} className="route-in">
           <div className="page-head">
-            <div className="page-eyebrow"><span>Auto-QChem+ · ${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules</span>`:''}</div>
+            <div className="page-eyebrow"><span>${(NAV.find(g=>g.items.some(it=>it.id===(view==='molecule'?'dataset':view)))||{group:''}).group}</span>${molTotal?html`<span className="meta">${molTotal.toLocaleString()} molecules</span>`:''}</div>
             <h1 className="page-h">${PAGE[shownView][0]}</h1>
             <p className="crumb">${PAGE[shownView][1]}</p>
           </div>
