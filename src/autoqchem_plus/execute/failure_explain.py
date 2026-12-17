@@ -69,6 +69,14 @@ _EXPLANATIONS = {
         "action": "Rebuilt the input from scratch. Check method/basis/element support "
                   "in the technical details.",
     },
+    FailureKind.SETUP: {
+        "title": "Cluster setup problem",
+        "cause": "The job never reached the scheduler: the cluster profile points at "
+                 "something the cluster does not have, such as a scratch folder you "
+                 "cannot create.",
+        "action": "Fix the cluster profile on the Compute page (the technical details "
+                  "name the setting), run Test, then retry the failed runs.",
+    },
     FailureKind.UNKNOWN: {
         "title": "Unrecognized failure",
         "cause": "The failure could not be classified from the output.",

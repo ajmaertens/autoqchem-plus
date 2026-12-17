@@ -458,8 +458,31 @@ class Services:
                 p["engine_paths"] = {**h2["engine_paths"], **(p.get("engine_paths") or {})}
                 self._executors.pop(p["id"], None)
                 changed = True
+            changed |= self._fix_hoffman2_scratch(p)
         if changed:
             self._persist_compute_profiles()
+
+    def _fix_hoffman2_scratch(self, p: dict) -> bool:
+        """A Hoffman2 profile made with a generic preset got /scratch/<user>/aqp (or
+        node-local /tmp), neither of which a Hoffman2 job can stage into: point it at
+        the user's real scratch and give it Hoffman2's module setup. Returns whether
+        the profile changed."""
+        if p.get("host") not in (self._HOFFMAN2_HOST, self._HOFFMAN2_LEGACY_HOST):
+            return False
+        user = p.get("username") or ""
+        scratch = p.get("scratch_base") or ""
+        if not user or not (scratch.startswith("/scratch/") or scratch.startswith("/tmp")):
+            return False
+        from . import compute
+        h2 = compute.PRESETS["hoffman2"]
+        p["scratch_base"] = f"/u/scratch/{user[0]}/{user}/aqp"
+        p["module_init"] = p.get("module_init") or h2["module_init"]
+        if p.get("scheduler") == "slurm":
+            p["module_map"] = p.get("module_map") or dict(h2["module_map"])
+            p["engine_paths"] = {**h2["engine_paths"], **(p.get("engine_paths") or {})}
+        p["verified_at"] = None
+        self._executors.pop(p["id"], None)
+        return True
 
     def _persist_compute_profiles(self) -> None:
         if self.store is not None:
@@ -487,6 +510,14 @@ class Services:
     def create_compute_profile(self, owner: str, payload: dict) -> dict:
         from . import compute
         preset = compute.PRESETS.get(payload.get("preset") or "")
+        # A known cluster entered through a generic preset gets that cluster's own
+        # preset: Hoffman2 typed into "SLURM cluster" otherwise got the generic
+        # scratch folder /scratch/<user>/aqp, which does not exist there.
+        host_in = (payload.get("host") or "").strip().lower()
+        if host_in and (preset is None or preset["name"].startswith("generic")):
+            preset = next((pr for pr in compute.PRESETS.values()
+                           if pr.get("host") == host_in
+                           and not pr["name"].endswith("_legacy")), preset)
         if preset:                                     # preset fills cluster-specifics
             user_paths = payload.get("engine_paths") or {}
             payload = {**{k: preset[k] for k in ("scheduler", "host", "module_init",
@@ -622,6 +653,16 @@ class Services:
             env = ex.env_lines(eng) if hasattr(ex, "env_lines") else ""
             probe += (f"( {env.strip().replace(chr(10), '; ')}{'; ' if env.strip() else ''}"
                       f"command -v {cmd} ) >/dev/null 2>&1 && echo ENGINE:{eng}\n")
+        # Jobs are staged into the scratch folder, so it must exist (or be creatable)
+        # and be writable. The test used to stop at "can log in, can find g16", which
+        # passed a profile whose scratch folder the cluster does not have -- and then
+        # every job of a 716-molecule campaign failed on upload.
+        import shlex
+        scratch = getattr(ex, "scratch_base", None)
+        if scratch:
+            q = shlex.quote(scratch)
+            probe += (f"mkdir -p {q} >/dev/null 2>&1 && test -w {q} "
+                      "&& echo SCRATCH:ok || echo SCRATCH:fail\n")
         try:
             rc, out, err = remote.run(probe)
         except Exception as exc:
@@ -630,6 +671,18 @@ class Services:
         if not lines:
             return {"ok": False, "error": (err or "connection failed").strip()[:200]}
         found = [ln.split(":", 1)[1] for ln in lines if ln.startswith("ENGINE:")]
+        if scratch and "SCRATCH:ok" not in lines:
+            prof["verified_at"] = None             # it was never really usable
+            self._persist_compute_profiles()
+            return {"ok": False, "hostname": lines[0], "engines": found,
+                    "error": (f"connected to {lines[0]}, but the scratch folder {scratch} "
+                              "cannot be created or written to. Set a folder you can "
+                              "write to on the cluster's shared filesystem"
+                              + (f" (on Hoffman2: /u/scratch/{prof['username'][:1]}/"
+                                 f"{prof['username']}/aqp)" if "hoffman2" in
+                                 (prof.get("host") or "") and prof.get("username") else "")
+                              + " on the Compute page, under Scratch folder, engines "
+                              "& account, then test again.")}
         prof["verified_at"] = datetime.utcnow().isoformat()
         self._persist_compute_profiles()
         return {"ok": True, "hostname": lines[0], "engines": found}
@@ -1626,15 +1679,27 @@ class Services:
         camp = self._campaigns.get(camp_id)
         if not camp:
             return
+        from ..execute import FailureKind
         ex = self.executor_for(camp.get("owner"))    # run on the campaign owner's cluster
+        # The first run that fails on a cluster SETUP problem (a scratch folder the
+        # cluster does not have) stops the rest: they would all fail the same way.
+        # Before, a 716-molecule campaign made 715 SSH round trips to fail 715 times.
+        halt: dict = {}
 
         def run_one(calc_id):
             rec = self._jobs.get(calc_id)
             if rec is None or rec.status not in (JobStatus.CREATED, JobStatus.FAILED):
                 return
+            if halt:
+                rec.status = JobStatus.FAILED
+                rec.failure_kind = FailureKind.SETUP
+                rec.detail = f"not submitted: {halt['detail']}"
+                return
             ink, eng = rec.spec.metadata["inchikey"], rec.spec.metadata["engine"]
             if ex and eng in self._engines:
                 self._run_calc(calc_id, ink, eng, ex)     # synchronous here; pool bounds it
+                if rec.failure_kind is FailureKind.SETUP:
+                    halt.setdefault("detail", rec.detail)
             else:
                 rec.status = JobStatus.SUBMITTED
         with ThreadPoolExecutor(max_workers=self.CAMPAIGN_CONCURRENCY) as pool:
@@ -1790,7 +1855,7 @@ class Services:
             raise RuntimeError(
                 "the CREST conformer search failed"
                 + (f" (exit code {result.exit_code})" if result.exit_code not in (None, 0) else "")
-                + " -- check that CREST is installed and set under Compute > Engines")
+                + " -- check that CREST is installed and set under Compute > Scratch folder, engines & account")
         confs.sort(key=lambda c: c["energy_h"] if c.get("energy_h") is not None else 0.0)
         return [(c["xyz"], c.get("energy_h")) for c in confs[:n_conf]]
 
@@ -1958,7 +2023,11 @@ class Services:
             record.detail = f"{type(exc).__name__}: {exc}"
             # Without this the row was 'failed' with NO failure_kind and NO
             # diagnostics at all -- the one failure mode the user cannot act on.
-            record.failure_kind = _FK.MISSING_OUTPUT
+            # A profile the cluster cannot honour (its scratch folder) is a setup
+            # problem, not missing output: nothing ran, and a retry changes nothing.
+            from ..execute import ScratchUnavailable
+            record.failure_kind = (_FK.SETUP if isinstance(exc, ScratchUnavailable)
+                                   else _FK.MISSING_OUTPUT)
             self._failure_logs[calc_id] = {
                 "exit_code": None,
                 "detail": f"the app's worker raised before the engine finished: {record.detail}"[:500],

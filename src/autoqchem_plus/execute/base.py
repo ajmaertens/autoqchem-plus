@@ -48,6 +48,7 @@ class FailureKind(str, Enum):
     NODE_DEATH = "node_death"
     MISSING_OUTPUT = "missing_output"           # scheduler ran but no log came back
     NONZERO_EXIT = "nonzero_exit"
+    SETUP = "setup"                             # cluster profile is wrong; no job ran
     UNKNOWN = "unknown"
 
 

@@ -1221,13 +1221,18 @@ const ENG_NAME={xtb:'xTB',orca:'ORCA',gaussian:'Gaussian',mlip:'MLIP',crest:'CRE
 function EngineSettings({profile,onSaved,toast}){
   const [paths,setPaths]=useState({...(profile.engine_paths||{})});
   const [account,setAccount]=useState((profile.defaults||{}).account||'');
+  const [scratch,setScratch]=useState(profile.scratch_base||'');
   const [busy,setBusy]=useState(false);
   const save=async()=>{setBusy(true);
     try{const defaults={...(profile.defaults||{})};if(account.trim())defaults.account=account.trim();else delete defaults.account;
-      await api('/compute/profiles/'+profile.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({engine_paths:paths,defaults})});
-      onSaved();toast('Saved — press Test to check the engines','ok');}
+      const body={engine_paths:paths,defaults};if(scratch.trim())body.scratch_base=scratch.trim();
+      await api('/compute/profiles/'+profile.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      onSaved();toast('Saved — press Test to check the scratch folder and engines','ok');}
     catch(e){toast(e.message);}finally{setBusy(false);}};
   return html`<div style=${{marginTop:'8px'}}>
+    <div style=${{marginBottom:'10px'}}><label>Scratch folder</label>
+      <input className="mono" value=${scratch} onInput=${ev=>setScratch(ev.target.value)} placeholder="/u/scratch/…/aqp"/>
+      <p className="mut" style=${{fontSize:'12px',margin:'4px 0 0'}}>Where jobs are staged and run. It must be on a filesystem the compute nodes share, and one you can write to.</p></div>
     <p className="mut" style=${{fontSize:'12px',margin:'0 0 8px'}}>For an engine your cluster has no module for, give the directory it is installed in (or the program itself). Leave blank to use the cluster's module.</p>
     <div style=${{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(240px,1fr))',gap:'8px'}}>
       ${Object.keys(ENGINE_LABELS).map(e=>html`<div key=${e}><label>${ENGINE_LABELS[e]}</label>
@@ -2720,7 +2725,8 @@ function App(){
             <div><b>${p.label}</b> ${p.is_default?html`<span className="chip">default</span>`:''} <span className="mut mono" style=${{fontSize:'12px'}}>${p.username}@${p.host} · ${p.scheduler.toUpperCase()}</span>
               <div className="mut" style=${{fontSize:'11.5px',marginTop:'4px'}}>${p.verified_at?html`<span className="energy">✓ verified</span>`:'not verified yet'}${t&&t!=='testing'&&t.ok?html` · ${t.hostname}${(t.engines||[]).length
                 ?html` · engines found: ${(t.engines||[]).join(', ')}`
-                :html` · no engines found`}${(()=>{const miss=['xtb','orca','gaussian','crest'].filter(e=>!(t.engines||[]).includes(e));return miss.length?html` · <span title="Checked with the same modules and engine locations a job uses. Give a location under Engines & account to fix it.">not found: ${miss.join(', ')}</span>`:'';})()}`:''}</div>
+                :html` · no engines found`}${(()=>{const miss=['xtb','orca','gaussian','crest'].filter(e=>!(t.engines||[]).includes(e));return miss.length?html` · <span title="Checked with the same modules and engine locations a job uses. Give a location under Scratch folder, engines & account to fix it.">not found: ${miss.join(', ')}</span>`:'';})()}`:''}</div>
+              ${t&&t!=='testing'&&!t.ok?html`<div role="alert" style=${{fontSize:'12px',marginTop:'4px',color:'var(--err)',maxWidth:'60ch'}}>Test failed: ${t.error||'could not connect'}</div>`:''}
             <div style=${{display:'flex',gap:'6px',flexWrap:'wrap'}}>
               <button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>testProfile(p.id)}>${t==='testing'?'Testing…':'Test'}</button>
               ${!p.is_default?html`<button className="sec" style=${{width:'auto',margin:0,padding:'6px 12px'}} onClick=${()=>setDefaultProfile(p.id)}>Make default</button>`:''}
@@ -2729,8 +2735,8 @@ function App(){
           ${p.public_key&&(!cpNew||cpNew.id!==p.id)?html`<details className="ks-wrap" open=${!p.verified_at}>
             <summary>${p.verified_at?'SSH key for this cluster':'Set up the SSH key — not verified yet'}</summary>
             <${KeySetup} publicKey=${p.public_key} host=${p.host} username=${p.username}/></details>`:''}
-          <details className="ks-wrap"><summary>Engines & account</summary>
-            <${EngineSettings} key=${p.id+JSON.stringify(p.engine_paths||{})} profile=${p} onSaved=${loadProfiles} toast=${toast}/></details>
+          <details className="ks-wrap" open=${!!(t&&t!=='testing'&&!t.ok&&/scratch folder/.test(t.error||''))}><summary>Scratch folder, engines & account</summary>
+            <${EngineSettings} key=${p.id+JSON.stringify(p.engine_paths||{})+(p.scratch_base||'')} profile=${p} onSaved=${loadProfiles} toast=${toast}/></details>
           </div>`;}):html`<div className="empty">No clusters yet — connect one above to run featurization.</div>`}
       </section>
     </div>`,

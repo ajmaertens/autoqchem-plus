@@ -22,12 +22,13 @@ from .base import (
 )
 from .failure_explain import explain_failure, failure_glossary
 from .local import LocalExecutor, default_classifier
-from .remote import SGEExecutor, SlurmRemoteExecutor, SSHRemote
+from .remote import ScratchUnavailable, SGEExecutor, SlurmRemoteExecutor, SSHRemote
 from .restart import DEFAULT_MAX_ATTEMPTS, RestartAction, decide_restart
 from .slurm import SlurmExecutor, build_sbatch_script, map_slurm_state
 from .store import InMemoryJobStore, JobRecord, JobStore
 
 __all__ = [
+    "ScratchUnavailable",
     "Executor", "JobSpec", "JobHandle", "JobResult", "JobStatus", "FailureKind",
     "TERMINAL_STATUSES", "RESTARTABLE_STATUSES",
     "LocalExecutor", "default_classifier",

@@ -1176,7 +1176,7 @@ def test_compute_profile_test_connection(monkeypatch):
     monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
     from autoqchem_plus.execute.remote import SSHRemote
     monkeypatch.setattr(SSHRemote, "run",
-                        lambda self, script: (0, "n1234\nENGINE:xtb\nENGINE:orca\n", ""))
+                        lambda self, script: (0, "n1234\nENGINE:xtb\nENGINE:orca\nSCRATCH:ok\n", ""))
     services = Services()
     prof = services.create_compute_profile("alice", {"preset": "hoffman2", "username": "alice"})
     res = services.test_compute_profile(prof["id"], "alice")
@@ -1188,7 +1188,7 @@ def test_compute_profiles_api(monkeypatch):
     """Phase 4: the /compute/profiles API — login-gated, keys hidden, test + delete."""
     monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
     from autoqchem_plus.execute.remote import SSHRemote
-    monkeypatch.setattr(SSHRemote, "run", lambda self, script: (0, "login1\nENGINE:gaussian\n", ""))
+    monkeypatch.setattr(SSHRemote, "run", lambda self, script: (0, "login1\nENGINE:gaussian\nSCRATCH:ok\n", ""))
     client = TestClient(create_app(Services()))
     tok = client.post("/auth/register", json={"accept_terms": True, "username": "alice", "password": "pw"}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
@@ -2302,6 +2302,97 @@ def test_hoffman2_grid_engine_profiles_move_to_slurm(monkeypatch, tmp_path):
     assert isinstance(after.executor_for("alice"), SlurmRemoteExecutor)
     assert after.get_compute_profile(keep["id"], "bob")["host"] == "hoffman2.idre.ucla.edu"
     assert isinstance(after.executor_for("bob"), SGEExecutor)
+
+
+def test_connection_test_fails_on_a_scratch_folder_the_cluster_lacks(monkeypatch):
+    """Logging in and finding g16 is not enough: jobs are staged into the scratch
+    folder, so a test that cannot create it fails and names the folder."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.execute.remote import SSHRemote
+    seen = {}
+
+    def run(self, script):
+        seen["script"] = script
+        return (0, "login2\nENGINE:gaussian\nSCRATCH:fail\n", "")
+    monkeypatch.setattr(SSHRemote, "run", run)
+    services = Services()
+    prof = services.create_compute_profile("ewe", {"label": "Lab", "scheduler": "slurm",
+                                                   "host": "lab.example.edu", "username": "ewe",
+                                                   "scratch_base": "/scratch/ewe/aqp"})
+    services._compute_profiles[prof["id"]]["verified_at"] = "2026-01-01T00:00:00"
+    res = services.test_compute_profile(prof["id"], "ewe")
+    assert "mkdir -p /scratch/ewe/aqp" in seen["script"] and "test -w" in seen["script"]
+    assert res["ok"] is False and res["engines"] == ["gaussian"]
+    assert "/scratch/ewe/aqp" in res["error"]
+    assert services.get_compute_profile(prof["id"], "ewe")["verified_at"] is None
+
+
+def test_hoffman2_through_the_generic_slurm_preset_gets_hoffman2_settings(monkeypatch):
+    """Hoffman2's host typed into the generic SLURM preset used to get the generic
+    scratch folder /scratch/<user>/aqp, which Hoffman2 does not have."""
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    services = Services()
+    prof = services.create_compute_profile("ewe", {
+        "preset": "generic_slurm", "label": "Hoffman2_SLURM",
+        "host": "hoffman2.oarc.ucla.edu", "username": "ewearing"})
+    assert prof["scratch_base"] == "/u/scratch/e/ewearing/aqp"
+    assert prof["label"] == "Hoffman2_SLURM"                     # the user's own name stays
+    assert prof["module_map"]["gaussian"].startswith("gaussian/")
+    assert prof["engine_paths"]["orca"].startswith("/u/local/apps/orca/")
+
+
+def test_saved_hoffman2_profile_with_a_generic_scratch_folder_is_repaired(monkeypatch, tmp_path):
+    monkeypatch.setenv("AQP_SECRET_KEY", "test-secret")
+    from autoqchem_plus.persistence.store import SqlStore
+    url = f"sqlite:///{tmp_path/'cp.db'}"
+    before = Services(store=SqlStore(url))
+    prof = before.create_compute_profile("ewe", {"label": "H2", "scheduler": "slurm",
+                                                 "host": "lab", "username": "ewearing"})
+    before._compute_profiles[prof["id"]].update(host="hoffman2.oarc.ucla.edu",
+                                                 scratch_base="/scratch/ewearing/aqp")
+    other = before.create_compute_profile("kim", {"label": "Lab", "scheduler": "slurm",
+                                                  "host": "lab.example.edu", "username": "kim",
+                                                  "scratch_base": "/scratch/kim/aqp"})
+    before._persist_compute_profiles()
+
+    after = Services(store=SqlStore(url))
+    fixed = after.get_compute_profile(prof["id"], "ewe")
+    assert fixed["scratch_base"] == "/u/scratch/e/ewearing/aqp"
+    assert fixed["public_key"] == prof["public_key"]             # the installed key still works
+    assert after.executor_for("ewe").scratch_base == "/u/scratch/e/ewearing/aqp"
+    # another cluster's /scratch is real there, and is left alone
+    assert after.get_compute_profile(other["id"], "kim")["scratch_base"] == "/scratch/kim/aqp"
+
+
+def test_campaign_stops_after_a_scratch_setup_failure(monkeypatch):
+    """A scratch folder the cluster lacks fails every job the same way: the campaign
+    marks the rest as not submitted instead of making one SSH round trip each."""
+    from autoqchem_plus.execute import FailureKind, JobStatus, ScratchUnavailable
+    services = Services(known_engines=("xtb",))
+    attempts = []
+
+    def run_calc(calc_id, inchikey, engine, executor=None):
+        attempts.append(calc_id)
+        rec = services._jobs.get(calc_id)
+        try:
+            raise ScratchUnavailable("cannot create the scratch folder /scratch/x/aqp")
+        except ScratchUnavailable as exc:
+            rec.status, rec.failure_kind = JobStatus.FAILED, FailureKind.SETUP
+            rec.detail = f"ScratchUnavailable: {exc}"
+    monkeypatch.setattr(services, "_run_calc", run_calc)
+    monkeypatch.setattr(services, "executor_for", lambda owner: object())
+    monkeypatch.setattr(services, "CAMPAIGN_CONCURRENCY", 1)
+    monkeypatch.setattr(services, "_engines", {"xtb": object()})
+    run_campaign = services._run_campaign                       # drive it here, not in a thread
+    monkeypatch.setattr(services, "_run_campaign", lambda camp_id: None)
+    rows = [{"smiles": s} for s in ("CO", "CCO", "CCCO", "CCCCO")]
+    camp = services.submit_campaign("scratch", rows, "xtb")
+    run_campaign(camp["id"])
+    summary = services.campaign_summary(camp["id"])
+    assert len(attempts) == 1                                   # only the first was tried
+    assert summary["counts"] == {"failed": 4}
+    assert {a["failure_kind"] for a in summary["attention"]} == {"setup"}
+    assert any("not submitted" in a["detail"] for a in summary["attention"])
 
 
 def test_slurm_account_and_scheduler_are_settable(monkeypatch):
