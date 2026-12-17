@@ -170,6 +170,27 @@ class SSHRemote:
             raise RuntimeError(f"scp get failed: {err.strip() or out.strip()}")
 
 
+class ScratchUnavailable(RuntimeError):
+    """The profile's scratch folder cannot be created on the cluster. Every job of
+    the profile would fail the same way, so callers stop instead of retrying."""
+
+
+def make_rundir(remote: SSHRemote, rundir: str, scratch_base: str) -> None:
+    """Create a job's run folder, or say plainly that the scratch folder is wrong.
+    The exit code of this ``mkdir`` used to be ignored, so a scratch path that does
+    not exist on the cluster surfaced as an scp "No such file" error on upload."""
+    rc, out, err = remote.run(f"mkdir -p {rundir}")
+    if rc == 255:                    # ssh's own failure: the connection, not the folder
+        raise RuntimeError(f"could not reach the cluster: {(err or out).strip()[:200]}")
+    if rc != 0:
+        reason = (err or out).strip().splitlines()
+        raise ScratchUnavailable(
+            f"cannot create the scratch folder {scratch_base} on the cluster"
+            + (f" ({reason[-1][:200]})" if reason else "")
+            + ". Set a folder you can write to on the cluster's shared filesystem "
+            "on the Compute page, under Scratch folder, engines & account.")
+
+
 class SGEExecutor(Executor):
     """Submit engine jobs to an SGE/UGE cluster over SSH (built for Hoffman2)."""
 
@@ -252,7 +273,7 @@ class SGEExecutor(Executor):
         with open(os.path.join(spec.workdir, "run_inner.sh"), "w") as f:
             f.write(inner)
 
-        self.remote.run(f"mkdir -p {rundir}")
+        make_rundir(self.remote, rundir, self.scratch_base)
         self.remote.put_dir(spec.workdir, rundir)
         rc, out, err = self.remote.run(f"cd {rundir} && qsub job.sh")
         m = _SUBMITTED_RE.search(out)
@@ -484,7 +505,7 @@ class SlurmRemoteExecutor(Executor):
         with open(os.path.join(spec.workdir, "run_inner.sh"), "w") as f:
             f.write(inner)
 
-        self.remote.run(f"mkdir -p {rundir}")
+        make_rundir(self.remote, rundir, self.scratch_base)
         self.remote.put_dir(spec.workdir, rundir)
         rc, out, err = self.remote.run(f"cd {rundir} && sbatch --parsable job.sh")
         m = _SLURM_PARSABLE_RE.search(out) or _SLURM_SUBMITTED_RE.search(out)

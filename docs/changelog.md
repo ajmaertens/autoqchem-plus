@@ -3,6 +3,22 @@
 Auto-QChem+ uses [semantic versioning](https://semver.org): the version in the sidebar
 is the release you are using, followed by the exact build (commit) it was deployed from.
 
+## Unreleased
+
+**Fixes**
+
+- **A wrong scratch folder now says so.** A connection whose scratch folder the cluster
+  does not have (for example Hoffman2 set up through the generic Slurm preset, which gave
+  `/scratch/<user>/aqp`) used to pass **Test** and then fail every run with an upload
+  error. **Test** now checks the scratch folder, runs fail as **Cluster setup problem**
+  naming the folder, and a campaign stops after the first such failure instead of
+  failing each molecule in turn.
+- **The scratch folder can be changed** on an existing connection, under **Scratch
+  folder, engines & account**. Hoffman2 connections saved with `/scratch/…` or `/tmp`
+  are moved to `/u/scratch/…` on the next start, and a Hoffman2 host entered through a
+  generic preset gets the Hoffman2 settings.
+- A failed **Test** now shows its reason on the Compute page.
+
 ## 1.2.0 — 2026-12-14
 
 **New**

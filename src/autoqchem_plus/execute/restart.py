@@ -36,6 +36,8 @@ RESTART_POLICY = {
     FailureKind.NODE_DEATH: RestartAction.RETRY_AS_IS,
     FailureKind.MISSING_OUTPUT: RestartAction.RETRY_AS_IS,
     FailureKind.NONZERO_EXIT: RestartAction.RETRY_FRESH,
+    # A wrong cluster profile fails every job the same way: retrying changes nothing.
+    FailureKind.SETUP: RestartAction.GIVE_UP,
     FailureKind.UNKNOWN: RestartAction.GIVE_UP,
 }
 

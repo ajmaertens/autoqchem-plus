@@ -53,14 +53,19 @@ private key is encrypted at rest and never leaves the server.
 
 > Use a **shared** scratch path, not `/tmp`. On most clusters `/tmp` is local to each node,
 > so a compute node cannot see files staged there by the login node. The presets fill in a
-> sensible default.
+> sensible default: on Hoffman2 that is `/u/scratch/<first letter>/<username>/aqp`. To
+> change it later, open **Scratch folder, engines & account** on your connection.
 
-**Test connection** verifies SSH before you submit anything real.
+**Test connection** checks, before you submit anything real, that the app can log in,
+that it can create and write to your scratch folder, and which engines a job will find.
+If a run fails before it reaches the cluster's queue because of the connection's
+settings, it is marked **Cluster setup problem** and a campaign stops submitting the
+rest: fix the setting the message names, press **Test**, then retry.
 
 ### Engines your cluster doesn't provide
 
 Jobs load each engine the way your cluster provides it: as an environment module, or
-from a directory you installed it in. Open **Engines & account** on your connection
+from a directory you installed it in. Open **Scratch folder, engines & account** on your connection
 and give the install directory (or the program itself) for any engine the cluster
 has no module for. Then press **Test**: it checks each engine with the same modules
 and locations a job uses, and lists any it could not find.

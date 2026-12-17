@@ -5,6 +5,7 @@ import pytest
 
 from autoqchem_plus.execute import JobHandle, JobSpec, JobStatus
 from autoqchem_plus.execute.remote import (
+    ScratchUnavailable,
     SGEExecutor,
     SlurmRemoteExecutor,
     SSHRemote,
@@ -262,3 +263,26 @@ def test_orca_run_script_resolves_a_bare_binary_to_its_full_path(tmp_path):
     env = {"PATH": f"{bindir}:/usr/bin:/bin"}
     subprocess.run(["bash", str(run)], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert f"ARGV0={exe}" in (tmp_path / "job.out").read_text()
+
+
+@pytest.mark.parametrize("cls", [SGEExecutor, SlurmRemoteExecutor])
+def test_submit_names_a_scratch_folder_it_cannot_create(cls, workdir):
+    """The mkdir's exit code used to be ignored, so a missing scratch folder came
+    back as an scp 'No such file' error on upload."""
+    remote = StubRemote([("mkdir -p", (1, "", "mkdir: cannot create directory '/scratch/ewe': Permission denied"))])
+    ex = cls(remote, "/scratch/ewe/aqp")
+    spec = JobSpec(name="g16_linked", command=["g16", "mol.gjf"], workdir=workdir,
+                   metadata={"engine": "gaussian"})
+    with pytest.raises(ScratchUnavailable, match=r"/scratch/ewe/aqp.*Permission denied"):
+        ex.submit(spec)
+    assert remote.puts == []                                    # nothing was uploaded
+
+
+def test_submit_does_not_blame_scratch_for_a_dropped_connection(workdir):
+    remote = StubRemote([("mkdir -p", (255, "", "ssh: connect to host h port 22: timed out"))])
+    ex = SlurmRemoteExecutor(remote, "/u/scratch/e/ewe/aqp")
+    spec = JobSpec(name="g16", command=["g16", "mol.gjf"], workdir=workdir,
+                   metadata={"engine": "gaussian"})
+    with pytest.raises(RuntimeError) as err:
+        ex.submit(spec)
+    assert not isinstance(err.value, ScratchUnavailable) and "reach the cluster" in str(err.value)
