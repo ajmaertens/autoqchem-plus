@@ -3,7 +3,12 @@
 Auto-QChem+ uses [semantic versioning](https://semver.org): the version in the sidebar
 is the release you are using, followed by the exact build (commit) it was deployed from.
 
-## Unreleased
+## 1.2.1 — 2026-12-17
+
+**New**
+
+- **A refreshed look:** Public Sans headings, a new hexagon logo, sentence-case labels,
+  and link previews that show the app. The layout now fits phone screens.
 
 **Fixes**
 
@@ -18,6 +23,7 @@ is the release you are using, followed by the exact build (commit) it was deploy
   are moved to `/u/scratch/…` on the next start, and a Hoffman2 host entered through a
   generic preset gets the Hoffman2 settings.
 - A failed **Test** now shows its reason on the Compute page.
+- `.webp` images are served with the right content type.
 
 ## 1.2.0 — 2026-12-14
 
