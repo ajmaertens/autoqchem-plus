@@ -13,9 +13,9 @@ anyio==4.16.0
     #   starlette
 ast-serialize==0.13.1
     # via mypy
-boto3==1.45.0
+boto3==1.45.5
     # via autoqchem-plus (pyproject.toml)
-botocore==1.45.0
+botocore==1.45.5
     # via
     #   boto3
     #   s3transfer
@@ -99,7 +99,7 @@ markdown==3.11.4 ; python_full_version >= '3.11'
     # via autoqchem-plus (pyproject.toml)
 morfeus-ml==0.8.0
     # via autoqchem-plus (pyproject.toml)
-mypy==2.4.1
+mypy==2.5.0
     # via autoqchem-plus (pyproject.toml)
 mypy-extensions==1.2.0
     # via
@@ -138,7 +138,7 @@ numpy==2.5.5 ; python_full_version >= '3.12'
     #   scipy
 openpyxl==3.1.5
     # via autoqchem-plus (pyproject.toml)
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via fastapi
 packaging==26.4
     # via
@@ -186,7 +186,7 @@ pymongo==4.18.3 ; python_full_version < '3.11'
     # via autoqchem-plus (pyproject.toml)
 pymongo==4.20.3 ; python_full_version >= '3.11'
     # via autoqchem-plus (pyproject.toml)
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via periodictable
 pytest==9.2.0
     # via
@@ -198,15 +198,15 @@ python-dateutil==3.0.0 ; python_full_version < '3.11'
     # via botocore
 python-dateutil==4.0.0 ; python_full_version >= '3.11'
     # via botocore
-python-discovery==1.9.14
+python-discovery==1.9.15
     # via virtualenv
 pyyaml==6.0.5
     # via pre-commit
-rdkit==2026.9.2 ; python_full_version < '3.11'
+rdkit==2026.9.3 ; python_full_version < '3.11'
     # via autoqchem-plus (pyproject.toml)
 rdkit==2026.9.3 ; python_full_version >= '3.11'
     # via autoqchem-plus (pyproject.toml)
-ruff==0.17.7
+ruff==0.17.8
     # via autoqchem-plus (pyproject.toml)
 s3transfer==0.19.4
     # via boto3
@@ -279,11 +279,11 @@ tzdata==2026.6
     # via
     #   psycopg
     #   python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via botocore
 uvicorn==0.54.0 ; python_full_version < '3.11'
     # via autoqchem-plus (pyproject.toml)
 uvicorn==0.57.0 ; python_full_version >= '3.11'
     # via autoqchem-plus (pyproject.toml)
-virtualenv==21.18.1
+virtualenv==21.19.0
     # via pre-commit
