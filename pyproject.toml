@@ -31,7 +31,7 @@ export = ["openpyxl>=3.1"]                       # .xlsx descriptor export
 test = ["pytest>=7", "httpx>=0.27"]   # httpx: starlette's TestClient refuses to import without it
 # Developer tools, pinned EXACTLY so a local run gives the same verdict as CI (and
 # pre-commit uses the same versions). Dependabot proposes the bumps.
-dev = ["ruff==0.17.7", "mypy==2.4.1", "pytest-cov==7.1.0", "pre-commit>=4"]
+dev = ["ruff==0.17.8", "mypy==2.5.0", "pytest-cov==7.1.0", "pre-commit>=4"]
 docs = ["markdown>=3.4"]              # build-time only: scripts/build_guide.py -> api/guide.html
 all = ["autoqchem-plus[web,geom,analytics,db,export,test,docs]"]
 
